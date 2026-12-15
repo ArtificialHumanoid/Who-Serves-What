@@ -1,5 +1,6 @@
 """Discover how hosts serve adapters on specific base models."""
 
-from . import fireworks
+from . import coreweave, fireworks
+from ._sources import CollectionError
 
-__all__ = ["fireworks"]
+__all__ = ["CollectionError", "coreweave", "fireworks"]

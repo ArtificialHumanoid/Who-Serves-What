@@ -9,7 +9,7 @@ from urllib.error import URLError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 
-from who_serves_what import fireworks
+from who_serves_what import _sources, fireworks
 
 GUIDE = "https://docs.fireworks.ai/serverless/specialized-model-inference/overview"
 MATRIX = "https://docs.fireworks.ai/models/serving-compatibility"
@@ -199,7 +199,7 @@ class FireworksTests(unittest.TestCase):
 
     def test_no_redirect_or_partial_response_is_accepted(self):
         self.assertIsNone(
-            fireworks._NoRedirect().redirect_request(
+            _sources._NoRedirect().redirect_request(
                 Request(API), None, 302, "Moved", {}, "https://other.example/"
             )
         )
@@ -267,6 +267,8 @@ class FireworksTests(unittest.TestCase):
             {"models": []},
             {"models": [None]},
             {"models": [model("alpha")]},
+            {"models": [model("../invalid")]},
+            {"models": [model("beta") | {"name": None}]},
             {"models": [model("beta", "true")]},
             {"models": [model("beta")], "nextPageToken": "secret-token"},
             URLError("private test-key secret-token"),

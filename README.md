@@ -1,8 +1,8 @@
 # Who-Serves-What
 
 Which hosts can serve a LoRA adapter you trained elsewhere, and on which
-base models? Who-Serves-What currently answers this for Fireworks serverless
-inference.
+base models? Who-Serves-What checks serverless inference on CoreWeave and
+Fireworks.
 
 - A **host** is a service that runs a model and answers requests to it.
 - A **base** is the model that an adapter is added to.
@@ -10,27 +10,45 @@ inference.
   set of weights that changes what the base does and leaves the base's own
   weights as they were.
 
-## Check Fireworks
+## Check serverless offerings
 
 With Python 3.10 or newer, run `python -m pip install .` in the checkout.
 The package uses only the Python standard library at runtime.
 
 ```python
-from who_serves_what import fireworks
+from who_serves_what import coreweave, fireworks
 
-report = fireworks.collect()
-for offering in report["offerings"]:
-    print(offering["base_id"], offering["min_rank"], offering["max_rank"])
+for provider in (coreweave, fireworks):
+    report = provider.collect()
+    for offer in report["offerings"]:
+        print(offer["host"], offer["base_id"], offer["min_rank"], offer["max_rank"])
 
-for item in report["review"]:
-    print(item["base_id"], item["reason"])
+    for item in report["review"]:
+        print(item["base_id"], item["reason"])
 ```
 
 A **collector** reads a provider’s sources and returns structured records.
-This call reads the [serverless import guide](https://docs.fireworks.ai/serverless/specialized-model-inference/overview)
+Each call above reads public documentation, requires no credentials, writes
+no files, and makes no inference requests. You can call either collector
+independently and serialize its result with `json.dumps(report)`.
+
+### CoreWeave
+
+`coreweave.collect()` reads the [serverless adapter guide](https://docs.coreweave.com/products/inference/serverless/lora).
+It uses each base’s maximum rank for adapters trained elsewhere. CoreWeave’s
+own training services have separate rank settings.
+
+Each offering includes `upload_requirements` for the adapter’s file format,
+artifact type, storage region, base model metadata field, and explicit
+version. Preserve the case of `base_id` when setting that metadata field.
+The guide leaves the minimum rank, simultaneous adapter limit, and target
+compatibility unspecified.
+
+### Fireworks
+
+`fireworks.collect()` reads the [serverless import guide](https://docs.fireworks.ai/serverless/specialized-model-inference/overview)
 and [target compatibility table](https://docs.fireworks.ai/models/serving-compatibility#what-loads-on-smi)
-on each run. It needs no credentials, writes no files, and makes no inference
-requests. Use `json.dumps(report)` to serialize the result.
+on each run.
 
 To require an additional check against the
 [List Models API](https://docs.fireworks.ai/api-reference/list-models),
@@ -50,6 +68,8 @@ report = fireworks.collect(api_key=os.environ["FIREWORKS_API_KEY"])
   used for this run.
 - `offerings` lists the host, deployment type, and exact base model for each
   documented way to serve an **externally trained** adapter.
+  - Use `base_id` for the exact provider identifier. CoreWeave’s `base_name`
+    is the part after the slash. Fireworks supplies a display name.
   - `min_rank` and `max_rank` bound the adapter’s LoRA rank, inclusive.
     `max_loaded_adapters` limits how many adapters an account can load
     simultaneously on that base.
@@ -62,16 +82,19 @@ report = fireworks.collect(api_key=os.environ["FIREWORKS_API_KEY"])
   alone cannot establish whether the host accepts externally trained adapters.
   Account access and capacity can still affect loading.
 
+CoreWeave’s undocumented limits and `targets` appear as `None` in Python
+and `null` in JSON. Check with the host before relying on an unknown limit.
+
 If a requested source is unavailable or its format cannot be interpreted,
-the collector raises `fireworks.CollectionError`. A failed API check never
-silently falls back to the guides alone.
+both collectors raise `who_serves_what.CollectionError`. A failed Fireworks
+API check never silently falls back to the guides alone.
 
 ## Data handling
 
 Whether a host may receive your raw data is a separate question. A host
 that requires training on its platform receives the training examples.
 Even with an imported adapter, the host receives the inputs you send for
-inference. The collector makes no assessment of the host’s data handling
+inference. The collectors make no assessment of the host’s data handling
 terms or your permission to send those inputs.
 
 ## Run the tests
