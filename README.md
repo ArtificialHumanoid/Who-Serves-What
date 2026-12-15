@@ -1,8 +1,8 @@
 # Who-Serves-What
 
-Who Serves What starts with one question: which host-and-base pairs may receive
-your raw data and will serve your own adapter? Nothing is built yet; this page
-describes the plan.
+Which hosts can serve a LoRA adapter you trained elsewhere, and on which
+base models? Who-Serves-What currently answers this for Fireworks serverless
+inference.
 
 - A **host** is a service that runs a model and answers requests to it.
 - A **base** is the model that an adapter is added to.
@@ -10,25 +10,71 @@ describes the plan.
   set of weights that changes what the base does and leaves the base's own
   weights as they were.
 
-The question has two parts because an offering can serve your own adapter yet
-require that you train it on the host's infrastructure. The host then obtains
-your raw data.
+## Check Fireworks
 
-## Dimensions
+With Python 3.10 or newer, run `python -m pip install .` in the checkout.
+The package uses only the Python standard library at runtime.
 
-- Adapter support: does an offering serve adapters trained elsewhere, only
-  adapters trained on the host's platform, or none?
-- Data handling, a second dimension to consider: what do an offering's terms say
-  about the data the host receives, including personal data?
+```python
+from who_serves_what import fireworks
 
-The two stay separate because adapters are not used only with personal data.
+report = fireworks.collect()
+for offering in report["offerings"]:
+    print(offering["base_id"], offering["min_rank"], offering["max_rank"])
 
-## Planned design
+for item in report["review"]:
+    print(item["base_id"], item["reason"])
+```
 
-- Prefer automated discovery to hardcoded rows.
-- Return JSON. A collector is a function that looks up the answers for a host and
-  returns them as JSON records; saving them to a file is a separate, optional
-  step.
-- Depend on no other comparison site, so that changes there do not force changes
-  here.
-- Write the code in Python, imported as `who_serves_what`.
+A **collector** reads a provider’s sources and returns structured records.
+This call reads the [serverless import guide](https://docs.fireworks.ai/serverless/specialized-model-inference/overview)
+and [target compatibility table](https://docs.fireworks.ai/models/serving-compatibility#what-loads-on-smi)
+on each run. It needs no credentials, writes no files, and makes no inference
+requests. Use `json.dumps(report)` to serialize the result.
+
+To require an additional check against the
+[List Models API](https://docs.fireworks.ai/api-reference/list-models),
+pass a key explicitly.
+
+```python
+import os
+
+from who_serves_what import fireworks
+
+report = fireworks.collect(api_key=os.environ["FIREWORKS_API_KEY"])
+```
+
+## Interpret the result
+
+- `checked_at` gives the UTC check time. `sources` identifies the evidence
+  used for this run.
+- `offerings` lists the host, deployment type, and exact base model for each
+  documented way to serve an **externally trained** adapter.
+  - `min_rank` and `max_rank` bound the adapter’s LoRA rank, inclusive.
+    `max_loaded_adapters` limits how many adapters an account can load
+    simultaneously on that base.
+  - `targets` describes each kind of weight in the compatibility table.
+    A `supported` target can be adapted. A `blocked` target prevents loading.
+    An `ignored` target loads without applying those weights.
+    `unspecified` means the table shows a dash.
+- `review` lists unresolved bases. Check for missing target information,
+  incompatible rank limits, or a disagreement between sources. An API flag
+  alone cannot establish whether the host accepts externally trained adapters.
+  Account access and capacity can still affect loading.
+
+If a requested source is unavailable or its format cannot be interpreted,
+the collector raises `fireworks.CollectionError`. A failed API check never
+silently falls back to the guides alone.
+
+## Data handling
+
+Whether a host may receive your raw data is a separate question. A host
+that requires training on its platform receives the training examples.
+Even with an imported adapter, the host receives the inputs you send for
+inference. The collector makes no assessment of the host’s data handling
+terms or your permission to send those inputs.
+
+## Run the tests
+
+After installation, run `python -m unittest discover -s tests`. The tests
+use simulated responses and need neither a network connection nor a key.
