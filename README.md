@@ -1,8 +1,16 @@
 # Who-Serves-What
 
-Which hosts can serve a LoRA adapter you trained elsewhere, and on which
-base models? Who-Serves-What checks serverless inference on CoreWeave and
-Fireworks.
+**Which serverless hosts can run a LoRA adapter you trained elsewhere?**
+
+Who-Serves-What is a Python alternative to
+[Benchmark Heaven’s provider explorer](https://benchmarkheaven.com/provider-explorer)
+for choosing a host based on adapter compatibility.
+[Benchmark Heaven](https://benchmarkheaven.com/) compares model performance
+and inference costs. Who-Serves-What checks CoreWeave and Fireworks for
+supported base models, LoRA rank limits, and upload requirements.
+
+For example, a host can offer your exact base model and still reject your
+rank-32 adapter if its serverless deployment caps the rank at 16.
 
 - A **host** is a service that runs a model and answers requests to it.
 - A **base** is the model that an adapter is added to.
@@ -101,3 +109,7 @@ terms or your permission to send those inputs.
 
 After installation, run `python -m unittest discover -s tests`. The tests
 use simulated responses and need neither a network connection nor a key.
+
+## License
+
+The code in this repository is available under the [MIT License](LICENSE).
