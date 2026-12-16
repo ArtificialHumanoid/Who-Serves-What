@@ -1,6 +1,6 @@
-"""Discover how hosts serve adapters on specific base models."""
+"""Compare model results by task and discover hosts for compatible adapters."""
 
-from . import coreweave, fireworks
+from . import coreweave, fireworks, rankings
 from ._sources import CollectionError
 
-__all__ = ["CollectionError", "coreweave", "fireworks"]
+__all__ = ["CollectionError", "coreweave", "fireworks", "rankings"]
