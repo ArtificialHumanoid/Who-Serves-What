@@ -1,4 +1,4 @@
-"""Discover serverless LoRA offerings directly from Fireworks."""
+"""Discover serverless and dedicated LoRA offerings directly from Fireworks."""
 
 import json
 import re
@@ -16,6 +16,9 @@ from ._sources import (
 
 _GUIDE = "https://docs.fireworks.ai/serverless/specialized-model-inference/overview"
 _MATRIX = "https://docs.fireworks.ai/models/serving-compatibility"
+_IMPORT = "https://docs.fireworks.ai/models/uploading-custom-models"
+_DEPLOYMENT = "https://docs.fireworks.ai/fine-tuning/deploying-loras"
+_TRAINING = "https://docs.fireworks.ai/fine-tuning/models"
 _API = "https://api.fireworks.ai/v1/accounts/fireworks/models"
 _BASE_ID = re.compile(r"accounts/fireworks/models/[a-z0-9][a-z0-9._-]*")
 _TARGETS = {
@@ -24,9 +27,20 @@ _TARGETS = {
     "Ignored": "ignored",
     "—": "unspecified",
 }
+_API_FLAGS = {"serverless": "supportsServerlessLora", "dedicated": "supportsLora"}
 
 
-def _documented(guide, matrix):
+def _rank_limits(text, pattern):
+    bounds = re.findall(pattern, text, re.MULTILINE)
+    if len(bounds) != 1:
+        raise CollectionError("Missing or ambiguous import rank limits")
+    lower, upper = map(positive, bounds[0])
+    if lower > upper:
+        raise CollectionError("Invalid import rank range")
+    return lower, upper
+
+
+def _serverless(guide, matrix):
     supported = section(guide, "## Supported models and limits")
     if not re.search(
         r"^You can load any compatible adapter, whether you trained it on Fireworks or elsewhere",
@@ -34,15 +48,10 @@ def _documented(guide, matrix):
         re.MULTILINE,
     ):
         raise CollectionError("External adapter import is no longer confirmed")
-    bounds = re.findall(
-        r"If you trained an adapter elsewhere,[^\n]*?rank must be between (\d+) and (\d+)\.",
+    lower, upper = _rank_limits(
         guide,
+        r"If you trained an adapter elsewhere,[^\n]*?rank must be between (\d+) and (\d+)\.",
     )
-    if len(bounds) != 1:
-        raise CollectionError("Missing or ambiguous import rank limits")
-    lower, upper = map(positive, bounds[0])
-    if lower > upper:
-        raise CollectionError("Invalid import rank range")
     bases = table(
         supported,
         ["Base model", "Model ID", "Max LoRA rank", "Max adapters loaded at a time"],
@@ -70,6 +79,53 @@ def _documented(guide, matrix):
         }
 
 
+def _dedicated(imports, deployment, training):
+    """
+    Find bases whose imported adapters can run on dedicated GPUs.
+
+    Fireworks deploys the adapters it trains and the ones you import in the
+    same way. Its guides name the bases only in a training table, so a base
+    missing from that table may still accept adapters.
+    """
+    if not re.search(
+        r"^> Uploaded LoRA adapters can be deployed to on-demand \(dedicated\) deployments\.",
+        section(imports, "## Importing trained models"),
+        re.MULTILINE,
+    ) or not re.search(
+        r"^> This page covers deploying trained LoRA models, whether created on the "
+        r"Fireworks platform or imported, to \*\*on-demand \(dedicated\) deployments\*\*\.",
+        deployment,
+        re.MULTILINE,
+    ):
+        raise CollectionError("Dedicated serving of imports is no longer confirmed")
+    lower, upper = _rank_limits(
+        imports,
+        r"^\* `r` - [^\n]*? an integer between (\d+) and (\d+), inclusive\s*$",
+    )
+    bases = table(
+        section(training, "## Model IDs"),
+        ["Base model", "Model ID", "Dedicated Training"],
+    )
+    seen = set()
+    for name, row in bases.items():
+        base = table_model_id(row["Model ID"], _BASE_ID, seen)
+        modes = set(row["Dedicated Training"].split(", "))
+        if modes != {"—"} and not modes <= {"LoRA", "full-parameter"}:
+            raise CollectionError("Unknown dedicated training mode")
+        if "LoRA" in modes:
+            yield {
+                "host": "Fireworks",
+                "deployment": "dedicated",
+                "base_id": base,
+                "base_name": name,
+                "adapter_support": "external",
+                "min_rank": lower,
+                "max_rank": upper,
+                "max_loaded_adapters": None,
+                "targets": None,
+            }
+
+
 def _api_bases(key):
     """Read every public base. Add-ons can inherit their parent's LoRA flag."""
     flags = {}
@@ -93,10 +149,12 @@ def _api_bases(key):
                 raise CollectionError("Invalid Fireworks base model ID")
             if base in flags:
                 raise CollectionError("Duplicate model in Fireworks List Models")
-            flag = model.get("supportsServerlessLora")
-            if flag is not None and not isinstance(flag, bool):
-                raise CollectionError("Invalid serverless LoRA flag")
-            flags[base] = flag
+            flags[base] = {}
+            for deployment, field in _API_FLAGS.items():
+                flag = model.get(field)
+                if flag is not None and not isinstance(flag, bool):
+                    raise CollectionError(f"Invalid {deployment} LoRA flag")
+                flags[base][deployment] = flag
         token = page.get("nextPageToken", "")
         if token == "":
             break
@@ -104,8 +162,11 @@ def _api_bases(key):
             raise CollectionError("Invalid or repeated Fireworks pagination token")
         tokens.add(token)
         params["pageToken"] = token
-    if not any(flag is not None for flag in flags.values()):
-        raise CollectionError("No serverless LoRA flags in Fireworks List Models")
+    for deployment in _API_FLAGS:
+        if all(flag[deployment] is None for flag in flags.values()):
+            raise CollectionError(
+                f"No {deployment} LoRA flags in Fireworks List Models"
+            )
     return flags
 
 
@@ -118,7 +179,8 @@ def collect(*, api_key=None):
 
     # Returns
     - A JSON-compatible dictionary of offerings, review items, sources, and
-      the UTC check time. No files are written.
+      the UTC check time. A base served both ways has one offering for each
+      deployment type. No files are written.
 
     # Raises
     - `CollectionError` if a requested source fails or its format changes.
@@ -127,30 +189,48 @@ def collect(*, api_key=None):
         not isinstance(api_key, str) or not re.fullmatch(r"[!-~]+", api_key)
     ):
         raise ValueError("Provide a nonempty API key without whitespace or omit it")
-    bases = list(_documented(read(_GUIDE + ".md"), read(_MATRIX + ".md")))
-    sources = {"guide": _GUIDE, "compatibility": _MATRIX + "#what-loads-on-smi"}
-    flags = None
+    rows = [
+        *_serverless(read(_GUIDE + ".md"), read(_MATRIX + ".md")),
+        *_dedicated(
+            read(_IMPORT + ".md"), read(_DEPLOYMENT + ".md"), read(_TRAINING + ".md")
+        ),
+    ]
+    sources = {
+        "guide": _GUIDE,
+        "compatibility": _MATRIX + "#what-loads-on-smi",
+        "dedicated_import": _IMPORT + "#importing-trained-models",
+        "dedicated_deployment": _DEPLOYMENT,
+        "dedicated_bases": _TRAINING + "#model-ids",
+    }
+    flags = {}
     if api_key is not None:
         flags = _api_bases(api_key)
         sources["model_api"] = "https://docs.fireworks.ai/api-reference/list-models"
 
     offerings, review = [], []
-    for row in bases:
-        base = row["base_id"]
-        flag = flags.pop(base, None) if flags is not None else None
+    for row in rows:
+        base, deployment, targets = row["base_id"], row["deployment"], row["targets"]
+        flag = flags.get(base, {}).get(deployment)
         if row["min_rank"] > row["max_rank"]:
             reason = "incompatible_rank"
-        elif "supported" not in row["targets"].values():
+        elif targets is not None and "supported" not in targets.values():
             reason = "targets_unconfirmed"
-        elif flags is not None and flag is not True:
+        elif api_key is not None and flag is not True:
             reason = "api_disagrees" if flag is False else "api_unconfirmed"
         else:
             offerings.append(row)
             continue
-        review.append({"base_id": base, "reason": reason})
+        review.append({"base_id": base, "deployment": deployment, "reason": reason})
 
     # A shared host alone doesn't establish the rules for importing adapters.
-    for base, flag in (flags or {}).items():
-        if flag:
-            review.append({"base_id": base, "reason": "import_unverified"})
+    documented = {row["base_id"] for row in rows if row["deployment"] == "serverless"}
+    for base, flag in flags.items():
+        if flag["serverless"] and base not in documented:
+            review.append(
+                {
+                    "base_id": base,
+                    "deployment": "serverless",
+                    "reason": "import_unverified",
+                }
+            )
     return report(sources, offerings, review)

@@ -18,6 +18,9 @@ rank-32 adapter if its serverless deployment caps the rank at 16.
 - An **adapter**, such as a [LoRA](https://arxiv.org/abs/2106.09685), is a small
   set of weights that changes what the base does and leaves the base's own
   weights as they were.
+- A **serverless** deployment shares the host’s hardware among customers and
+  usually charges per token. A **dedicated** deployment reserves hardware for
+  you and usually charges for the time it runs.
 
 With Python 3.10 or newer, run `python -m pip install .` in the checkout.
 The package uses only the Python standard library at runtime.
@@ -69,7 +72,7 @@ observed on December 15, 2026. SWE-Atlas-QnA-AA
 uses the snapshot date `2026-12-15` as its version. Use `view="index"` for
 published composite scores and their weighting rules.
 
-## Check serverless offerings
+## Find hosts for your adapter
 
 ```python
 from who_serves_what import coreweave, fireworks
@@ -77,13 +80,16 @@ from who_serves_what import coreweave, fireworks
 for provider in (coreweave, fireworks):
     report = provider.collect()
     for offer in report["offerings"]:
-        print(offer["host"], offer["base_id"], offer["min_rank"], offer["max_rank"])
+        ranks = offer["min_rank"], offer["max_rank"]
+        print(offer["host"], offer["deployment"], offer["base_id"], ranks)
 
     for item in report["review"]:
         print(item["base_id"], item["reason"])
 ```
 
 A **collector** reads a provider’s sources and returns structured records.
+CoreWeave’s collector covers serverless deployments. Fireworks’ collector
+covers serverless and dedicated deployments.
 Each call above reads public documentation, requires no credentials, writes
 no files, and makes no inference requests. You can call either collector
 independently and serialize its result with `json.dumps(report)`.
@@ -91,7 +97,8 @@ independently and serialize its result with `json.dumps(report)`.
 ### Narrow a leaderboard to available bases
 
 Pass collector reports to attach hosts to matching model versions. Set
-`hosts` to keep only the selected hosts’ offerings. This example uses
+`hosts` to keep only the selected hosts’ offerings. Set `deployment` to
+`"serverless"` or `"dedicated"` to keep only that kind. This example uses
 [Qwen’s Terminal-Bench 2.1 results](https://huggingface.co/Qwen/Qwen3.8-27B/blob/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md).
 
 ```python
@@ -101,6 +108,7 @@ board = rankings.leaderboard(
     "terminal", "Terminal-Bench", "2.1",
     reports=[coreweave.collect(), fireworks.collect()],
     hosts=["CoreWeave", "Fireworks"],
+    deployment="serverless",
 )
 for row in board["ranked"]:
     print(row["position"], row["model_version"], row["hosts"])
@@ -108,11 +116,12 @@ for row in board["unranked"]:
     print(row["hosts"], row["reason"])
 ```
 
-Each model or agent keeps its score and lists all matching host IDs on
-one row. Only `offerings` count toward availability. A provider’s `review`
-items still need confirmation. The exact `base_id` must match a model
-version or an explicit host-specific alias. For example, Qwen3.6-35B-A3B
-cannot inherit the score for Qwen3.6-27B.
+Each model or agent keeps its score on one row and lists every matching
+host ID with its deployment type. Only `offerings` count toward
+availability. A provider’s `review` items still need confirmation. The
+exact `base_id` must match a model version or an explicit host-specific
+alias. For example, Qwen3.6-35B-A3B cannot inherit the score for
+Qwen3.6-27B.
 
 An unranked row has `None` for position and score. Its reason distinguishes
 `unmatched_version` (no exact match), `ambiguous_version` (multiple matches),
@@ -133,13 +142,30 @@ compatibility unspecified.
 
 ### Fireworks
 
-`fireworks.collect()` reads the [serverless import guide](https://docs.fireworks.ai/serverless/specialized-model-inference/overview)
-and [target compatibility table](https://docs.fireworks.ai/models/serving-compatibility#what-loads-on-smi)
-on each run.
+`fireworks.collect()` reads Fireworks’ public guides on each run.
 
-To require an additional check against the
+- **Serverless:** The [serverless import guide](https://docs.fireworks.ai/serverless/specialized-model-inference/overview)
+  names each base and its limits. The
+  [target compatibility table](https://docs.fireworks.ai/models/serving-compatibility#what-loads-on-smi)
+  shows which weights load.
+- **Dedicated:** Fireworks [deploys imported adapters](https://docs.fireworks.ai/fine-tuning/deploying-loras)
+  in the same way as the ones it trains. Its
+  [upload rules](https://docs.fireworks.ai/models/uploading-custom-models#importing-trained-models)
+  set the rank limits. They say that only some bases accept adapters and leave
+  those bases unnamed, so the collector lists the bases that Fireworks
+  [trains with LoRA](https://docs.fireworks.ai/fine-tuning/models#model-ids).
+
+Confirm a dedicated base with Fireworks before you rely on it. A base missing
+from the training table may still accept adapters. Fireworks’
+[model library](https://fireworks.ai/models) can also contradict the table.
+On December 17, 2026, the library marked fine-tuning as unsupported for three
+of the table’s 33 bases: Beam 1.0, Nemotron Lightning 3.5, and
+Qwen3-VL-8B-Instruct.
+
+To require an additional check of each offering against the
 [List Models API](https://docs.fireworks.ai/api-reference/list-models),
-pass a key explicitly.
+pass a key explicitly. The check follows the API’s published format and has
+not yet been run with a live key.
 
 ```python
 import os
@@ -164,13 +190,18 @@ report = fireworks.collect(api_key=os.environ["FIREWORKS_API_KEY"])
     A `supported` target can be adapted. A `blocked` target prevents loading.
     An `ignored` target loads without applying those weights.
     `unspecified` means the table shows a dash.
-- `review` lists unresolved bases. Check for missing target information,
-  incompatible rank limits, or a disagreement between sources. An API flag
-  alone cannot establish whether the host accepts externally trained adapters.
-  Account access and capacity can still affect loading.
+- `review` lists unresolved bases and the deployment type in question. A base
+  can be under review for one type and offered for the other. Check for missing
+  target information, incompatible rank limits, or a disagreement between
+  sources. An API flag alone cannot establish whether the host accepts
+  externally trained adapters. Account access and capacity can still affect
+  loading.
 
-CoreWeave’s undocumented limits and `targets` appear as `None` in Python
-and `null` in JSON. Check with the host before relying on an unknown limit.
+Limits and `targets` that a collector cannot establish appear as `None` in
+Python and `null` in JSON. Check with the host before relying on an unknown
+limit. For example, which weights load on a dedicated Fireworks deployment
+depends on the base and on
+[how the adapter is served](https://docs.fireworks.ai/models/serving-compatibility).
 
 If a requested source is unavailable or its format cannot be interpreted,
 both collectors raise `who_serves_what.CollectionError`. A failed Fireworks

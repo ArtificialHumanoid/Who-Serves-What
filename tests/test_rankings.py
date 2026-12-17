@@ -47,10 +47,16 @@ def board(evaluation, **options):
     )
 
 
-def report(host, *ids):
+def report(host, *ids, deployment="serverless"):
     return {
         "offerings": [
-            {"host": host, "base_id": base, "base_name": "Alpha", "max_rank": 32}
+            {
+                "host": host,
+                "deployment": deployment,
+                "base_id": base,
+                "base_name": "Alpha",
+                "max_rank": 32,
+            }
             for base in ids
         ],
         "review": [{"base_id": "Lab/Gamma-1", "reason": "unconfirmed"}],
@@ -117,8 +123,16 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(
             alpha["hosts"],
             [
-                {"host": "CoreWeave", "base_id": "Lab/Alpha-1"},
-                {"host": "Fireworks", "base_id": "accounts/fireworks/models/a1"},
+                {
+                    "host": "CoreWeave",
+                    "base_id": "Lab/Alpha-1",
+                    "deployment": "serverless",
+                },
+                {
+                    "host": "Fireworks",
+                    "base_id": "accounts/fireworks/models/a1",
+                    "deployment": "serverless",
+                },
             ],
         )
         self.assertCountEqual(
@@ -130,6 +144,39 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(only["hosts"], alpha["hosts"][1:])
         self.assertEqual(len(board(TERMINAL, reports=reports)["ranked"]), 4)
         self.assertEqual(board(TERMINAL, reports=reports, hosts=[])["ranked"], [])
+
+    def test_dedicated_offering_never_counts_as_serverless(self):
+        alpha = "accounts/fireworks/models/a1"
+        reports = [
+            report("Fireworks", alpha),
+            report("Fireworks", alpha, "Lab/Beta-2", "Lab/New", deployment="dedicated"),
+        ]
+
+        def names(**options):
+            result = board(TERMINAL, reports=reports, **options)
+            return (
+                [row["model_version"] for row in result["ranked"]],
+                [
+                    row["hosts"][0]["base_id"]
+                    for row in result["unranked"]
+                    if row["hosts"]
+                ],
+            )
+
+        self.assertEqual(names(deployment="serverless"), (["Lab/Alpha-1"], []))
+        dedicated = (["Lab/Beta-2", "Lab/Alpha-1"], ["Lab/New"])
+        self.assertEqual(names(deployment="dedicated"), dedicated)
+        self.assertEqual(names(hosts="Fireworks"), dedicated)
+        self.assertEqual(names(hosts="CoreWeave", deployment="dedicated"), ([], []))
+        everything = board(TERMINAL, reports=reports)["ranked"]
+        self.assertEqual(len(everything), 4)
+        (both,) = [
+            r["hosts"] for r in everything if r["model_version"] == "Lab/Alpha-1"
+        ]
+        self.assertEqual([h["deployment"] for h in both], ["dedicated", "serverless"])
+        for unknown in ("Serverless", "on-demand", ""):
+            with self.subTest(deployment=unknown), self.assertRaises(ValueError):
+                board(TERMINAL, reports=reports, deployment=unknown)
 
     def test_ambiguous_match_never_assigns_a_score_to_a_host(self):
         alias = (("Fireworks", "accounts/fireworks/models/alpha"),)
@@ -208,6 +255,12 @@ class RankingTests(unittest.TestCase):
         reports = [
             report("CoreWeave", "Qwen/Qwen3.8-27B", "Qwen/Qwen3.6-35B-A3B"),
             report("Fireworks", "accounts/fireworks/models/muse-glimmer-30b"),
+            report(
+                "Fireworks",
+                "accounts/fireworks/models/qwen3p8-27b",
+                "accounts/fireworks/models/qwen3p6-27b",
+                deployment="dedicated",
+            ),
         ]
         result = rankings.leaderboard(
             "terminal",
@@ -218,7 +271,15 @@ class RankingTests(unittest.TestCase):
         )
         self.assertEqual(
             [(r["model_version"], r["score"]) for r in result["ranked"]],
-            [("Qwen/Qwen3.8-27B", 73.0), ("Muse Glimmer-30B", 51.7)],
+            [
+                ("Qwen/Qwen3.8-27B", 73.0),
+                ("Qwen/Qwen3.6-27B", 63.4),
+                ("Muse Glimmer-30B", 51.7),
+            ],
+        )
+        self.assertEqual(
+            [(h["host"], h["deployment"]) for h in result["ranked"][0]["hosts"]],
+            [("CoreWeave", "serverless"), ("Fireworks", "dedicated")],
         )
         (unmatched,) = result["unranked"]
         self.assertEqual(unmatched["hosts"][0]["base_id"], "Qwen/Qwen3.6-35B-A3B")

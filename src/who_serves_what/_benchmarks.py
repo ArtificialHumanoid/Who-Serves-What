@@ -105,8 +105,16 @@ PUBLISHED = (
             "37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
         ),
         results=(
-            Result("Qwen/Qwen3.8-27B", 73.0),
-            Result("Qwen/Qwen3.6-27B", 63.4),
+            Result(
+                "Qwen/Qwen3.8-27B",
+                73.0,
+                base_ids=(("Fireworks", "accounts/fireworks/models/qwen3p8-27b"),),
+            ),
+            Result(
+                "Qwen/Qwen3.6-27B",
+                63.4,
+                base_ids=(("Fireworks", "accounts/fireworks/models/qwen3p6-27b"),),
+            ),
             Result("Qwen3.7-Plus", 64.0),
             Result(
                 "Muse Glimmer-30B",

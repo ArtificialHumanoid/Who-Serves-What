@@ -13,6 +13,9 @@ from who_serves_what import _sources, fireworks
 
 GUIDE = "https://docs.fireworks.ai/serverless/specialized-model-inference/overview"
 MATRIX = "https://docs.fireworks.ai/models/serving-compatibility"
+IMPORT = "https://docs.fireworks.ai/models/uploading-custom-models"
+DEPLOYMENT = "https://docs.fireworks.ai/fine-tuning/deploying-loras"
+TRAINING = "https://docs.fireworks.ai/fine-tuning/models"
 API = "https://api.fireworks.ai/v1/accounts/fireworks/models"
 BASE = "accounts/fireworks/models/"
 
@@ -54,21 +57,71 @@ MATRIX_TEXT = """
 | Irrelevant | ❌ |
 """
 
+# Dedicated ranks differ from the serverless ones, so neither can stand in.
+IMPORT_TEXT = """
+## Importing trained models
+> Uploaded LoRA adapters can be deployed to on-demand (dedicated) deployments. Some can also be served on serverless.
 
-def model(name, flag=True, **overrides):
+### Requirements
+* `r` - The number of LoRA ranks. Must be an integer between 8 and 48, inclusive
+* `target_modules` - A list of target modules
+"""
+
+DEPLOYMENT_TEXT = """
+# Deploying trained models
+> This page covers deploying trained LoRA models, whether created on the Fireworks platform or imported, to **on-demand (dedicated) deployments**. See the guide.
+"""
+
+TRAINING_TEXT = """
+## Model IDs
+Every base model you can train.
+
+| Base model | Model ID | Serverless Training | Dedicated Training | Dedicated RL |
+| - | - | - | - | - |
+| Alpha | `accounts/fireworks/models/alpha` | — | LoRA, full-parameter | — |
+| Delta | `accounts/fireworks/models/delta` | Yes | LoRA | LoRA |
+| Epsilon | `accounts/fireworks/models/epsilon` | — | full-parameter | — |
+| Zeta | `accounts/fireworks/models/zeta` | Yes | — | — |
+
+## Next steps
+"""
+
+
+def model(name, serverless=True, lora=True, **overrides):
     return {
         "name": BASE + name,
         "public": True,
         "kind": "HF_BASE_MODEL",
-        "supportsServerlessLora": flag,
+        "supportsServerlessLora": serverless,
+        "supportsLora": lora,
         **overrides,
+    }
+
+
+def bases(result, deployment="serverless"):
+    return [
+        row["base_id"].removeprefix(BASE)
+        for row in result["offerings"]
+        if row["deployment"] == deployment
+    ]
+
+
+def reasons(result):
+    return {
+        (row["base_id"].removeprefix(BASE), row["deployment"]): row["reason"]
+        for row in result["review"]
     }
 
 
 class FireworksTests(unittest.TestCase):
     def setUp(self):
-        self.guide = GUIDE_TEXT
-        self.matrix = MATRIX_TEXT
+        self.docs = {
+            GUIDE: GUIDE_TEXT,
+            MATRIX: MATRIX_TEXT,
+            IMPORT: IMPORT_TEXT,
+            DEPLOYMENT: DEPLOYMENT_TEXT,
+            TRAINING: TRAINING_TEXT,
+        }
         self.pages = {}
         self.requests = []
         stub = patch("urllib.request.OpenerDirector.open", side_effect=self.respond)
@@ -80,9 +133,10 @@ class FireworksTests(unittest.TestCase):
         url = request.full_url
         self.requests.append(url)
         self.assertEqual(request.get_method(), "GET")
-        if url in (GUIDE + ".md", MATRIX + ".md"):
+        if url.removesuffix(".md") in self.docs:
+            self.assertTrue(url.endswith(".md"))
             self.assertFalse(request.has_header("Authorization"))
-            text = self.guide if url == GUIDE + ".md" else self.matrix
+            text = self.docs[url.removesuffix(".md")]
         else:
             self.assertEqual(url.partition("?")[0], API)
             self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
@@ -102,10 +156,13 @@ class FireworksTests(unittest.TestCase):
         self.assertEqual(
             datetime.fromisoformat(result["checked_at"]).tzinfo, timezone.utc
         )
-        self.assertEqual(set(result["sources"]), {"guide", "compatibility"})
-        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(
+            {url.partition("#")[0] for url in result["sources"].values()},
+            set(self.docs),
+        )
+        self.assertEqual(len(self.requests), 5)
         self.assertEqual(result["review"], [])
-        alpha, beta = result["offerings"]
+        alpha, beta = result["offerings"][:2]
         self.assertEqual(
             alpha,
             {
@@ -128,34 +185,56 @@ class FireworksTests(unittest.TestCase):
         self.assertEqual(beta["max_loaded_adapters"], 2)
         self.assertEqual(beta["targets"]["Indexer"], "unspecified")
 
-    def test_new_and_withdrawn_models_follow_current_documents(self):
-        self.guide = self.guide.replace("Alpha", "Gamma").replace("/alpha", "/gamma")
-        self.matrix = self.matrix.replace("Alpha", "Gamma").replace("\n", "\r\n")
-        self.assertCountEqual(
-            [row["base_id"] for row in fireworks.collect()["offerings"]],
-            [BASE + "gamma", BASE + "beta"],
-        )
-        self.guide = "\n".join(
-            line for line in self.guide.splitlines() if "| Beta |" not in line
-        )
+    def test_dedicated_offerings_need_a_base_that_takes_lora(self):
+        result = fireworks.collect()
+        self.assertEqual(bases(result, "dedicated"), ["alpha", "delta"])
         self.assertEqual(
-            [r["base_id"] for r in fireworks.collect()["offerings"]], [BASE + "gamma"]
+            result["offerings"][-1],
+            {
+                "host": "Fireworks",
+                "deployment": "dedicated",
+                "base_id": BASE + "delta",
+                "base_name": "Delta",
+                "adapter_support": "external",
+                "min_rank": 8,
+                "max_rank": 48,
+                "max_loaded_adapters": None,
+                "targets": None,
+            },
         )
 
+    def test_new_and_withdrawn_models_follow_current_documents(self):
+        for url in (GUIDE, MATRIX, TRAINING):
+            text = self.docs[url].replace("Alpha", "Gamma").replace("/alpha", "/gamma")
+            self.docs[url] = text.replace("\n", "\r\n")
+        self.docs[IMPORT] = IMPORT_TEXT.replace("\n", "\r\n")
+        result = fireworks.collect()
+        self.assertEqual(bases(result), ["gamma", "beta"])
+        self.assertEqual(bases(result, "dedicated"), ["gamma", "delta"])
+        for url, withdrawn in ((GUIDE, "| Beta |"), (TRAINING, "| Delta |")):
+            self.docs[url] = "\n".join(
+                line for line in self.docs[url].splitlines() if withdrawn not in line
+            )
+        result = fireworks.collect()
+        self.assertEqual(bases(result), ["gamma"])
+        self.assertEqual(bases(result, "dedicated"), ["gamma"])
+
     def test_missing_target_column_or_incompatible_rank_requires_review(self):
-        for text, matrix in [
-            (GUIDE_TEXT, MATRIX_TEXT.replace("Alpha", "Alpha Pro")),
-            (GUIDE_TEXT.replace("32", "2"), MATRIX_TEXT),
+        for guide, matrix, reason in [
+            (
+                GUIDE_TEXT,
+                MATRIX_TEXT.replace("Alpha", "Alpha Pro"),
+                "targets_unconfirmed",
+            ),
+            (GUIDE_TEXT.replace("32", "2"), MATRIX_TEXT, "incompatible_rank"),
         ]:
-            with self.subTest(guide=text):
-                self.guide, self.matrix = text, matrix
+            with self.subTest(reason=reason):
+                self.docs |= {GUIDE: guide, MATRIX: matrix}
                 result = fireworks.collect()
-                self.assertEqual(
-                    [r["base_id"] for r in result["offerings"]], [BASE + "beta"]
-                )
-                self.assertEqual(
-                    [r["base_id"] for r in result["review"]], [BASE + "alpha"]
-                )
+                self.assertEqual(bases(result), ["beta"])
+                self.assertEqual(reasons(result), {("alpha", "serverless"): reason})
+                # The serverless problem leaves the dedicated offering in place.
+                self.assertEqual(bases(result, "dedicated"), ["alpha", "delta"])
 
     def test_document_changes_cannot_silently_confirm_support(self):
         for bad in [
@@ -178,9 +257,9 @@ class FireworksTests(unittest.TestCase):
             GUIDE_TEXT.replace("/beta", "/../beta"),
         ]:
             with self.subTest(guide=bad), self.assertRaises(fireworks.CollectionError):
-                self.guide = bad
+                self.docs[GUIDE] = bad
                 fireworks.collect()
-        self.guide = GUIDE_TEXT
+        self.docs[GUIDE] = GUIDE_TEXT
         for bad in [
             "",
             MATRIX_TEXT.replace("❌", "?"),
@@ -188,8 +267,50 @@ class FireworksTests(unittest.TestCase):
             MATRIX_TEXT.replace("Experts", "Attention"),
         ]:
             with self.subTest(matrix=bad), self.assertRaises(fireworks.CollectionError):
-                self.matrix = bad
+                self.docs[MATRIX] = bad
                 fireworks.collect()
+
+    def test_dedicated_document_changes_cannot_silently_confirm_support(self):
+        for url, text, changes in [
+            (
+                IMPORT,
+                IMPORT_TEXT,
+                [
+                    ("can be deployed", "cannot be deployed"),
+                    ("(dedicated) deployments.", "(dedicated) deployments in beta."),
+                    ("## Importing", "## Training"),
+                    ("8 and 48", "48 and 8"),
+                    ("inclusive", "inclusive, on some bases"),
+                    ("* `r` -", "* `rank` -"),
+                ],
+            ),
+            (
+                DEPLOYMENT,
+                DEPLOYMENT_TEXT,
+                [(" or imported", ""), ("on-demand (dedicated)", "serverless")],
+            ),
+            (
+                TRAINING,
+                TRAINING_TEXT,
+                [
+                    ("## Model IDs", "## Models"),
+                    ("Dedicated Training", "Training"),
+                    ("| LoRA | LoRA |", "| QLoRA | LoRA |"),
+                    ("LoRA, full-parameter", "LoRA, —"),
+                    ("/delta`", "/alpha`"),
+                    ("/delta`", "/../delta`"),
+                ],
+            ),
+        ]:
+            for old, new in changes:
+                self.assertIn(old, text)
+                self.docs[url] = text.replace(old, new)
+                with (
+                    self.subTest(url=url, new=new),
+                    self.assertRaises(fireworks.CollectionError),
+                ):
+                    fireworks.collect()
+            self.docs[url] = text
 
     def test_empty_key_and_malformed_key_never_make_a_request(self):
         for value in ("", " ", "foo\nbar", 123):
@@ -220,43 +341,71 @@ class FireworksTests(unittest.TestCase):
                 ],
                 "nextPageToken": token,
             },
-            token: {"models": [model("beta", False), model("new")]},
+            token: {
+                "models": [
+                    model("beta", False),
+                    model("new"),
+                    model("delta", False, False),
+                ]
+            },
         }
         result = fireworks.collect(api_key="test-key")
-        self.assertEqual(len(self.requests), 4)
+        self.assertEqual(len(self.requests), 7)
         self.assertIn("model_api", result["sources"])
         self.assertNotIn(token, json.dumps(result))
         self.assertNotIn("test-key", json.dumps(result))
-        self.assertEqual([r["base_id"] for r in result["offerings"]], [BASE + "alpha"])
+        self.assertEqual(bases(result), ["alpha"])
+        self.assertEqual(bases(result, "dedicated"), ["alpha"])
         self.assertEqual(
-            {r["base_id"]: r["reason"] for r in result["review"]},
-            {BASE + "beta": "api_disagrees", BASE + "new": "import_unverified"},
+            reasons(result),
+            {
+                ("beta", "serverless"): "api_disagrees",
+                ("delta", "dedicated"): "api_disagrees",
+                ("new", "serverless"): "import_unverified",
+            },
         )
 
     def test_api_and_guide_agree_on_every_base(self):
-        self.pages = {
-            "": {"models": [model("alpha"), model("beta")], "nextPageToken": ""}
-        }
+        models = [model("alpha"), model("beta"), model("delta", False)]
+        self.pages = {"": {"models": models, "nextPageToken": ""}}
         verified = fireworks.collect(api_key="test-key")
         self.assertEqual(verified["offerings"], fireworks.collect()["offerings"])
         self.assertEqual(verified["review"], [])
 
+        # A serverless flag on a dedicated base can't add a serverless offering.
+        models[-1] = model("delta")
+        flagged = fireworks.collect(api_key="test-key")
+        self.assertEqual(flagged["offerings"], verified["offerings"])
+        self.assertEqual(
+            reasons(flagged), {("delta", "serverless"): "import_unverified"}
+        )
+
     def test_missing_api_confirmation_cannot_be_inferred(self):
         unknown = model("alpha")
-        del unknown["supportsServerlessLora"]
+        del unknown["supportsServerlessLora"], unknown["supportsLora"]
         self.pages = {"": {"models": [unknown, model("another", False)]}}
         result = fireworks.collect(api_key="test-key")
         self.assertEqual(result["offerings"], [])
         self.assertEqual(
-            [r["reason"] for r in result["review"]], ["api_unconfirmed"] * 2
+            reasons(result),
+            {
+                ("alpha", "serverless"): "api_unconfirmed",
+                ("beta", "serverless"): "api_unconfirmed",
+                ("alpha", "dedicated"): "api_unconfirmed",
+                ("delta", "dedicated"): "api_unconfirmed",
+            },
         )
 
     def test_missing_api_field_across_all_bases_is_a_schema_failure(self):
-        unknown = model("beta")
-        del unknown["supportsServerlessLora"]
-        self.pages = {"": {"models": [unknown]}}
-        with self.assertRaises(fireworks.CollectionError):
-            fireworks.collect(api_key="test-key")
+        for field in ("supportsServerlessLora", "supportsLora"):
+            unknown = model("beta")
+            del unknown[field]
+            self.pages = {"": {"models": [unknown]}}
+            with (
+                self.subTest(field=field),
+                self.assertRaises(fireworks.CollectionError),
+            ):
+                fireworks.collect(api_key="test-key")
 
     def test_api_failures_do_not_return_partially_checked_results(self):
         first = {"models": [model("alpha")], "nextPageToken": "secret-token"}
@@ -270,6 +419,7 @@ class FireworksTests(unittest.TestCase):
             {"models": [model("../invalid")]},
             {"models": [model("beta") | {"name": None}]},
             {"models": [model("beta", "true")]},
+            {"models": [model("beta", lora="true")]},
             {"models": [model("beta")], "nextPageToken": "secret-token"},
             URLError("private test-key secret-token"),
         ]:

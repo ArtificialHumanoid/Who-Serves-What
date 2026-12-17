@@ -41,19 +41,20 @@ def _participants(evaluation):
     return scores, aliases
 
 
-def _match_hosts(reports, hosts, versions, aliases):
+def _match_hosts(reports, hosts, deployment, versions, aliases):
     # Display names can identify a whole family. Only exact base IDs and
     # explicitly documented host-specific aliases can establish a match.
     offers = {
-        (offer["host"], offer["base_id"])
+        (offer["host"], offer["base_id"], offer["deployment"])
         for report in reports
         for offer in report["offerings"]
-        if hosts is None or offer["host"] in hosts
+        if (hosts is None or offer["host"] in hosts)
+        and deployment in (None, offer["deployment"])
     }
     matched = defaultdict(list)
     unresolved = []
-    for host, base_id in sorted(offers):
-        identity = {"host": host, "base_id": base_id}
+    for host, base_id, kind in sorted(offers):
+        identity = {"host": host, "base_id": base_id, "deployment": kind}
         candidates = set(aliases.get((host, base_id), ()))
         if base_id in versions:
             candidates.add(base_id)
@@ -82,14 +83,18 @@ def leaderboard(
     view="model",
     reports=(),
     hosts=None,
+    deployment=None,
     evaluations=PUBLISHED,
 ):
     """Rank one benchmark version under one evaluation protocol.
 
     Reports attach host IDs to exact versions. Supplying hosts restricts
-    the board to offerings from those hosts. The JSON-compatible result
+    the board to offerings from those hosts. Supplying a deployment restricts
+    it to "serverless" or "dedicated" offerings. The JSON-compatible result
     gives tied scores the same position within the selected participants.
     """
+    if deployment not in (None, "serverless", "dedicated"):
+        raise ValueError("Choose serverless or dedicated deployments")
     key = (task, benchmark, version)
     evaluation = _selection(view, evaluations).get(key)
     if evaluation is None:
@@ -99,10 +104,11 @@ def leaderboard(
         hosts = {hosts} if isinstance(hosts, str) else set(hosts)
     scores, aliases = _participants(evaluation)
     versions = {model for model, _ in scores}
-    matched, unranked = _match_hosts(reports, hosts, versions, aliases)
+    matched, unranked = _match_hosts(reports, hosts, deployment, versions, aliases)
+    restricted = hosts is not None or deployment is not None
     ranked = []
     for (model, agent), values in sorted(scores.items()):
-        if hosts is not None and model not in matched:
+        if restricted and model not in matched:
             continue
         score = next(iter(values)) if len(values) == 1 else None
         row = {
