@@ -4,6 +4,7 @@ import json
 import unittest
 from dataclasses import replace
 from fractions import Fraction
+from importlib.util import find_spec
 from itertools import combinations_with_replacement, product
 
 from who_serves_what import rankings
@@ -579,6 +580,24 @@ class RankingTests(unittest.TestCase):
         conflict = replace(TERMINAL, results=(Result("A", low), Result("A", high)))
         self.assertEqual(board(conflict)["unranked"][0]["reason"], "ambiguous_score")
 
+    @unittest.skipUnless(find_spec("numpy"), "requires NumPy")
+    def test_fixed_width_fractions_rank_exactly_and_serialize(self):
+        from numpy import int32
+
+        # Comparing these scores requires a product larger than a signed int32.
+        a = Result("A", Fraction(int32(49_999), int32(50_000)))
+        b = Result("B", Fraction(int32(1), int32(50_001)))
+        expected = {"A": [49_999, 50_000], "B": [1, 50_001]}
+        for higher, order in ((True, ["A", "B"]), (False, ["B", "A"])):
+            study = replace(TERMINAL, results=(a, b), higher_is_better=higher)
+            rows = board(study)["ranked"]
+            self.assertEqual([r["model_version"] for r in rows], order)
+            self.assertEqual([r["position"] for r in rows], [1, 2])
+            for row in json.loads(json.dumps(rows)):
+                pair = expected[row["model_version"]]
+                self.assertEqual(row["score_bounds"], [pair, pair])
+                self.assertEqual(row["reported_scores"], [pair])
+
     def test_display_limits_do_not_discard_extreme_rational_scores(self):
         scores = (Fraction(10**400, 3), Fraction(1, 10**400), Fraction(0))
         study = replace(
@@ -636,6 +655,23 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(missing["reason"], "missing_score")
         self.assertIsNone(missing["position_bounds"])
         self.assertEqual(missing["reported_scores"], [None, None])
+
+    def test_missing_reports_leave_known_scores_and_conflicts_intact(self):
+        for values in ([100, None], [None, 100], ["100", None, 100]):
+            rows = tuple(Result("A", x) for x in values) + (Result("B", 99),)
+            result = board(replace(TERMINAL, results=rows))
+            self.assertFalse(result["unranked"])
+            first, second = result["ranked"]
+            self.assertEqual((first["model_version"], first["position"]), ("A", 1))
+            self.assertEqual(first["score_bounds"], [[100, 1], [100, 1]])
+            self.assertEqual(first["reported_scores"], values)
+            self.assertEqual(second["position"], 2)
+
+        values = [100, None, 99]
+        rows = tuple(Result("A", x) for x in values)
+        (conflict,) = board(replace(TERMINAL, results=rows))["unranked"]
+        self.assertEqual(conflict["reason"], "ambiguous_score")
+        self.assertEqual(conflict["reported_scores"], values)
 
     def test_singleton_score_intersection_drives_display_in_either_order(self):
         for reports in (["67", "68"], ["68", "67"]):

@@ -5,6 +5,7 @@ import unittest
 from dataclasses import replace
 from decimal import localcontext
 from fractions import Fraction
+from importlib.util import find_spec
 from itertools import permutations
 
 from who_serves_what import rates
@@ -247,6 +248,24 @@ class RateTests(unittest.TestCase):
                 saved = json.loads(json.dumps(board, allow_nan=False))
                 replay = Evaluation.from_board(saved)
                 self.assertEqual(replay.results, tuple(exact + reported))
+                self.assertEqual(rates.leaderboards(evaluations=[replay]), [board])
+
+    @unittest.skipUnless(find_spec("numpy"), "requires NumPy")
+    def test_fixed_width_percentages_survive_grouping_and_replay(self):
+        from numpy import int64
+
+        # In the second case even comparing the percentage with 100 can overflow.
+        for n, d, count, total in ((200, 3, 2, 3), (1, 10**17, 1, 10**19)):
+            with self.subTest(n=n, d=d):
+                rate = Fraction(int64(n), int64(d))
+                exact = Result("A", rate=rate, denominator=total)
+                counted = Result("B", numerator=count, denominator=total)
+                (board,) = boards(exact, exact, counted)
+                saved = json.loads(json.dumps(board))
+                self.assertEqual([r["position"] for r in saved["ranked"]], [1, 1])
+                self.assertEqual(saved["observations"][0]["rate"], [n, d])
+                replay = Evaluation.from_board(saved)
+                self.assertEqual(replay.results, (exact, counted))
                 self.assertEqual(rates.leaderboards(evaluations=[replay]), [board])
 
     def test_rate_requires_explicit_evidence(self):

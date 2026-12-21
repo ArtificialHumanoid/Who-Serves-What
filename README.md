@@ -138,8 +138,12 @@ assert low > Fraction("66.161")
 
 When the endpoints differ, a threshold between them can leave the
 decision open. For each participant, `reported_scores` keeps the inputs
-in source order. Fractions use integer pairs and rounded decimals retain
-their original strings. The [ranking rules](DESIGN.md#exact-arithmetic-and-reporting-precision)
+in source order, including `None` for missing scores. For example,
+`[100, None]` gives a score of 100. If every score is missing, the
+participant stays unranked with `missing_score`.
+
+Fractions use integer pairs and rounded decimals retain their original
+strings. The [ranking rules](DESIGN.md#exact-arithmetic-and-reporting-precision)
 explain how uncertainty affects positions.
 
 ## Compare across tasks
@@ -529,6 +533,8 @@ terms or your permission to send those inputs.
 
 After installation, run `python -m unittest discover -s tests`. The tests
 use simulated responses and need neither a network connection nor a key.
+If NumPy is installed, the suite also checks fractions built from its
+fixed-width integers.
 
 ## License
 

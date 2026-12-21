@@ -8,6 +8,12 @@ from math import isfinite
 _DECIMAL = r"[0-9]+(?:\.[0-9]+)?"
 
 
+def _native_fraction(value: Fraction) -> Fraction:
+    """Use Python integers for arithmetic, hashing, and JSON output."""
+    # Fraction(value) can retain fixed-width integers from the original ratio.
+    return Fraction(int(value.numerator), int(value.denominator))
+
+
 @dataclass(frozen=True)
 class Result:
     """Supply a point score or a decimal string rounded to its last place."""
@@ -24,10 +30,11 @@ class Result:
             not isinstance(self.agent, str) or not self.agent.strip()
         ):
             raise ValueError("Each agent needs a name")
-        if not (
+        if isinstance(self.score, Fraction):
+            object.__setattr__(self, "score", _native_fraction(self.score))
+        elif not (
             self.score is None
             or type(self.score) is int
-            or isinstance(self.score, Fraction)
             or (type(self.score) is float and isfinite(self.score))
             or (
                 isinstance(self.score, str)

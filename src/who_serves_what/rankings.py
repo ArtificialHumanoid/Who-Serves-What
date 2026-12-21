@@ -272,12 +272,10 @@ def _reported_value(value):
 
 def _score(row, values):
     """Use the unique score when known, otherwise display the finest report."""
-    if None in values:
-        row["reason"] = (
-            "ambiguous_score" if any(v is not None for v in values) else "missing_score"
-        )
+    reports = [_bounds(value) for value in values if value is not None]
+    if not reports:
+        row["reason"] = "missing_score"
         return
-    reports = [_bounds(value) for value in values]
     low = max(start for start, _ in reports)
     high = min(end for _, end in reports)
     if low > high:

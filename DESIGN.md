@@ -136,9 +136,19 @@ arithmetic keeps it separate from the error a float conversion could introduce.
 An integer or fraction supplies a single score. A finite float supplied
 as a score specifies its stored binary value, with no inferred tolerance.
 
-Intersect the intervals for the same participant. Incompatible scores
-give `ambiguous_score`. For a measured rate, first restrict each interval
-to [feasible whole event counts](#ranking-rounded-percentages).
+For scores and rates, rebuild each supplied `Fraction` from Python
+integers when constructing the result. A fraction can retain fixed-width
+integers from libraries such as NumPy. Even when each numerator and
+denominator fits in 32 bits, their products can overflow during comparison.
+Using Python integers also lets us hash the fractions and write their
+integer pairs to JSON.
+
+Intersect the available score intervals for the same participant.
+A missing report imposes no constraint. If all scores are missing, return
+`missing_score`. If the intervals have no common value, return
+`ambiguous_score`.
+For a measured rate, first restrict each interval to
+[feasible whole event counts](#ranking-rounded-percentages).
 The two comparisons then use the same rule in their respective units.
 
 Competition rank is one plus the number of rivals with strictly better

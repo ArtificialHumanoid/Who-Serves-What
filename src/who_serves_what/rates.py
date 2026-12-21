@@ -6,7 +6,7 @@ from dataclasses import KW_ONLY, dataclass, fields
 from fractions import Fraction
 from math import ceil, floor
 
-from ._benchmarks import _DECIMAL
+from ._benchmarks import _DECIMAL, _native_fraction
 from .rankings import _bounds, _matches, _rank_ranges, _reported_value
 
 __all__ = ["Evaluation", "Result", "leaderboards"]
@@ -47,14 +47,17 @@ class Result:
             if count is not None and (type(count) is not int or count < 0):
                 raise ValueError("Counts must be nonnegative integers or None")
         if self.rate is not None:
-            if not isinstance(self.rate, Fraction) and not (
-                isinstance(self.rate, str) and re.fullmatch(_DECIMAL, self.rate)
-            ):
+            if isinstance(self.rate, Fraction):
+                percent = _native_fraction(self.rate)
+                object.__setattr__(self, "rate", percent)
+            elif isinstance(self.rate, str) and re.fullmatch(_DECIMAL, self.rate):
+                percent = Fraction(self.rate)
+            else:
                 raise ValueError(
                     "Use a Fraction for an exact percentage or a decimal string "
                     "for a rounded percentage"
                 )
-            if not 0 <= Fraction(self.rate) <= 100:
+            if not 0 <= percent <= 100:
                 raise ValueError("Use a percentage between 0 and 100")
             if self.denominator == 0:
                 raise ValueError("An empty population has no rate")
