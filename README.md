@@ -197,7 +197,7 @@ study = rates.Evaluation(
                      safeguards="Content review", numerator=2, denominator=10),
         rates.Result("Lab/Alpha-1", provider="Example", access_tier="Reviewed",
                      safeguards="Manual review", numerator=0, denominator=10),
-        rates.Result("Lab/Alpha-1", provider="Example", rate=10, denominator=10),
+        rates.Result("Lab/Alpha-1", provider="Example", rate="10", denominator=10),
     ),
 )
 (board,) = rates.leaderboards(evaluations=[study])
@@ -212,13 +212,35 @@ assert not rates.leaderboards(evaluations=[study], outcome="verified_completion"
 The reviewed tier recorded zero provider blocks. A model can still
 refuse, make an unsuccessful attempt, or return no answer.
 Report each measured outcome in its own `rates.Evaluation`. For a ranking,
-set `higher_is_better=True` or `False`. Supply both counts when available.
-When a count is missing, supply the published percentage as `rate` if known.
+set `higher_is_better=True` or `False`.
 
-For example, a reported 66.7% shares a position with 2 out of 3 on
-the same test. The reported row keeps its percentage and its unknown
-numerator. The [ranking rules](DESIGN.md#ranking-rounded-percentages)
-use the whole event counts consistent with the evidence.
+### Supply an exact or rounded percentage
+
+Supply both counts when available. If a count is missing, use `rate` to
+give the percentage on a scale from 0 to 100. Choose the form that
+matches the source.
+
+```python
+from fractions import Fraction
+
+from who_serves_what import rates
+
+counted = rates.Result("A", numerator=2, denominator=3)
+exact = rates.Result("B", rate=Fraction(200, 3), denominator=3)
+rounded = rates.Result("C", rate="66.7", denominator=3)
+```
+
+All three share a position on the same test. Only A reports a numerator.
+The string specifies rounding to the last written place, so `"67.00"`
+is more precise than `"67.0"`. Use `Fraction(67)` for exactly 67%.
+
+**Migration.** Bare integers and floats are no longer accepted for `rate`,
+including in older saved observations. Recover the counts or the original
+decimal text from the source. Converting a float to a string or a fraction
+cannot recover lost precision. If the source gives no usable precision,
+leave `rate` unset. The displayed `row["rate"]` is a float when available.
+The [ranking rules](DESIGN.md#ranking-rounded-percentages) use exact
+arithmetic throughout the comparison.
 
 | Unranked reason | Example |
 | --- | --- |
@@ -245,7 +267,9 @@ displays 67.5%. A count of 3,377 fits that percentage but falls outside
 the range for 67%, so both observations matter.
 
 `board["observations"]` keeps the distinct inputs in source order,
-including each report's access rules link. `rates.Evaluation.from_board`
+including each report's access rules link. In this JSON data an exact
+percentage is an integer pair such as `[200, 3]`. A rounded percentage
+retains its original string. `rates.Evaluation.from_board`
 uses those inputs and the board's metadata to rebuild the comparison.
 Calling `leaderboards` again recomputes the positions and reasons.
 

@@ -1,13 +1,11 @@
 """Compare measured outcomes for the configurations that were actually tested."""
 
+import re
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import KW_ONLY, dataclass, fields, replace
-from decimal import Decimal
 from fractions import Fraction
 from math import ceil, floor
-from operator import ge, gt
-from sys import float_info
 
 from .rankings import _assign_positions, _matches
 
@@ -28,7 +26,7 @@ _OUTCOMES = {
 
 @dataclass(frozen=True)
 class Result:
-    """One measured event for one configuration. Rates are percentages."""
+    """Supply counts, an exact percentage as a Fraction, or a rounded decimal string."""
 
     model_version: str
     _: KW_ONLY
@@ -40,7 +38,7 @@ class Result:
     access_rules_url: str | None = None
     numerator: int | None = None
     denominator: int | None = None
-    rate: float | None = None
+    rate: Fraction | str | None = None
 
     def __post_init__(self):
         if not isinstance(self.model_version, str) or not self.model_version.strip():
@@ -49,7 +47,15 @@ class Result:
             if count is not None and (type(count) is not int or count < 0):
                 raise ValueError("Counts must be nonnegative integers or None")
         if self.rate is not None:
-            if type(self.rate) not in (int, float) or not 0 <= self.rate <= 100:
+            if not isinstance(self.rate, Fraction) and not (
+                isinstance(self.rate, str)
+                and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", self.rate)
+            ):
+                raise ValueError(
+                    "Use a Fraction for an exact percentage or a decimal string "
+                    "for a rounded percentage"
+                )
+            if not 0 <= Fraction(self.rate) <= 100:
                 raise ValueError("Use a percentage between 0 and 100")
             if self.denominator == 0:
                 raise ValueError("An empty population has no rate")
@@ -58,6 +64,22 @@ class Result:
                 raise ValueError("The numerator exceeds the denominator")
             if self.rate is not None:
                 raise ValueError("Supply a percentage only when a count is missing")
+
+    def _observation(self):
+        """Keep the source precision and encode rational percentages as integer pairs."""
+        row = vars(self).copy()
+        if isinstance(self.rate, Fraction):
+            row["rate"] = [self.rate.numerator, self.rate.denominator]
+        return row
+
+    @classmethod
+    def _from_observation(cls, row):
+        rate = row["rate"]
+        if isinstance(rate, list):
+            if len(rate) != 2 or any(type(n) is not int for n in rate) or rate[1] <= 0:
+                raise ValueError("Expected an integer pair with a positive denominator")
+            row = {**row, "rate": Fraction(*rate)}
+        return cls(**row)
 
     def _configuration(self):
         return (
@@ -113,7 +135,8 @@ class Evaluation:
         """Rebuild one comparison from its source observations, ignoring derived rows."""
         metadata = {f.name: board[f.name] for f in fields(cls) if f.name != "results"}
         return cls(
-            **metadata, results=tuple(Result(**r) for r in board["observations"])
+            **metadata,
+            results=tuple(Result._from_observation(r) for r in board["observations"]),
         )
 
 
@@ -182,49 +205,21 @@ class _Measurement:
     allowance: Fraction = Fraction(0)
 
 
-def _percentages(total):
-    """Yield monotone calculations of a percentage from a whole count."""
-    yield lambda n: 100 * n / total
-    yield lambda n: n / total * 100
-    # Multiplication by a floating-point unit converts n to a float first.
-    # Once consecutive integers collapse, this can admit disjoint ranges.
-    if total <= 1 << float_info.mant_dig:
-        unit = 100 / total
-        yield lambda n: n * unit
-
-
-def _first_count(total, percent, comparison, rate):
-    """Find the first count passing a monotone test, or total + 1."""
-    left, right = 0, total + 1
-    while left < right:
-        count = (left + right) // 2
-        if comparison(percent(count), rate):
-            right = count
-        else:
-            left = count + 1
-    return left
-
-
 def _measure(row):
-    """Bound the possible counts without filling in a missing numerator."""
+    """Bound whole counts exactly, keeping reported precision separate from the value."""
+    total = row["denominator"]
     if row["numerator"] is not None:
-        return _Measurement(row, row["numerator"], row["numerator"])
+        count = row["numerator"]
+        return _Measurement(row, count, count)
 
     rate = row["rate"]
-    total = row["denominator"]
-    reported = Decimal(str(rate).removesuffix(".0"))
-    places = max(0, -reported.as_tuple().exponent)
-    allowance = Fraction(1, 2 * 10**places)
-    low = max(0, ceil((Fraction(reported) - allowance) * total / 100))
-    high = min(total, floor((Fraction(reported) + allowance) * total / 100))
-
-    # A calculated float can fall outside the printed decimal's bounds.
-    # Check each order of operations for an exact match.
-    for percent in _percentages(total):
-        first = _first_count(total, percent, ge, rate)
-        if first <= total and percent(first) == rate:
-            low = min(low, first)
-            high = max(high, _first_count(total, percent, gt, rate) - 1)
+    allowance = Fraction(0)
+    if isinstance(rate, str):
+        places = len(rate.partition(".")[2])
+        allowance = Fraction(1, 2 * 10**places)
+    percent = Fraction(rate)
+    low = max(0, ceil((percent - allowance) * total / 100))
+    high = min(total, floor((percent + allowance) * total / 100))
     return _Measurement(row, low, high, allowance)
 
 
@@ -252,7 +247,7 @@ def _combine(measurements):
             _attach_links(row, copies)
         return None
 
-    best = min(measurements, key=lambda m: m.allowance)
+    best = min(measurements, key=lambda m: (m.row["numerator"] is None, m.allowance))
     _attach_links(best.row, measurements)
     return replace(best, low=low, high=high)
 
@@ -301,8 +296,6 @@ def _board(task, evaluation, results):
         elif result.rate is None and result.numerator is None:
             row["reason"] = "missing_rate"
         else:
-            if result.numerator is not None:
-                row["rate"] = 100 * result.numerator / result.denominator
             observations[result._configuration()].append(_measure(row))
 
     candidates = []
@@ -317,12 +310,18 @@ def _board(task, evaluation, results):
 
     ranked = _rank_rates(candidates, evaluation.higher_is_better)
     unranked = [row for row in records if "reason" in row]
+    # Only the display value loses precision. Replay reads the original observations.
+    for row in ranked + unranked:
+        if row["numerator"] is not None and row["denominator"]:
+            row["rate"] = 100 * row["numerator"] / row["denominator"]
+        elif row["rate"] is not None:
+            row["rate"] = float(row["rate"])
     metadata = {k: v for k, v in vars(evaluation).items() if k != "results"}
     return {
         **metadata,
         "task": task,
         "unit": "%",
-        "observations": [vars(result).copy() for result in results],
+        "observations": [result._observation() for result in results],
         "ranked": ranked,
         "unranked": unranked,
     }

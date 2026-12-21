@@ -198,30 +198,38 @@ of zero safety blocks](https://artificialanalysis.ai/articles/trusted-access-mod
 gives no count of answers or completed tasks and does not identify who
 would have blocked a request.
 
-With both counts and a positive denominator, compute
-`100 * numerator / denominator`. When a count is missing, retain any
-reported percentage and list omissions in `missing_counts`.
-Never reconstruct a count from a rounded rate. A missing or zero
+With both counts and a positive denominator, compute the percentage
+as an exact ratio. When a count is missing, retain any reported
+percentage and list omissions in `missing_counts`.
+Never fill in a missing count from a rate. A missing or zero
 denominator, a missing rate, or an unspecified ranking direction leaves
 a row unranked. A missing rate does not invalidate another observation.
 
 ### Ranking rounded percentages
 
-For a fixed denominator, each measurement allows a range of whole
-event counts. An exact numerator permits just that count. A reported
-66.7% covers 66.65% through 66.75%, including both endpoints. We allow
-half a unit in the last decimal place. Numeric inputs lose trailing
-zeros, so 67.0 and 67 have the same precision.
+Separate uncertainty in the input from errors introduced by arithmetic.
+For example, two successes in three trials give exactly 200/3 percent.
+Both `66.66666666666667` and `66.66666666666666` can appear in floating-point
+calculations of that percentage. Seeing either number cannot establish how
+the source obtained it. The caller supplies the interpretation explicitly.
 
-The range also includes counts that produce the reported number in
-floating-point arithmetic. For example, `100 * 2 / 3` gives
-`66.66666666666667`, while `2 / 3 * 100` gives `66.66666666666666`.
-For each calculation, binary search finds the first and last whole
-counts that give the reported value exactly. We also check
-`numerator * (100 / denominator)` when every count up to the denominator
-is exactly representable as a float (through 2⁵³ for binary64).
-Above that limit the multiplication can round the count itself and
-admit disjoint ranges. Reported percentages must lie between 0 and 100.
+The [input form](README.md#supply-an-exact-or-rounded-percentage) states
+what the source supplies. For a fixed positive denominator `d`, work with
+whole event counts between zero and `d`.
+
+- A reported count permits just that count.
+- An exact percentage `p` supplied as a `Fraction` permits only `p * d / 100`,
+  provided that value is a whole number.
+- A decimal string asserts rounding to the nearest unit in the last
+  written place. Let `e` be half that unit. The possible counts run from
+  `ceil((p - e) * d / 100)` through `floor((p + e) * d / 100)`, clipped to
+  the population. Both endpoints are included because the source's tie
+  rule may be unknown. For example, `"66.7"` covers 66.65% through 66.75%.
+
+The bounds use rational arithmetic. With three trials, the rounded
+report `"66.66666666666667"` admits two successes. The report
+`"66.66666666666666"` admits no whole count under the stated rule.
+Conversion to a float takes place only after ranking, for display.
 
 For one configuration, intersect the ranges of **all** observations.
 For example, 67% and 67.5% on 5,000 requests together permit 3,373
@@ -235,8 +243,11 @@ no common count stay unranked with `ambiguous_rate`.
 To [replay a comparison](README.md#replay-a-saved-comparison), each board
 keeps its distinct source observations before calculating percentages,
 combining reports, or assigning positions. Identical inputs appear once.
-The observations retain missing counts and the original links. Rebuilding
-an evaluation from a board uses only that denominator's observations.
+The observations preserve missing counts, the original links, trailing
+zeros in decimal strings, and the integer pair for each exact percentage.
+For instance, `[200, 3]` records the percentage for either 2 successes in
+3 trials or 4 in 6. Replay uses the trial count recorded separately in
+each observation and rebuilds one board at a time.
 The displayed rows alone can omit a constraint, as in the 67% example.
 
 Across configurations, each distinct range that contains no narrower
