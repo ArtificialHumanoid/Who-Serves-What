@@ -2,10 +2,12 @@
 
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from dataclasses import KW_ONLY, dataclass, replace
+from dataclasses import KW_ONLY, dataclass, fields, replace
 from decimal import Decimal
 from fractions import Fraction
-from math import ceil, floor, inf, nextafter
+from math import ceil, floor
+from operator import ge, gt
+from sys import float_info
 
 from .rankings import _assign_positions, _matches
 
@@ -106,6 +108,14 @@ class Evaluation:
         ):
             raise ValueError("Use True, False, or None for the ranking direction")
 
+    @classmethod
+    def from_board(cls, board):
+        """Rebuild one comparison from its source observations, ignoring derived rows."""
+        metadata = {f.name: board[f.name] for f in fields(cls) if f.name != "results"}
+        return cls(
+            **metadata, results=tuple(Result(**r) for r in board["observations"])
+        )
+
 
 def _xstest(outcome, category, label, definition, denominator, counts):
     # The authors' manual final_label column, grouped by prompt type.
@@ -172,6 +182,29 @@ class _Measurement:
     allowance: Fraction = Fraction(0)
 
 
+def _percentages(total):
+    """Yield monotone calculations of a percentage from a whole count."""
+    yield lambda n: 100 * n / total
+    yield lambda n: n / total * 100
+    # Multiplication by a floating-point unit converts n to a float first.
+    # Once consecutive integers collapse, this can admit disjoint ranges.
+    if total <= 1 << float_info.mant_dig:
+        unit = 100 / total
+        yield lambda n: n * unit
+
+
+def _first_count(total, percent, comparison, rate):
+    """Find the first count passing a monotone test, or total + 1."""
+    left, right = 0, total + 1
+    while left < right:
+        count = (left + right) // 2
+        if comparison(percent(count), rate):
+            right = count
+        else:
+            left = count + 1
+    return left
+
+
 def _measure(row):
     """Bound the possible counts without filling in a missing numerator."""
     if row["numerator"] is not None:
@@ -182,20 +215,26 @@ def _measure(row):
     reported = Decimal(str(rate).removesuffix(".0"))
     places = max(0, -reported.as_tuple().exponent)
     allowance = Fraction(1, 2 * 10**places)
-    # A JSON number can also be our own calculated float. Its shortest
-    # decimal spelling can exclude the exact fraction that produced it.
-    # Include the midpoints to adjacent floats using exact arithmetic.
-    lower = min(
-        Fraction(reported) - allowance,
-        (Fraction(rate) + Fraction(nextafter(rate, -inf))) / 2,
-    )
-    upper = max(
-        Fraction(reported) + allowance,
-        (Fraction(rate) + Fraction(nextafter(rate, inf))) / 2,
-    )
-    low = max(0, ceil(lower * total / 100))
-    high = min(total, floor(upper * total / 100))
+    low = max(0, ceil((Fraction(reported) - allowance) * total / 100))
+    high = min(total, floor((Fraction(reported) + allowance) * total / 100))
+
+    # A calculated float can fall outside the printed decimal's bounds.
+    # Check each order of operations for an exact match.
+    for percent in _percentages(total):
+        first = _first_count(total, percent, ge, rate)
+        if first <= total and percent(first) == rate:
+            low = min(low, first)
+            high = max(high, _first_count(total, percent, gt, rate) - 1)
     return _Measurement(row, low, high, allowance)
+
+
+def _attach_links(row, measurements):
+    urls = (m.row["access_rules_url"] for m in measurements)
+    links = list(dict.fromkeys(url for url in urls if url))
+    if links:
+        row["access_rules_url"] = links[0]
+    if len(links) > 1:
+        row["access_rules_urls"] = links
 
 
 def _combine(measurements):
@@ -203,18 +242,18 @@ def _combine(measurements):
     low = max(m.low for m in measurements)
     high = min(m.high for m in measurements)
     if low > high:
-        reason = "infeasible_rate" if len(measurements) == 1 else "ambiguous_rate"
+        reports = defaultdict(list)
         for m in measurements:
-            m.row["reason"] = reason
+            reports[m.row["numerator"], m.row["rate"]].append(m)
+        reason = "infeasible_rate" if len(reports) == 1 else "ambiguous_rate"
+        for copies in reports.values():
+            row = copies[0].row
+            row["reason"] = reason
+            _attach_links(row, copies)
         return None
 
     best = min(measurements, key=lambda m: m.allowance)
-    urls = (m.row["access_rules_url"] for m in measurements)
-    links = list(dict.fromkeys(url for url in urls if url))
-    if links:
-        best.row["access_rules_url"] = links[0]
-    if len(links) > 1:
-        best.row["access_rules_urls"] = links
+    _attach_links(best.row, measurements)
     return replace(best, low=low, high=high)
 
 
@@ -283,6 +322,7 @@ def _board(task, evaluation, results):
         **metadata,
         "task": task,
         "unit": "%",
+        "observations": [vars(result).copy() for result in results],
         "ranked": ranked,
         "unranked": unranked,
     }

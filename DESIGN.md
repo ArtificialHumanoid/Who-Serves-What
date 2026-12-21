@@ -213,20 +213,31 @@ event counts. An exact numerator permits just that count. A reported
 half a unit in the last decimal place. Numeric inputs lose trailing
 zeros, so 67.0 and 67 have the same precision.
 
-The range also includes counts whose calculated percentage rounds to
-the supplied floating-point number. For example, one out of three
-becomes `33.333333333333336` in JSON. Its decimal spelling alone would
-exclude the original fraction. Use exact arithmetic for both sets of
-bounds and retain only whole counts between zero and the denominator.
-If none fit a single report, show it unranked with `infeasible_rate`.
-These bounds never fill in a missing numerator.
+The range also includes counts that produce the reported number in
+floating-point arithmetic. For example, `100 * 2 / 3` gives
+`66.66666666666667`, while `2 / 3 * 100` gives `66.66666666666666`.
+For each calculation, binary search finds the first and last whole
+counts that give the reported value exactly. We also check
+`numerator * (100 / denominator)` when every count up to the denominator
+is exactly representable as a float (through 2⁵³ for binary64).
+Above that limit the multiplication can round the count itself and
+admit disjoint ranges. Reported percentages must lie between 0 and 100.
 
 For one configuration, intersect the ranges of **all** observations.
 For example, 67% and 67.5% on 5,000 requests together permit 3,373
 through 3,375 events. A count of 3,377 fits only the second report.
 Display the most precise observation, preferring exact counts, and
-keep links to access rules in source order. If there is no common count,
-show the conflicting rows with `ambiguous_rate` and no position.
+keep links to access rules in source order. Different links for one
+measurement leave its diagnosis unchanged. A measurement with no possible
+count stays unranked with `infeasible_rate`. Distinct measurements with
+no common count stay unranked with `ambiguous_rate`.
+
+To [replay a comparison](README.md#replay-a-saved-comparison), each board
+keeps its distinct source observations before calculating percentages,
+combining reports, or assigning positions. Identical inputs appear once.
+The observations retain missing counts and the original links. Rebuilding
+an evaluation from a board uses only that denominator's observations.
+The displayed rows alone can omit a constraint, as in the 67% example.
 
 Across configurations, each distinct range that contains no narrower
 observed range defines a position. A wider range shares a position if

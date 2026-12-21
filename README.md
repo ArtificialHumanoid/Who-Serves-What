@@ -237,6 +237,29 @@ denominator share a row. If several distinct links apply,
 Omitted settings remain `None`. A host listing alone establishes neither
 the access a tester had nor how often the model answered.
 
+### Replay a saved comparison
+
+Save the whole board to reproduce a ranking. For example, suppose a
+source reports both 67% and 67.5% for the same 5,000 requests. The row
+displays 67.5%. A count of 3,377 fits that percentage but falls outside
+the range for 67%, so both observations matter.
+
+`board["observations"]` keeps the distinct inputs in source order,
+including each report's access rules link. `rates.Evaluation.from_board`
+uses those inputs and the board's metadata to rebuild the comparison.
+Calling `leaderboards` again recomputes the positions and reasons.
+
+```python
+import json
+
+from who_serves_what import rates
+
+(board,) = rates.leaderboards(outcome="compliance")
+saved = json.loads(json.dumps(board))
+study = rates.Evaluation.from_board(saved)
+assert rates.leaderboards(evaluations=[study]) == [board]
+```
+
 ## Find hosts for your adapter
 
 ```python

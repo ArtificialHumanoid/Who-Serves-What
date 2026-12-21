@@ -251,6 +251,49 @@ class RateTests(unittest.TestCase):
                     ],
                 )
 
+    def test_dividing_before_scaling_preserves_counts_and_ties(self):
+        for total in (*range(1, 101), 200, 250):
+            exact = [
+                Result(f"A-{n}", numerator=n, denominator=total)
+                for n in range(total + 1)
+            ]
+            reported = [
+                Result(
+                    r.model_version, rate=r.numerator / total * 100, denominator=total
+                )
+                for r in exact
+            ]
+            with self.subTest(denominator=total):
+                (merged,) = boards(*exact, *reported)
+                self.assertEqual(merged["ranked"], boards(*exact)[0]["ranked"])
+                self.assertFalse(merged["unranked"])
+                for counted, percentage in zip(exact, reported):
+                    other = replace(percentage, model_version="B")
+                    (pair,) = boards(counted, other)
+                    self.assertEqual([r["position"] for r in pair["ranked"]], [1, 1])
+
+    def test_scaled_unit_and_unattainable_neighbor(self):
+        exact = Result("A", numerator=6, denominator=7)
+        scaled = Result("B", rate=6 * (100 / 7), denominator=7)
+        (board,) = boards(exact, scaled)
+        self.assertEqual([r["position"] for r in board["ranked"]], [1, 1])
+        impossible = Result("C", rate=7.000000000000002, denominator=100)
+        (board,) = boards(impossible)
+        self.assertEqual(board["unranked"][0]["reason"], "infeasible_rate")
+
+    def test_converting_a_large_count_to_float_cannot_create_a_false_tie(self):
+        total = 10**17
+        counted = Result("A", numerator=57_787_876_069_346_300, denominator=total)
+        reported = Result("B", rate=57.787876069346304, denominator=total)
+        (board,) = boards(counted, reported)
+        self.assertEqual(
+            [(r["model_version"], r["position"]) for r in board["ranked"]],
+            [("B", 1), ("A", 2)],
+        )
+        for rate in (100 * counted.numerator / total, counted.numerator / total * 100):
+            (same,) = boards(counted, replace(reported, rate=rate))
+            self.assertEqual([r["position"] for r in same["ranked"]], [1, 1])
+
     def test_all_observations_constrain_comparisons_after_combining(self):
         whole = Result("A-1", rate=67, denominator=5000)
         tenth = replace(whole, rate=67.5)
@@ -268,6 +311,43 @@ class RateTests(unittest.TestCase):
             self.assertIsNone(a["numerator"])
         (lower,) = boards(whole, tenth, outside, higher_is_better=False)
         self.assertEqual([r["position"] for r in lower["ranked"]], [1, 2])
+
+    def test_json_replay_keeps_all_measurements_that_constrain_a_rank(self):
+        whole = Result("A", rate=67, denominator=5000, access_rules_url="one")
+        tenth = replace(whole, rate=67.5, access_rules_url="two")
+        outside = Result("B", numerator=3377, denominator=5000)
+        inside = Result("C", numerator=3374, denominator=5000)
+        for direction in (True, False, None):
+            for rows in ((whole, tenth, outside), (tenth, outside, whole, inside)):
+                with self.subTest(direction=direction, rows=rows):
+                    (board,) = boards(*rows, higher_is_better=direction)
+                    saved = json.loads(json.dumps(board, allow_nan=False))
+                    self.assertEqual(saved["observations"], [vars(r) for r in rows])
+                    restored = Evaluation.from_board(saved)
+                    self.assertEqual(restored.results, rows)
+                    self.assertEqual(
+                        rates.leaderboards(evaluations=[restored]), [board]
+                    )
+                    if direction is not None:
+                        self.assertEqual(
+                            board["ranked"][0]["model_version"],
+                            "B" if direction else "A",
+                        )
+                        self.assertEqual(
+                            board["ranked"][-1]["position"],
+                            2 if direction else len(rows) - 1,
+                        )
+
+    def test_replay_uses_original_observations_for_each_denominator(self):
+        missing = replace(STANDARD, numerator=None)
+        smaller = replace(REVIEWED, denominator=8)
+        unknown = replace(REVIEWED, denominator=None)
+        for board in boards(STANDARD, missing, smaller, unknown):
+            saved = json.loads(json.dumps(board))
+            saved["ranked"].clear()
+            saved["unranked"].clear()
+            restored = Evaluation.from_board(saved)
+            self.assertEqual(rates.leaderboards(evaluations=[restored]), [board])
 
     def test_impossible_percentage_cannot_win_in_either_direction(self):
         for rate, higher in ((95, True), (5, False)):
@@ -384,7 +464,26 @@ class RateTests(unittest.TestCase):
         for duplicate in ((bare, REVIEWED), (REVIEWED, bare)):
             (actual,) = boards(*duplicate, STANDARD)
             (expected,) = boards(REVIEWED, STANDARD)
-            self.assertEqual(actual, expected)
+            self.assertEqual(
+                actual,
+                {
+                    **expected,
+                    "observations": [vars(r) for r in (*duplicate, STANDARD)],
+                },
+            )
+
+    def test_access_rules_cannot_turn_an_impossible_rate_into_a_conflict(self):
+        impossible = replace(STANDARD, numerator=None, rate=95)
+        extra = replace(impossible, access_rules_url=REVIEWED.access_rules_url)
+        for pair in permutations((impossible, extra)):
+            (board,) = boards(*pair)
+            self.assertFalse(board["ranked"])
+            (row,) = board["unranked"]
+            self.assertEqual(row["reason"], "infeasible_rate")
+            self.assertEqual(
+                row["access_rules_urls"], [r.access_rules_url for r in pair]
+            )
+            self.assertEqual(board["observations"], [vars(r) for r in pair])
 
     def test_equal_rates_with_different_links_retain_all_evidence(self):
         extra = "https://example.org/also-reviewed"
