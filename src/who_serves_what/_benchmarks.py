@@ -26,11 +26,34 @@ class Result:
             raise ValueError("Scores must be finite numbers or None")
 
 
+def _comparison_field(view):
+    if view == "index":
+        return "scope"
+    if view in ("model", "agent"):
+        return "task"
+    raise ValueError("Choose the model, agent, or index view")
+
+
+def _comparison_name(view, task, scope, *, positional=None):
+    field = _comparison_field(view)
+    name, other = (scope, task) if field == "scope" else (task, scope)
+    if positional is not None:
+        if name is not None or other is not None:
+            raise ValueError("Supply the task or scope only once")
+        name = positional
+    if other is not None:
+        raise ValueError(f"Use only {field} in the {view} view")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"Specify a nonempty {field} in the {view} view")
+    return name
+
+
 @dataclass(frozen=True, kw_only=True)
 class Evaluation:
-    """A single benchmark edition, protocol, source and set of participants."""
+    """One set of comparable results for a work task or a composite index scope."""
 
-    task: str
+    task: str | None = None
+    scope: str | None = None
     benchmark: str
     version: str
     credit: str
@@ -43,6 +66,7 @@ class Evaluation:
     view: str = "model"
 
     def __post_init__(self):
+        _comparison_name(self.view, self.task, self.scope)
         if type(self.higher_is_better) is not bool:
             raise ValueError("Specify the score direction as True or False")
         subjects = {"agent" if row.agent else "model" for row in self.results}
@@ -156,7 +180,7 @@ PUBLISHED = (
     ),
     Evaluation(
         view="index",
-        task="general",
+        scope="general",
         benchmark="AA Intelligence Index",
         version="5.0.2",
         unit="points",
@@ -201,7 +225,7 @@ PUBLISHED = (
     ),
     Evaluation(
         view="index",
-        task="coding",
+        scope="coding",
         benchmark="AA Coding Agent Index",
         version="2.1",
         unit="points",

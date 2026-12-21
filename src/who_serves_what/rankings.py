@@ -1,33 +1,99 @@
-"""Build task-specific leaderboards from published or caller-supplied results."""
+"""Rank published or caller-supplied results by task or composite index scope."""
 
 from collections import defaultdict
 
-from ._benchmarks import PUBLISHED, Evaluation, Result
+from ._benchmarks import (
+    PUBLISHED,
+    Evaluation,
+    Result,
+    _comparison_field,
+    _comparison_name,
+)
 
-__all__ = ["Evaluation", "Result", "catalog", "leaderboard"]
+__all__ = ["Evaluation", "Result", "catalog", "leaderboard", "leaderboards"]
+
+_TASK_KEYS = {
+    "Complete terminal tasks": "terminal",
+    "Produce a mergeable change": "patches",
+    "Preserve behavior across languages": "migration",
+    "Explain an existing codebase": "codebase-qa",
+}
+
+_SCOPE_KEYS = {
+    "Compare models across domains": "general",
+    "Compare coding agents across tasks": "coding",
+}
 
 
-def _selection(view, evaluations):
-    if view not in {"model", "agent", "index"}:
-        raise ValueError("Choose the model, agent or index view")
+def _key(field, name):
+    aliases = _SCOPE_KEYS if field == "scope" else _TASK_KEYS
+    return aliases.get(name, name)
+
+
+def _selection(view, evaluations, name, benchmark, version, *, task, scope):
+    """Select independent comparisons in source order, preserving exact editions."""
+    field = _comparison_field(view)
+    wanted = None
+    if name is not None or task is not None or scope is not None:
+        wanted = _key(field, _comparison_name(view, task, scope, positional=name))
     selected = {}
     for evaluation in evaluations:
         if evaluation.view != view:
             continue
-        key = (evaluation.task, evaluation.benchmark, evaluation.version)
+        group = _key(field, getattr(evaluation, field))
+        if wanted is not None and group != wanted:
+            continue
+        if benchmark is not None and evaluation.benchmark != benchmark:
+            continue
+        if version is not None and evaluation.version != version:
+            continue
+        key = (group, evaluation.benchmark, evaluation.version)
         if key in selected:
             raise ValueError(f"Choose a single source and configuration for {key}")
         selected[key] = evaluation
     return selected
 
 
-def catalog(*, view="model", evaluations=PUBLISHED):
-    """List tasks, benchmarks and versions in one view, in source order."""
-    tasks = {}
-    for task, benchmark, version in _selection(view, evaluations):
-        choices = tasks.setdefault(task, {})
-        choices.setdefault(benchmark, []).append(version)
-    return tasks
+class _Catalog(dict):
+    """Resolve only the full names defined for this view."""
+
+    def __init__(self, view):
+        super().__init__()
+        self._field = _comparison_field(view)
+
+    def __getitem__(self, name):
+        return super().__getitem__(_key(self._field, name))
+
+    def __contains__(self, name):
+        return super().__contains__(_key(self._field, name))
+
+    def get(self, name, default=None):
+        return super().get(_key(self._field, name), default)
+
+
+def catalog(
+    name=None,
+    /,
+    benchmark=None,
+    version=None,
+    *,
+    task=None,
+    scope=None,
+    view="model",
+    evaluations=PUBLISHED,
+):
+    """List matching benchmarks and versions by task or index scope.
+
+    Use any combination of filters. Omitted filters include every value
+    in the selected view. Full names and shorthands select the same group.
+    """
+    selected = _selection(
+        view, evaluations, name, benchmark, version, task=task, scope=scope
+    )
+    groups = _Catalog(view)
+    for group, suite, edition in selected:
+        groups.setdefault(group, {}).setdefault(suite, []).append(edition)
+    return groups
 
 
 def _participants(evaluation):
@@ -41,9 +107,14 @@ def _participants(evaluation):
     return scores, aliases
 
 
-def _match_hosts(reports, hosts, deployment, versions, aliases):
-    # Display names can identify a whole family. Only exact base IDs and
-    # explicitly documented host-specific aliases can establish a match.
+def _rank_matches(selected, reports, hosts, deployment):
+    if deployment not in (None, "serverless", "dedicated"):
+        raise ValueError("Choose serverless or dedicated deployments")
+    if not selected:
+        return []
+    # Consume provider reports once. Each evaluation has its own model aliases.
+    if hosts is not None:
+        hosts = {hosts} if isinstance(hosts, str) else set(hosts)
     offers = {
         (offer["host"], offer["base_id"], offer["deployment"])
         for report in reports
@@ -51,9 +122,20 @@ def _match_hosts(reports, hosts, deployment, versions, aliases):
         if (hosts is None or offer["host"] in hosts)
         and deployment in (None, offer["deployment"])
     }
+    ordered = sorted(offers)
+    restricted = hosts is not None or deployment is not None
+    return [
+        _rank(group, evaluation, ordered, restricted)
+        for (group, _, _), evaluation in selected.items()
+    ]
+
+
+def _match_hosts(offers, versions, aliases):
+    # Display names can identify a whole family. Only exact base IDs and
+    # explicitly documented host-specific aliases can establish a match.
     matched = defaultdict(list)
     unresolved = []
-    for host, base_id, kind in sorted(offers):
+    for host, base_id, kind in offers:
         identity = {"host": host, "base_id": base_id, "deployment": kind}
         candidates = set(aliases.get((host, base_id), ()))
         if base_id in versions:
@@ -75,37 +157,73 @@ def _match_hosts(reports, hosts, deployment, versions, aliases):
     return matched, unresolved
 
 
-def leaderboard(
-    task,
-    benchmark,
-    version,
+def leaderboards(
+    name=None,
+    /,
+    benchmark=None,
+    version=None,
     *,
+    task=None,
+    scope=None,
     view="model",
     reports=(),
     hosts=None,
     deployment=None,
     evaluations=PUBLISHED,
 ):
-    """Rank one benchmark version under one evaluation protocol.
+    """Return one leaderboard per matching evaluation in source order.
+
+    Filter by any combination of task (scope for indices), benchmark, and
+    version. Pass the full name or shorthand first or by keyword. With no
+    matches the result is an empty list.
 
     Reports attach host IDs to exact versions. Supplying hosts restricts
     the board to offerings from those hosts. Supplying a deployment restricts
     it to "serverless" or "dedicated" offerings. The JSON-compatible result
     gives tied scores the same position within the selected participants.
     """
-    if deployment not in (None, "serverless", "dedicated"):
-        raise ValueError("Choose serverless or dedicated deployments")
-    key = (task, benchmark, version)
-    evaluation = _selection(view, evaluations).get(key)
-    if evaluation is None:
-        raise ValueError(f"Unknown {view} evaluation {key}")
+    selected = _selection(
+        view, evaluations, name, benchmark, version, task=task, scope=scope
+    )
+    return _rank_matches(selected, reports, hosts, deployment)
 
-    if hosts is not None:
-        hosts = {hosts} if isinstance(hosts, str) else set(hosts)
+
+def leaderboard(
+    name=None,
+    /,
+    benchmark=None,
+    version=None,
+    *,
+    task=None,
+    scope=None,
+    view="model",
+    reports=(),
+    hosts=None,
+    deployment=None,
+    evaluations=PUBLISHED,
+):
+    """Return the sole matching leaderboard. Raise ValueError for zero or many."""
+    selected = _selection(
+        view, evaluations, name, benchmark, version, task=task, scope=scope
+    )
+    if not selected:
+        filters = (name or task or scope, benchmark, version)
+        raise ValueError(f"Unknown {view} evaluation {filters}")
+    if len(selected) > 1:
+        for i, field in enumerate((_comparison_field(view), "benchmark", "version")):
+            choices = list(dict.fromkeys(key[i] for key in selected))
+            if len(choices) > 1:
+                raise ValueError(
+                    f"Choose a {field} from {choices} or use leaderboards()"
+                )
+    (board,) = _rank_matches(selected, reports, hosts, deployment)
+    return board
+
+
+def _rank(key, evaluation, offers, restricted):
     scores, aliases = _participants(evaluation)
     versions = {model for model, _ in scores}
-    matched, unranked = _match_hosts(reports, hosts, deployment, versions, aliases)
-    restricted = hosts is not None or deployment is not None
+    matched, unranked = _match_hosts(offers, versions, aliases)
     ranked = []
     for (model, agent), values in sorted(scores.items()):
         if restricted and model not in matched:
@@ -131,6 +249,9 @@ def leaderboard(
         row["position"] = position
 
     metadata = {
-        key: value for key, value in vars(evaluation).items() if key != "results"
+        k: value
+        for k, value in vars(evaluation).items()
+        if k not in {"results", "task", "scope"}
     }
+    metadata[_comparison_field(evaluation.view)] = key
     return {**metadata, "ranked": ranked, "unranked": unranked}

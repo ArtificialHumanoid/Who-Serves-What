@@ -5,6 +5,7 @@ import unittest
 from dataclasses import replace
 
 from who_serves_what import rankings
+from who_serves_what._benchmarks import PUBLISHED
 from who_serves_what.rankings import Evaluation, Result
 
 TERMINAL = Evaluation(
@@ -38,7 +39,7 @@ PATCHES = replace(
 
 def board(evaluation, **options):
     return rankings.leaderboard(
-        evaluation.task,
+        evaluation.scope if evaluation.view == "index" else evaluation.task,
         evaluation.benchmark,
         evaluation.version,
         view=evaluation.view,
@@ -64,6 +65,320 @@ def report(host, *ids, deployment="serverless"):
 
 
 class RankingTests(unittest.TestCase):
+    def test_full_names_select_the_same_published_results_as_shorthands(self):
+        tasks = {
+            "terminal": "Complete terminal tasks",
+            "patches": "Produce a mergeable change",
+            "migration": "Preserve behavior across languages",
+            "codebase-qa": "Explain an existing codebase",
+        }
+        scopes = {
+            "general": "Compare models across domains",
+            "coding": "Compare coding agents across tasks",
+        }
+        self.assertEqual({item.task for item in PUBLISHED if item.task}, set(tasks))
+        self.assertEqual({item.scope for item in PUBLISHED if item.scope}, set(scopes))
+        for item in PUBLISHED:
+            benchmark, version, view = item.benchmark, item.version, item.view
+            if view == "index":
+                field, key, name = "scope", item.scope, scopes[item.scope]
+                self.assertIsNone(item.task)
+            else:
+                field, key, name = "task", item.task, tasks[item.task]
+                self.assertIsNone(item.scope)
+            with self.subTest(view=view, benchmark=benchmark, version=version):
+                catalog = rankings.catalog(view=view)
+                self.assertIn(name, catalog)
+                self.assertEqual(catalog.get(name), catalog[key])
+                self.assertIn(version, catalog[name][benchmark])
+                short = rankings.leaderboard(key, benchmark, version, view=view)
+                full = rankings.leaderboard(name, benchmark, version, view=view)
+                self.assertEqual(full, short)
+                self.assertEqual(full[field], key)
+                self.assertNotIn("task" if field == "scope" else "scope", full)
+                self.assertEqual(full["view"], view)
+                self.assertTrue(full["source_url"].startswith("https://"))
+                self.assertGreater(len(full["ranked"]), 1)
+
+    def test_view_determines_whether_a_name_is_a_task_or_scope(self):
+        scope = "Compare models across domains"
+        task = "Complete terminal tasks"
+        custom = replace(TERMINAL, task=scope)
+        index = replace(TERMINAL, view="index", task=None, scope=task)
+        self.assertEqual(board(custom)["task"], scope)
+        self.assertEqual(board(index)["scope"], task)
+        self.assertNotIn("general", rankings.catalog(evaluations=[custom]))
+        scopes = rankings.catalog(view="index", evaluations=[index])
+        self.assertNotIn("terminal", scopes)
+        self.assertIn(task, scopes)
+        self.assertNotIn(scope, rankings.catalog())
+        self.assertNotIn(task, rankings.catalog(view="index"))
+        with self.assertRaisesRegex(ValueError, "single source"):
+            rankings.catalog(
+                view="index",
+                evaluations=[
+                    replace(index, scope=scope),
+                    replace(index, scope="general"),
+                ],
+            )
+
+    def test_invalid_task_and_scope_combinations(self):
+        for changes in (
+            {"task": None},
+            {"task": ""},
+            {"task": 42},
+            {"scope": "general"},
+            {"view": "agent", "task": None, "scope": "coding"},
+            {"view": "index"},
+            {"view": "index", "task": None},
+            {"view": "index", "task": None, "scope": " "},
+            {"view": "index", "scope": "coding"},
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(
+                ValueError, "scope|task"
+            ):
+                replace(TERMINAL, **changes)
+
+    def test_queries_validate_names_in_the_selected_view(self):
+        for query in (rankings.catalog, rankings.leaderboards, rankings.leaderboard):
+            with self.subTest(query=query.__name__):
+                with self.assertRaisesRegex(ValueError, "only once"):
+                    query("terminal", task="patches", version="2.0")
+                with self.assertRaisesRegex(ValueError, "task"):
+                    query(scope="coding", version="2.1")
+                with self.assertRaisesRegex(ValueError, "scope"):
+                    query(task="coding", view="index", version="2.1")
+                with self.assertRaisesRegex(ValueError, "view"):
+                    query(view="invalid", evaluations=[])
+
+    def test_single_board_requires_exactly_one_match(self):
+        expected = rankings.leaderboard("terminal", "Terminal-Bench", "4.1")
+        self.assertEqual(
+            rankings.leaderboard(task="Complete terminal tasks", version="4.1"),
+            expected,
+        )
+        self.assertEqual(
+            rankings.leaderboard("terminal", version="4.1", view="agent"),
+            rankings.leaderboard("terminal", "Terminal-Bench", "4.1", view="agent"),
+        )
+        self.assertEqual(
+            rankings.leaderboard(scope="coding", version="2.1", view="index"),
+            rankings.leaderboard(
+                "coding", "AA Coding Agent Index", "2.1", view="index"
+            ),
+        )
+        self.assertEqual(
+            rankings.leaderboard(benchmark="Terminal-Bench", version="4.1"), expected
+        )
+        self.assertEqual(
+            rankings.leaderboard(version="4.1", evaluations=[TERMINAL, PATCHES]),
+            board(TERMINAL),
+        )
+        self.assertEqual(rankings.leaderboard(evaluations=[TERMINAL]), board(TERMINAL))
+        with self.assertRaisesRegex(ValueError, "version"):
+            rankings.leaderboard("terminal")
+        with self.assertRaisesRegex(ValueError, "leaderboards"):
+            rankings.leaderboard()
+        for task, version in (("unknown", "4.1"), ("terminal", "4.10")):
+            with self.assertRaisesRegex(ValueError, "Unknown model evaluation"):
+                rankings.leaderboard(task, version=version)
+
+    def test_one_task_can_use_independent_benchmarks(self):
+        other = replace(
+            TERMINAL,
+            task="Complete terminal tasks",
+            benchmark="Local shell exercises",
+            results=(Result("Lab/Alpha-1", 95), Result("Lab/Beta-2", 80)),
+        )
+        evaluations = (TERMINAL, other)
+        self.assertEqual(
+            rankings.catalog(evaluations=evaluations)["terminal"],
+            {"Terminal-Bench": ["4.1"], "Local shell exercises": ["4.1"]},
+        )
+        for item, winner in ((TERMINAL, "Lab/Beta-2"), (other, "Lab/Alpha-1")):
+            result = rankings.leaderboard(
+                "terminal", item.benchmark, "4.1", evaluations=evaluations
+            )
+            self.assertEqual(result, board(item))
+            self.assertEqual(result["ranked"][0]["model_version"], winner)
+        with self.assertRaisesRegex(ValueError, "Terminal-Bench.*Local shell"):
+            rankings.leaderboard("terminal", version="4.1", evaluations=evaluations)
+        self.assertEqual(
+            rankings.leaderboards(task="terminal", evaluations=evaluations),
+            [board(TERMINAL), board(other)],
+        )
+        self.assertEqual(
+            rankings.leaderboard(
+                "terminal",
+                version="4.1",
+                evaluations=iter((TERMINAL, replace(other, version="1.0"))),
+            ),
+            board(TERMINAL),
+        )
+        agent = replace(
+            other, view="agent", results=(Result("Lab/Beta-2", 70, agent="Tool A"),)
+        )
+        self.assertEqual(
+            rankings.leaderboard(
+                "terminal", version="4.1", evaluations=[TERMINAL, agent]
+            ),
+            board(TERMINAL),
+        )
+
+    def test_all_eight_filter_combinations_preserve_each_comparison(self):
+        other_task = replace(TERMINAL, task="setup")
+        older = replace(TERMINAL, version="2.1")
+        other_suite = replace(TERMINAL, benchmark="Local shell exercises")
+        evaluations = (TERMINAL, other_task, older, other_suite)
+        task = {"task": "Complete terminal tasks"}
+        benchmark = {"benchmark": "Terminal-Bench"}
+        version = {"version": "4.1"}
+        for filters, matches in (
+            ({}, evaluations),
+            (task, (TERMINAL, older, other_suite)),
+            (benchmark, (TERMINAL, other_task, older)),
+            (version, (TERMINAL, other_task, other_suite)),
+            (task | benchmark, (TERMINAL, older)),
+            (task | version, (TERMINAL, other_suite)),
+            (benchmark | version, (TERMINAL, other_task)),
+            (task | benchmark | version, (TERMINAL,)),
+        ):
+            with self.subTest(filters=filters):
+                expected = {}
+                for item in matches:
+                    group = expected.setdefault(item.task, {})
+                    group.setdefault(item.benchmark, []).append(item.version)
+                catalog = rankings.catalog(evaluations=iter(evaluations), **filters)
+                self.assertEqual(catalog, expected)
+                self.assertEqual(
+                    catalog["Complete terminal tasks"], expected["terminal"]
+                )
+                boards = rankings.leaderboards(evaluations=iter(evaluations), **filters)
+                self.assertEqual(boards, [board(item) for item in matches])
+                self.assertEqual(json.loads(json.dumps(boards)), boards)
+        with self.assertRaisesRegex(ValueError, "task"):
+            rankings.leaderboard(evaluations=evaluations, **benchmark, **version)
+
+    def test_empty_and_case_sensitive_queries(self):
+        for filters in (
+            {"evaluations": []},
+            {"task": "Terminal"},
+            {"benchmark": "terminal-bench"},
+            {"version": "4.10"},
+            {"task": "patches", "benchmark": "Terminal-Bench"},
+            {"view": "agent", "version": "2.1"},
+        ):
+            with self.subTest(filters=filters):
+                self.assertEqual(rankings.catalog(**filters), {})
+                self.assertEqual(rankings.leaderboards(**filters), [])
+                with self.assertRaisesRegex(ValueError, "Unknown"):
+                    rankings.leaderboard(**filters)
+
+    def test_explicit_none_leaves_filters_open(self):
+        for query in (rankings.catalog, rankings.leaderboards):
+            self.assertEqual(query(task=None, benchmark=None, version=None), query())
+            self.assertEqual(
+                query(None, "Terminal-Bench"), query(benchmark="Terminal-Bench")
+            )
+            self.assertEqual(
+                query("terminal", None, "4.1"), query(task="terminal", version="4.1")
+            )
+
+    def test_index_and_agent_views_use_the_same_filters(self):
+        for view in ("model", "agent", "index"):
+            expected = [board(item) for item in PUBLISHED if item.view == view]
+            self.assertEqual(rankings.leaderboards(view=view), expected)
+        filters = {"view": "index", "scope": "Compare coding agents across tasks"}
+        self.assertEqual(
+            rankings.catalog(**filters), {"coding": {"AA Coding Agent Index": ["2.1"]}}
+        )
+        self.assertEqual(
+            rankings.leaderboards(**filters),
+            rankings.leaderboards(view="index", version="2.1"),
+        )
+        self.assertEqual(
+            rankings.leaderboards(benchmark="Terminal-Bench", view="agent"),
+            [rankings.leaderboard(task="terminal", view="agent")],
+        )
+
+    def test_host_filters_apply_independently_to_every_board(self):
+        reports = [report("Fireworks", "Lab/Alpha-1", "Lab/Beta-2")]
+        comparisons = [TERMINAL, PATCHES]
+        boards = rankings.leaderboards(
+            evaluations=iter(comparisons),
+            reports=iter(reports),
+            hosts=iter(["Fireworks"]),
+            deployment="serverless",
+        )
+        self.assertEqual(
+            boards,
+            [board(item, reports=reports, hosts="Fireworks") for item in comparisons],
+        )
+        self.assertEqual(
+            [item["ranked"][0]["model_version"] for item in boards],
+            ["Lab/Beta-2", "Lab/Alpha-1"],
+        )
+        empty = rankings.leaderboards(evaluations=comparisons, hosts=[])
+        self.assertEqual([item["ranked"] for item in empty], [[], []])
+        unused = iter(reports)
+        self.assertEqual(rankings.leaderboards(task="unknown", reports=unused), [])
+        self.assertEqual(list(unused), reports)
+        with self.assertRaisesRegex(ValueError, "deployment"):
+            rankings.leaderboards(evaluations=[], deployment="bad")
+
+    def test_each_board_resolves_host_aliases_in_its_own_results(self):
+        base_id = "accounts/fireworks/models/a1"
+        offerings = [report("Fireworks", base_id)]
+        terminal, patches = rankings.leaderboards(
+            evaluations=[TERMINAL, PATCHES], reports=offerings, hosts="Fireworks"
+        )
+        self.assertEqual(terminal["ranked"][0]["model_version"], "Lab/Alpha-1")
+        self.assertEqual(patches["ranked"], [])
+        self.assertEqual(patches["unranked"][0]["reason"], "unmatched_version")
+
+    def test_custom_evaluations_share_a_task_across_spellings(self):
+        name = "Complete terminal tasks"
+        older = replace(TERMINAL, task=name, version="4.0")
+        evaluations = (older, TERMINAL)
+        self.assertEqual(
+            rankings.catalog(evaluations=evaluations),
+            {"terminal": {"Terminal-Bench": ["4.0", "4.1"]}},
+        )
+        for task in (name, "terminal"):
+            result = rankings.leaderboard(
+                task, "Terminal-Bench", "4.0", evaluations=evaluations
+            )
+            self.assertEqual(result, board(replace(TERMINAL, version="4.0")))
+
+        duplicate = (TERMINAL, replace(TERMINAL, task=name))
+        with self.assertRaisesRegex(ValueError, "single source"):
+            rankings.catalog(evaluations=duplicate)
+        with self.assertRaisesRegex(ValueError, "single source"):
+            rankings.leaderboards(task="terminal", evaluations=duplicate)
+        with self.assertRaisesRegex(ValueError, "single source"):
+            rankings.leaderboard(name, "Terminal-Bench", "4.1", evaluations=duplicate)
+
+    def test_only_documented_task_names_are_aliases(self):
+        custom = replace(TERMINAL, task="Grade my patch")
+        self.assertEqual(board(custom)["task"], custom.task)
+        self.assertEqual(list(rankings.catalog(evaluations=[custom])), [custom.task])
+        missing = "Explain an existing codebase"
+        models = rankings.catalog()
+        self.assertNotIn(missing, models)
+        self.assertIsNone(models.get(missing))
+        with self.assertRaises(KeyError):
+            models[missing]
+        for task, benchmark, version in (
+            ("complete terminal tasks", "Terminal-Bench", "4.1"),
+            ("Terminal-Bench", "Terminal-Bench", "4.1"),
+            ("Complete terminal tasks", "terminal-bench", "4.1"),
+            ("Complete terminal tasks", "Terminal-Bench", "4.10"),
+            (missing, "SWE-Atlas-QnA-AA", "2026-12-15"),
+        ):
+            with self.subTest(task=task, benchmark=benchmark, version=version):
+                with self.assertRaisesRegex(ValueError, "Unknown model evaluation"):
+                    rankings.leaderboard(task, benchmark, version)
+
     def test_select_task_then_benchmark_version(self):
         old = replace(TERMINAL, version="4.0", results=(Result("Lab/Old-2", 100),))
         evaluations = (old, TERMINAL, PATCHES)
@@ -233,6 +548,8 @@ class RankingTests(unittest.TestCase):
                 replace(
                     TERMINAL,
                     view="index",
+                    task=None,
+                    scope="coding",
                     results=(
                         Result("A-1", 90),
                         Result("A-1", 80, agent="Tool A"),
@@ -295,15 +612,14 @@ class RankingTests(unittest.TestCase):
             "AA Intelligence Index", rankings.catalog(view="index")["general"]
         )
         for view in ("model", "agent", "index"):
-            for task, choices in rankings.catalog(view=view).items():
-                for benchmark, versions in choices.items():
-                    for version in versions:
-                        result = rankings.leaderboard(
-                            task, benchmark, version, view=view
-                        )
-                        self.assertEqual(result["view"], view)
-                        self.assertTrue(result["source_url"].startswith("https://"))
-                        self.assertGreater(len(result["ranked"]), 1)
+            catalog = rankings.catalog(view=view)
+            names = {
+                item.scope if view == "index" else item.task
+                for item in PUBLISHED
+                if item.view == view
+            }
+            self.assertEqual(set(catalog), names)
+            self.assertEqual(json.loads(json.dumps(catalog)), catalog)
 
 
 if __name__ == "__main__":

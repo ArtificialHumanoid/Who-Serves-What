@@ -27,27 +27,52 @@ The package uses only the Python standard library at runtime.
 
 ## Choose a model by task
 
-Pass either a full task name such as `"Complete terminal tasks"` or its
-shorthand `"terminal"`. Both are case-sensitive strings. The benchmark and
-version must match exactly within the selected view. Who-Serves-What ranks
-existing scores without interpreting a prompt or running the task.
+Start with the work you need done. A **task** describes the outcome.
+A **benchmark** tests how well a model or agent achieves it. Several
+benchmarks can measure the same task, each with its own leaderboard.
 
-Use `rankings.catalog()` to list valid combinations in the default `"model"`
-view. This example uses the four models from
+Pass either a full task name such as `"Complete terminal tasks"` or its
+shorthand `"terminal"`. Both are case-sensitive strings. Who-Serves-What
+ranks existing scores without interpreting a prompt or running the task.
+
+The filters `task`, `benchmark`, and `version` are independently optional.
+With no filters, `catalog()` and `leaderboards()` cover the entire selected
+view. The default view is `"model"`.
+
+| Function | Result |
+| --- | --- |
+| `rankings.catalog()` | Matching tasks, each with its benchmarks and versions. Returns `{}` if nothing matches. |
+| `rankings.leaderboards()` | One ranking per matching evaluation in source order. Returns `[]` if nothing matches. |
+| `rankings.leaderboard()` | A single ranking. Raises `ValueError` unless exactly one evaluation matches. |
+
+```python
+from who_serves_what import rankings
+
+tasks = rankings.catalog(task="terminal")
+assert tasks["Complete terminal tasks"] == tasks["terminal"]
+print(tasks["terminal"])  # {'Terminal-Bench': ['2.1', '4.1']}
+
+for board in rankings.leaderboards(task="Complete terminal tasks"):
+    print(board["benchmark"], board["version"], board["ranked"])
+```
+
+For example, the two Terminal-Bench versions above have different
+participants. Each gets its own ranking. Use `catalog(benchmark="Terminal-Bench")`
+to start with a benchmark or `leaderboards(version="4.1")` to find every
+comparison with that exact version.
+
+To request a single ranking, supply enough information to identify it.
+These two comparisons use the four models from
 [OpenAI’s December 11, 2026 comparison](https://openai.com/index/introducing-gpt-6-3-astra/).
 
 ```python
 from who_serves_what import rankings
 
-tasks = rankings.catalog()
-assert tasks["Complete terminal tasks"] == tasks["terminal"]
-print(tasks["terminal"])  # {'Terminal-Bench': ['2.1', '4.1']}
-for task, benchmark, version in (
-    ("Complete terminal tasks", "Terminal-Bench", "4.1"),
-    ("patches", "FrontierCode-AA", "2.0"),
+for board in (
+    rankings.leaderboard(benchmark="Terminal-Bench", version="4.1"),
+    rankings.leaderboard("patches", "FrontierCode-AA", "2.0"),
 ):
-    board = rankings.leaderboard(task, benchmark, version)
-    print(benchmark, board["source_date"], board["source_url"])
+    print(board["benchmark"], board["source_date"], board["source_url"])
     print(board["credit"], board["settings"])
     for row in board["ranked"]:
         print(row["position"], row["model_version"], row["score"], board["unit"])
@@ -64,26 +89,47 @@ Each position is relative to the selected participants after filtering.
 Equal scores share a position (`1, 1, 3`). Check `higher_is_better` for
 the direction of the ranking and `unit` for the score's units.
 
-| Full task name | Shorthand | Benchmark | View |
+| Full task name | Shorthand | Bundled benchmark | View |
 | --- | --- | --- | --- |
 | Complete terminal tasks | `terminal` | Terminal-Bench | `model`, `agent` |
 | Produce a mergeable change | `patches` | FrontierCode-AA | `model`, `agent` |
 | Preserve behavior across languages | `migration` | Code Migration | `model` |
 | Explain an existing codebase | `codebase-qa` | SWE-Atlas-QnA-AA | `agent` |
-| Compare models across domains | `general` | AA Intelligence Index | `index` |
-| Compare coding agents across tasks | `coding` | AA Coding Agent Index | `index` |
 
 The catalog lists each task once under its shorthand. The leaderboard
 returns that shorthand in `board["task"]` for either spelling. See
 [how the task names and shorthands were chosen](DESIGN.md#task-names).
 
-Pass `view="agent"` to both functions to compare complete agents, including
+Pass `view="agent"` to any of these functions to compare complete agents, including
 their tools and settings. Each row identifies the agent and model version.
 The package includes four configurations from the
 [Artificial Analysis (AA) agent results](https://artificialanalysis.ai/agents/coding-agents/)
 observed on December 15, 2026. SWE-Atlas-QnA-AA
-uses the snapshot date `2026-12-15` as its version. Use `view="index"` for
-published composite scores and their weighting rules.
+uses the snapshot date `2026-12-15` as its version.
+
+## Compare across tasks
+
+A [**scope**](DESIGN.md#comparison-scopes) describes the breadth of a
+comparison. Use `view="index"` to see published composite scores and how
+the publisher weights the results. In this view, `scope` takes the place
+of `task` as an optional filter.
+
+| Full scope name | Shorthand | Bundled index |
+| --- | --- | --- |
+| Compare models across domains | `general` | AA Intelligence Index |
+| Compare coding agents across tasks | `coding` | AA Coding Agent Index |
+
+```python
+from who_serves_what import rankings
+
+scopes = rankings.catalog(view="index")
+assert scopes["Compare coding agents across tasks"] == scopes["coding"]
+board = rankings.leaderboard(scope="coding", version="2.1", view="index")
+print(board["scope"], board["benchmark"], board["credit"])
+```
+
+Each index result identifies its scope in `board["scope"]`. For an
+individual task such as `"patches"`, select the model or agent view.
 
 ## Find hosts for your adapter
 
@@ -109,7 +155,8 @@ independently and serialize its result with `json.dumps(report)`.
 
 ### Narrow a leaderboard to available bases
 
-Pass collector reports to attach hosts to matching model versions. Set
+Pass collector reports to `leaderboards` or `leaderboard` to attach hosts
+to matching model versions. Each board applies the host filters separately. Set
 `hosts` to keep only the selected hosts’ offerings. Set `deployment` to
 `"serverless"` or `"dedicated"` to keep only that kind. This example uses
 [Qwen’s Terminal-Bench 2.1 results](https://huggingface.co/Qwen/Qwen3.8-27B/blob/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md).
@@ -224,10 +271,10 @@ API check never silently falls back to the guides alone.
 
 Use one `Evaluation` per source, version, and set of comparable settings.
 For `Evaluation.task`, use either spelling from the table or choose your own
-string. For a custom name, pass that exact string to `leaderboard`.
-Pass `evaluations=[evaluation]` to `catalog` and `leaderboard` to replace the
-bundled comparisons for that call. These two rows come from the Qwen model
-card linked above.
+string. To filter by a custom name, pass that exact string.
+Pass `evaluations=[evaluation]` to `catalog`, `leaderboards`, or `leaderboard`
+to replace the bundled comparisons for that call. These two rows come from
+the Qwen model card linked above.
 
 ```python
 from who_serves_what import rankings
@@ -250,6 +297,9 @@ board = rankings.leaderboard("terminal", "Terminal-Bench", "2.1", evaluations=[e
 Set `unit` and `higher_is_better` when the defaults (`"%"` and `True`) differ
 from the source. Use `None` for a missing score. For complete agents, set
 `view="agent"` and provide the `agent` name and configuration on each result.
+For a composite, set `view="index"`, supply `Evaluation.scope`, and leave
+`Evaluation.task` unset. Use the full scope name, shorthand, or a custom
+string. Each index compares models or complete agents separately.
 
 ## Data handling
 
