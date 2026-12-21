@@ -27,16 +27,23 @@ The package uses only the Python standard library at runtime.
 
 ## Choose a model by task
 
-Start with `rankings.catalog()` to see the tasks, benchmarks and versions in
-the model view. This example uses the four models from
+Pass either a full task name such as `"Complete terminal tasks"` or its
+shorthand `"terminal"`. Both are case-sensitive strings. The benchmark and
+version must match exactly within the selected view. Who-Serves-What ranks
+existing scores without interpreting a prompt or running the task.
+
+Use `rankings.catalog()` to list valid combinations in the default `"model"`
+view. This example uses the four models from
 [OpenAI’s December 11, 2026 comparison](https://openai.com/index/introducing-gpt-6-3-astra/).
 
 ```python
 from who_serves_what import rankings
 
-print(rankings.catalog()["terminal"])  # {'Terminal-Bench': ['2.1', '4.1']}
+tasks = rankings.catalog()
+assert tasks["Complete terminal tasks"] == tasks["terminal"]
+print(tasks["terminal"])  # {'Terminal-Bench': ['2.1', '4.1']}
 for task, benchmark, version in (
-    ("terminal", "Terminal-Bench", "4.1"),
+    ("Complete terminal tasks", "Terminal-Bench", "4.1"),
     ("patches", "FrontierCode-AA", "2.0"),
 ):
     board = rankings.leaderboard(task, benchmark, version)
@@ -50,12 +57,14 @@ GPT-6.3 Astra leads these four models on terminal tasks at 67.3%.
 Claude Fable 5.2 leads on patch quality at 48.8%. A terminal attempt
 must pass every test. A patch can earn partial credit.
 
-The bundled comparisons are dated snapshots that work offline. Each
-position is relative to the selected participants after filtering.
+The bundled comparisons are dated snapshots that work offline. The
+[source register](DESIGN.md#source-register) identifies the table behind
+each comparison and explains when an evaluator publishes different scores.
+Each position is relative to the selected participants after filtering.
 Equal scores share a position (`1, 1, 3`). Check `higher_is_better` for
 the direction of the ranking and `unit` for the score's units.
 
-| Work being evaluated | Task | Benchmark | View |
+| Full task name | Shorthand | Benchmark | View |
 | --- | --- | --- | --- |
 | Complete terminal tasks | `terminal` | Terminal-Bench | `model`, `agent` |
 | Produce a mergeable change | `patches` | FrontierCode-AA | `model`, `agent` |
@@ -63,6 +72,10 @@ the direction of the ranking and `unit` for the score's units.
 | Explain an existing codebase | `codebase-qa` | SWE-Atlas-QnA-AA | `agent` |
 | Compare models across domains | `general` | AA Intelligence Index | `index` |
 | Compare coding agents across tasks | `coding` | AA Coding Agent Index | `index` |
+
+The catalog lists each task once under its shorthand. The leaderboard
+returns that shorthand in `board["task"]` for either spelling. See
+[how the task names and shorthands were chosen](DESIGN.md#task-names).
 
 Pass `view="agent"` to both functions to compare complete agents, including
 their tools and settings. Each row identifies the agent and model version.
@@ -209,16 +222,18 @@ API check never silently falls back to the guides alone.
 
 ## Supply another comparison
 
-Use one `Evaluation` per source, version and set of comparable settings.
-Pass `evaluations=[evaluation]` to `catalog` and `leaderboard` to use your
-own results. For example, these two rows come from the Qwen model card
-linked above.
+Use one `Evaluation` per source, version, and set of comparable settings.
+For `Evaluation.task`, use either spelling from the table or choose your own
+string. For a custom name, pass that exact string to `leaderboard`.
+Pass `evaluations=[evaluation]` to `catalog` and `leaderboard` to replace the
+bundled comparisons for that call. These two rows come from the Qwen model
+card linked above.
 
 ```python
 from who_serves_what import rankings
 
 evaluation = rankings.Evaluation(
-    task="terminal", benchmark="Terminal-Bench", version="2.1",
+    task="Complete terminal tasks", benchmark="Terminal-Bench", version="2.1",
     credit="Every test must pass.", settings="Terminus harness",
     source_date="2026-11-07",
     source_url="https://huggingface.co/Qwen/Qwen3.8-27B#benchmark-results",
