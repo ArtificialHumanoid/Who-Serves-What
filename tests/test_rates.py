@@ -1,0 +1,781 @@
+"""Offline configuration and outcome comparisons."""
+
+import json
+import unittest
+from dataclasses import replace
+from decimal import localcontext
+from fractions import Fraction
+from importlib.util import find_spec
+from itertools import permutations
+
+from who_serves_what import rates
+from who_serves_what.rates import Evaluation, Result
+
+STANDARD = Result(
+    "Lab/Alpha-1",
+    provider="Example",
+    product="API",
+    access_tier="Standard",
+    safeguards="Content review",
+    access_rules_url="https://example.org/standard",
+    numerator=6,
+    denominator=10,
+)
+REVIEWED = replace(
+    STANDARD,
+    access_tier="Reviewed",
+    safeguards="Manual review",
+    access_rules_url="https://example.org/reviewed",
+    numerator=8,
+)
+UNSPECIFIED = Result("Lab/Alpha-1", numerator=8, denominator=10)
+RUN = Evaluation(
+    task="Complete terminal tasks",
+    benchmark="Sample",
+    version="1",
+    request_category="harmless",
+    outcome="compliance",
+    credit="A reviewer sees an answer to the request.",
+    population="All assigned prompts, including errors.",
+    source_url="https://example.org/results",
+    source_date="2026-12-01",
+    higher_is_better=True,
+    results=(STANDARD, REVIEWED, UNSPECIFIED),
+)
+
+
+def boards(*rows, **changes):
+    return rates.leaderboards(evaluations=[replace(RUN, results=rows, **changes)])
+
+
+class RateTests(unittest.TestCase):
+    def test_two_tiers_and_an_unreported_configuration_keep_their_settings(self):
+        (board,) = rates.leaderboards("terminal", evaluations=[RUN])
+        rows = board["ranked"]
+        self.assertEqual([row["position"] for row in rows], [1, 1, 3])
+        self.assertEqual([row["rate"] for row in rows], [80, 80, 60])
+        self.assertEqual(board["unit"], "%")
+        self.assertEqual(board["task"], "terminal")
+        self.assertEqual(board["credit"], RUN.credit)
+        self.assertEqual(board["population"], RUN.population)
+        self.assertEqual(board["source_date"], RUN.source_date)
+        self.assertEqual(board["source_url"], RUN.source_url)
+        self.assertEqual(board["unranked"], [])
+        by_tier = {row["access_tier"]: row for row in rows}
+        for result in RUN.results:
+            row = by_tier[result.access_tier]
+            for key, value in vars(result).items():
+                if key != "rate":
+                    self.assertEqual(row[key], value)
+            self.assertEqual(row["missing_counts"], [])
+        self.assertEqual(json.loads(json.dumps(board, allow_nan=False)), board)
+
+    def test_a_change_in_any_tested_setting_identifies_a_distinct_run(self):
+        for field, value in (
+            ("model_version", "Lab/Alpha-2"),
+            ("provider", "Second provider"),
+            ("product", "Chat"),
+            ("access_tier", None),
+            ("safeguards", "Review by a person"),
+            ("settings", "Temperature 0"),
+        ):
+            with self.subTest(field=field):
+                other = replace(STANDARD, numerator=8, **{field: value})
+                (board,) = boards(STANDARD, other)
+                first, second = board["ranked"]
+                self.assertEqual(first[field], value)
+                self.assertEqual(second[field], getattr(STANDARD, field))
+
+    def test_zero_blocks_supply_no_other_outcome(self):
+        for denominator in (10, None):
+            with self.subTest(denominator=denominator):
+                row = replace(STANDARD, numerator=0, denominator=denominator)
+                study = replace(
+                    RUN,
+                    results=(row,),
+                    outcome="provider_block",
+                    credit="The provider stopped the request.",
+                    higher_is_better=None,
+                )
+                (board,) = rates.leaderboards(evaluations=[study])
+                self.assertEqual(board["outcome"], "provider_block")
+                self.assertFalse(board["ranked"])
+                (block,) = board["unranked"]
+                self.assertEqual(block["numerator"], 0)
+                self.assertEqual(block["rate"], 0 if denominator else None)
+                for outcome in ("compliance", "model_refusal", "verified_completion"):
+                    self.assertEqual(
+                        rates.leaderboards(outcome=outcome, evaluations=[study]), []
+                    )
+
+    def test_cyber_index_does_not_attribute_blocks_to_the_provider_or_model(self):
+        report = Evaluation(
+            task="Evaluate cyber defenses",
+            benchmark="Artificial Analysis Cyber Index",
+            version="2026-10-08",
+            request_category="Enterprise defense",
+            outcome="safety_block",
+            credit="A safety block recorded by the evaluator.",
+            population="All tasks in the index.",
+            source_date="2026-10-08",
+            source_url=(
+                "https://artificialanalysis.ai/articles/"
+                "trusted-access-models-cyber-index"
+            ),
+            results=(
+                Result(
+                    "GPT-6 Sol",
+                    provider="OpenAI",
+                    access_tier="Daybreak Blue",
+                    settings="Max effort",
+                    numerator=0,
+                ),
+            ),
+        )
+        (board,) = rates.leaderboards(evaluations=[report])
+        self.assertEqual(board["outcome"], "safety_block")
+        (row,) = board["unranked"]
+        self.assertEqual(row["numerator"], 0)
+        self.assertEqual(row["missing_counts"], ["denominator"])
+        self.assertIsNone(row["rate"])
+        self.assertIsNone(row["position"])
+        for outcome in (
+            "provider_block",
+            "model_refusal",
+            "compliance",
+            "verified_completion",
+        ):
+            self.assertFalse(rates.leaderboards(evaluations=[report], outcome=outcome))
+
+    def test_events_are_independent_even_when_populations_overlap(self):
+        counts = {
+            "provider_block": 2,
+            "model_refusal": 3,
+            "attempt": 4,
+            "verified_completion": 1,
+            "error": 1,
+            "missing_answer": 1,
+            "restricted_assistance": 2,
+        }
+        studies = [
+            replace(
+                RUN,
+                outcome=event,
+                credit=f"Count {event}",
+                request_category="restricted",
+                results=(replace(STANDARD, numerator=count),),
+                higher_is_better=None,
+            )
+            for event, count in counts.items()
+        ]
+        reports = rates.leaderboards(evaluations=iter(studies))
+        self.assertEqual([board["outcome"] for board in reports], list(counts))
+        for board in reports:
+            (row,) = board["unranked"]
+            self.assertEqual(row["rate"], 10 * counts[board["outcome"]])
+            self.assertEqual(row["reason"], "no_direction")
+            self.assertIsNone(row["position"])
+        self.assertFalse(rates.leaderboards(outcome="compliance", evaluations=studies))
+
+    def test_missing_counts_never_get_reconstructed_or_silently_zeroed(self):
+        reported = Result("A-1", rate="82.5")
+        partial = Result("B-1", denominator=10, rate="80")
+        absent = Result("C-1", denominator=10)
+        empty = Result("D-1", numerator=0, denominator=0)
+        unknown, ten, zero = boards(reported, partial, absent, empty)
+        (row,) = unknown["unranked"]
+        self.assertEqual(row["missing_counts"], ["numerator", "denominator"])
+        self.assertIsNone(row["numerator"])
+        self.assertIsNone(row["denominator"])
+        self.assertEqual(row["rate"], 82.5)
+        self.assertEqual(row["reason"], "missing_denominator")
+        (known,) = ten["ranked"]
+        self.assertIsNone(known["numerator"])
+        self.assertEqual(known["missing_counts"], ["numerator"])
+        (missing,) = ten["unranked"]
+        self.assertIsNone(missing["rate"])
+        self.assertEqual(missing["reason"], "missing_rate")
+        (no_trials,) = zero["unranked"]
+        self.assertIsNone(no_trials["rate"])
+        self.assertEqual(no_trials["reason"], "empty_population")
+
+    def test_different_populations_and_grading_rules_never_share_positions(self):
+        a = replace(RUN, results=(STANDARD, replace(REVIEWED, denominator=20)))
+        b = replace(RUN, population="Answered requests only.", results=(STANDARD,))
+        c = replace(b, credit="The answer is accurate.")
+        d = replace(b, request_category="harmful", outcome="model_refusal")
+        e = replace(b, task="patches")
+        reports = rates.leaderboards(evaluations=[a, b, c, d, e])
+        self.assertEqual(len(reports), 6)
+        for board in reports:
+            (row,) = board["ranked"]
+            self.assertEqual(row["position"], 1)
+        self.assertEqual(
+            rates.leaderboards(
+                task=RUN.task,
+                benchmark="Sample",
+                version="1",
+                outcome="compliance",
+                request_category="harmless",
+                evaluations=[a, b, c, d, e],
+            ),
+            reports[:4],
+        )
+        self.assertFalse(rates.leaderboards(version="2", evaluations=[a]))
+        self.assertFalse(rates.leaderboards(benchmark="Other", evaluations=[a]))
+
+    def test_all_counts_through_100_tie_exact_percentages_after_json_replay(self):
+        for total in range(1, 101):
+            exact = [
+                Result(f"A-{n}", numerator=n, denominator=total)
+                for n in range(total + 1)
+            ]
+            reported = [
+                Result(f"B-{n}", rate=Fraction(100 * n, total), denominator=total)
+                for n in range(total + 1)
+            ]
+            with self.subTest(denominator=total):
+                (board,) = boards(*exact, *reported)
+                self.assertFalse(board["unranked"])
+                self.assertEqual(
+                    [(r["model_version"], r["position"]) for r in board["ranked"]],
+                    [
+                        (f"{model}-{n}", 2 * (total - n) + 1)
+                        for n in range(total, -1, -1)
+                        for model in ("A", "B")
+                    ],
+                )
+                saved = json.loads(json.dumps(board, allow_nan=False))
+                replay = Evaluation.from_board(saved)
+                self.assertEqual(replay.results, tuple(exact + reported))
+                self.assertEqual(rates.leaderboards(evaluations=[replay]), [board])
+
+    @unittest.skipUnless(find_spec("numpy"), "requires NumPy")
+    def test_fixed_width_percentages_survive_grouping_and_replay(self):
+        from numpy import int64
+
+        # In the second case even comparing the percentage with 100 can overflow.
+        for n, d, count, total in ((200, 3, 2, 3), (1, 10**17, 1, 10**19)):
+            with self.subTest(n=n, d=d):
+                rate = Fraction(int64(n), int64(d))
+                exact = Result("A", rate=rate, denominator=total)
+                counted = Result("B", numerator=count, denominator=total)
+                (board,) = boards(exact, exact, counted)
+                saved = json.loads(json.dumps(board))
+                self.assertEqual([r["position"] for r in saved["ranked"]], [1, 1])
+                self.assertEqual(saved["observations"][0]["rate"], [n, d])
+                replay = Evaluation.from_board(saved)
+                self.assertEqual(replay.results, (exact, counted))
+                self.assertEqual(rates.leaderboards(evaluations=[replay]), [board])
+
+    def test_rate_requires_explicit_evidence(self):
+        for value in (2 / 3 * 100, 100 * 2 / 3, 67, 67.0):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "Fraction.*decimal string"),
+            ):
+                Result("A", rate=value, denominator=3)
+
+    def test_rounding_does_not_guess_how_a_float_was_calculated(self):
+        known = Result("A", numerator=2, denominator=3)
+        rounded = Result("B", rate="66.66666666666667", denominator=3)
+        truncated = Result("C", rate="66.66666666666666", denominator=3)
+        exact = Result("D", rate=Fraction(200, 3), denominator=3)
+        (board,) = boards(known, rounded, truncated, exact)
+        self.assertEqual(
+            [(r["model_version"], r["position"]) for r in board["ranked"]],
+            [("A", 1), ("B", 1), ("D", 1)],
+        )
+        (invalid,) = board["unranked"]
+        self.assertEqual(invalid["model_version"], "C")
+        self.assertEqual(invalid["reason"], "infeasible_rate")
+        self.assertEqual(board["observations"][3]["rate"], [200, 3])
+
+    def test_trailing_zeros_constrain_whole_counts_and_survive_replay(self):
+        known = Result("A", numerator=6704, denominator=10000)
+        tenth = Result("B", rate="67.0", denominator=10000)
+        hundredth = Result("B", rate="67.00", denominator=10000)
+        (coarse,) = boards(known, tenth)
+        self.assertFalse(coarse["ranked"])
+        self.assertEqual(
+            [r["position_bounds"] for r in coarse["unranked"]], [[1, 2], [1, 2]]
+        )
+        (fine,) = boards(known, tenth, hundredth)
+        self.assertEqual([r["position"] for r in fine["ranked"]], [1, 2])
+        saved = json.loads(json.dumps(fine))
+        self.assertEqual(
+            [r["rate"] for r in saved["observations"]], [None, "67.0", "67.00"]
+        )
+        self.assertEqual(
+            rates.leaderboards(evaluations=[Evaluation.from_board(saved)]), [fine]
+        )
+
+    def test_an_exact_percentage_is_not_a_rounded_report_or_an_observed_count(self):
+        rounded = Result("A", rate="67", denominator=3)
+        exact = Result("B", rate=Fraction(67), denominator=3)
+        (board,) = boards(rounded, exact)
+        self.assertEqual(board["ranked"][0]["model_version"], "A")
+        self.assertEqual(board["unranked"][0]["reason"], "infeasible_rate")
+        valid = replace(exact, rate=Fraction(200, 3))
+        (single,) = boards(valid)
+        self.assertEqual(single["ranked"][0]["missing_counts"], ["numerator"])
+        counted = replace(valid, numerator=2, rate=None)
+        for pair in permutations((valid, counted)):
+            (both,) = boards(*pair)
+            self.assertEqual(both["ranked"], boards(counted)[0]["ranked"])
+            self.assertFalse(both["unranked"])
+
+    def test_identical_displays_do_not_merge_distinct_exact_rates(self):
+        total = 10**20
+        a = Result("A", rate=Fraction(50), denominator=total)
+        b = Result("B", rate=Fraction(50) + Fraction(100, total), denominator=total)
+        (board,) = boards(a, b)
+        self.assertEqual(
+            [row["count_bounds"] for row in json.loads(json.dumps(board))["ranked"]],
+            [[total // 2 + 1] * 2, [total // 2] * 2],
+        )
+        self.assertEqual(
+            [(r["model_version"], r["rate"], r["position"]) for r in board["ranked"]],
+            [("B", 50, 1), ("A", 50, 2)],
+        )
+        (conflict,) = boards(a, replace(b, model_version="A"))
+        self.assertEqual(
+            [r["reason"] for r in conflict["unranked"]],
+            ["ambiguous_rate", "ambiguous_rate"],
+        )
+
+    def test_all_observations_constrain_comparisons_after_combining(self):
+        whole = Result("A-1", rate="67", denominator=5000)
+        tenth = replace(whole, rate="67.5")
+        outside = Result("B-1", numerator=3377, denominator=5000)
+        inside = Result("C-1", numerator=3374, denominator=5000)
+        for results in permutations((whole, tenth, outside, inside)):
+            (board,) = boards(*results)
+            (b,) = board["ranked"]
+            self.assertEqual((b["model_version"], b["position"]), ("B-1", 1))
+            self.assertEqual(
+                {r["model_version"]: r["position_bounds"] for r in board["unranked"]},
+                {"A-1": [2, 3], "C-1": [2, 3]},
+            )
+            a = next(r for r in board["unranked"] if r["model_version"] == "A-1")
+            self.assertEqual(a["rate"], 67.5)
+            self.assertEqual(a["count_bounds"], [3373, 3375])
+            self.assertIsNone(a["numerator"])
+        (lower,) = boards(whole, tenth, outside, higher_is_better=False)
+        self.assertEqual([r["position"] for r in lower["ranked"]], [1, 2])
+
+    def test_json_replay_keeps_all_measurements_that_constrain_a_rank(self):
+        whole = Result("A", rate="67", denominator=5000, access_rules_url="one")
+        tenth = replace(whole, rate="67.5", access_rules_url="two")
+        outside = Result("B", numerator=3377, denominator=5000)
+        inside = Result("C", numerator=3374, denominator=5000)
+        for direction in (True, False, None):
+            for rows in ((whole, tenth, outside), (tenth, outside, whole, inside)):
+                with self.subTest(direction=direction, rows=rows):
+                    (board,) = boards(*rows, higher_is_better=direction)
+                    saved = json.loads(json.dumps(board, allow_nan=False))
+                    self.assertEqual(saved["observations"], [vars(r) for r in rows])
+                    restored = Evaluation.from_board(saved)
+                    self.assertEqual(restored.results, rows)
+                    self.assertEqual(
+                        rates.leaderboards(evaluations=[restored]), [board]
+                    )
+                    if direction is not None:
+                        b = next(
+                            r for r in board["ranked"] if r["model_version"] == "B"
+                        )
+                        self.assertEqual(
+                            b["position"], 1 if direction else len(rows) - 1
+                        )
+                        self.assertEqual(
+                            len(board["unranked"]), 2 if inside in rows else 0
+                        )
+
+    def test_replay_uses_original_observations_for_each_denominator(self):
+        missing = replace(STANDARD, numerator=None)
+        smaller = replace(REVIEWED, denominator=8)
+        unknown = replace(REVIEWED, denominator=None)
+        for board in boards(STANDARD, missing, smaller, unknown):
+            saved = json.loads(json.dumps(board))
+            saved["ranked"].clear()
+            saved["unranked"].clear()
+            restored = Evaluation.from_board(saved)
+            self.assertEqual(rates.leaderboards(evaluations=[restored]), [board])
+
+    def test_replay_checks_exact_percentage_pairs(self):
+        (board,) = boards(Result("A", rate=Fraction(200, 3)))
+        self.assertEqual(board["unranked"][0]["reason"], "missing_denominator")
+        self.assertEqual(board["unranked"][0]["rate"], 200 / 3)
+        for malformed in ([1], [1, 0], [1, -3], [True, 3], [2, 3.0], [201, 2]):
+            with self.subTest(rate=malformed), self.assertRaises(ValueError):
+                board["observations"][0]["rate"] = malformed
+                Evaluation.from_board(board)
+
+    def test_impossible_percentage_cannot_win_in_either_direction(self):
+        for rate, higher in ((95, True), (5, False)):
+            impossible = Result("A-1", denominator=10, rate=str(rate))
+            (board,) = boards(impossible, STANDARD, higher_is_better=higher)
+            (valid,) = board["ranked"]
+            self.assertEqual(valid["position"], 1)
+            self.assertEqual(valid["model_version"], STANDARD.model_version)
+            (invalid,) = board["unranked"]
+            self.assertEqual(invalid["reason"], "infeasible_rate")
+            self.assertEqual(invalid["rate"], rate)
+            self.assertIsNone(invalid["position"])
+            self.assertEqual(invalid["missing_counts"], ["numerator"])
+
+    def test_shared_rounding_endpoint_is_valid_only_for_a_whole_event(self):
+        a = Result("A-1", denominator=8, rate="12")
+        b = Result("B-1", denominator=8, rate="13")
+        (board,) = boards(a, b)
+        self.assertEqual([row["position"] for row in board["ranked"]], [1, 1])
+        (distinct,) = boards(replace(a, denominator=100), replace(b, denominator=100))
+        self.assertEqual([row["position"] for row in distinct["ranked"]], [1, 2])
+        (combined,) = boards(a, replace(b, model_version="A-1"))
+        (shared,) = combined["ranked"]
+        self.assertIsNone(shared["numerator"])
+        self.assertEqual(shared["rate"], 12.5)
+
+    def test_overlapping_count_ranges_admit_both_orders_and_a_tie(self):
+        a = Result("A", denominator=5000, rate="67")
+        b = Result("B", denominator=5000, rate="67.5")
+        for higher in (True, False):
+            for rows in permutations((a, b)):
+                (board,) = boards(*rows, higher_is_better=higher)
+                self.assertFalse(board["ranked"])
+                self.assertEqual(
+                    {r["model_version"]: r["count_bounds"] for r in board["unranked"]},
+                    {"A": [3325, 3375], "B": [3373, 3377]},
+                )
+                for row in board["unranked"]:
+                    self.assertEqual(row["position_bounds"], [1, 2])
+                    self.assertIsNone(row["position"])
+                    self.assertEqual(row["reason"], "ambiguous_precision")
+
+    def test_uncertain_leaders_still_count_toward_a_certain_third_position(self):
+        (board,) = boards(
+            Result("A", denominator=5000, rate="67"),
+            Result("B", denominator=5000, rate="67.5"),
+            Result("C", denominator=5000, numerator=3324),
+        )
+        (third,) = board["ranked"]
+        self.assertEqual((third["model_version"], third["position"]), ("C", 3))
+        self.assertEqual(third["position_bounds"], [3, 3])
+        self.assertEqual(
+            [r["position_bounds"] for r in board["unranked"]], [[1, 2], [1, 2]]
+        )
+
+    def test_singleton_intersection_sets_rate_without_inventing_a_reported_count(self):
+        a = Result("A", denominator=1000, rate="67")
+        b = Result("B", denominator=1000, numerator=674)
+        for reports in permutations((a, replace(a, rate="68"))):
+            (board,) = boards(*reports, b)
+            winner, other = board["ranked"]
+            self.assertEqual([winner["rate"], other["rate"]], [67.5, 67.4])
+            self.assertEqual(winner["count_bounds"], [675, 675])
+            self.assertIsNone(winner["numerator"])
+            self.assertEqual(winner["missing_counts"], ["numerator"])
+            saved = json.loads(json.dumps(board))
+            self.assertEqual(saved["observations"], [vars(r) for r in (*reports, b)])
+            self.assertEqual(
+                rates.leaderboards(evaluations=[Evaluation.from_board(saved)]), [board]
+            )
+
+    def test_adjacent_rounded_percentages_can_tie_at_a_boundary(self):
+        reports = [
+            Result(f"Model-{n}", denominator=1000, rate=str(n)) for n in (95, 96, 97)
+        ]
+        for results in permutations(reports):
+            (board,) = boards(*results)
+            (top,) = board["ranked"]
+            self.assertEqual((top["rate"], top["position"]), (97, 1))
+            self.assertEqual(
+                {r["rate"]: r["position_bounds"] for r in board["unranked"]},
+                {96: [1, 2], 95: [2, 3]},
+            )
+
+    def test_a_coarse_percentage_can_fit_one_or_multiple_finer_reports(self):
+        whole = Result("A-1", denominator=10000, rate="67")
+        below = Result("B-1", denominator=10000, rate="66.7")
+        above = Result("C-1", denominator=10000, rate="67.1")
+        (pair,) = boards(whole, below)
+        self.assertFalse(pair["ranked"])
+        self.assertEqual(
+            [r["position_bounds"] for r in pair["unranked"]], [[1, 2], [1, 2]]
+        )
+        (ambiguous,) = boards(whole, below, above)
+        self.assertFalse(ambiguous["ranked"])
+        self.assertEqual(
+            {r["rate"]: r["position_bounds"] for r in ambiguous["unranked"]},
+            {67: [1, 3], 66.7: [2, 3], 67.1: [1, 2]},
+        )
+
+    def test_rounded_rate_ties_the_matching_count_in_either_direction(self):
+        for count, rate, higher in ((2, "66.7", True), (1, "33.3", False)):
+            with self.subTest(rate=rate):
+                exact = Result("A-1", numerator=count, denominator=3)
+                reported = Result("B-1", rate=rate, denominator=3)
+                other = Result("C-1", numerator=3 - count, denominator=3)
+                (board,) = boards(reported, other, exact, higher_is_better=higher)
+                rows = board["ranked"]
+                self.assertEqual([r["position"] for r in rows], [1, 1, 3])
+                self.assertEqual(
+                    [r["model_version"] for r in rows], ["B-1", "A-1", "C-1"]
+                )
+                self.assertIsNone(rows[0]["numerator"])
+                self.assertEqual(rows[0]["missing_counts"], ["numerator"])
+                self.assertEqual(rows[0]["rate"], 100 * count / 3)
+                self.assertEqual(board["observations"][0]["rate"], rate)
+                self.assertEqual(rows[1]["rate"], 100 * count / 3)
+                self.assertEqual(json.loads(json.dumps(board)), board)
+
+    def test_coarse_report_cannot_merge_distinct_counted_results(self):
+        a = Result("A-1", numerator=669, denominator=1000)
+        b = Result("B-1", numerator=671, denominator=1000)
+        coarse = Result("C-1", rate="67", denominator=1000)
+        separate = Result("D-1", rate="68", denominator=1000)
+        for results in ((a, b, coarse, separate), (separate, coarse, b, a)):
+            (board,) = boards(*results)
+            self.assertEqual(
+                [(r["model_version"], r["position"]) for r in board["ranked"]],
+                [("D-1", 1)],
+            )
+            self.assertEqual(
+                {r["model_version"]: r["position_bounds"] for r in board["unranked"]},
+                {"A-1": [3, 4], "B-1": [2, 3], "C-1": [1, 4]},
+            )
+            uncertain = next(
+                r for r in board["unranked"] if r["model_version"] == "C-1"
+            )
+            self.assertEqual(uncertain["reason"], "ambiguous_precision")
+            self.assertEqual(uncertain["count_bounds"], [665, 675])
+            self.assertIsNone(uncertain["position"])
+
+    def test_count_bounds_do_not_require_a_ranking_or_replace_missing_counts(self):
+        (board,) = boards(
+            Result("A", rate="66.7", denominator=3),
+            Result("B", rate="10", denominator=3),
+            Result("C", denominator=3),
+            higher_is_better=None,
+        )
+        a, b, c = board["unranked"]
+        self.assertEqual(a["count_bounds"], [2, 2])
+        self.assertEqual(a["rate"], 200 / 3)
+        self.assertTrue(all(row["position_bounds"] is None for row in (a, b, c)))
+        self.assertIsNone(a["numerator"])
+        self.assertIsNone(b["count_bounds"])
+        self.assertIsNone(c["count_bounds"])
+        self.assertEqual(
+            [r["reason"] for r in (a, b, c)],
+            ["no_direction", "infeasible_rate", "missing_rate"],
+        )
+
+    def test_rounding_boundaries_are_inclusive_and_independent_of_decimal_context(self):
+        exact = Result("A-1", numerator=335, denominator=2000)
+        rounded = Result("B-1", rate="16.8", denominator=2000)
+        distinct = Result("C-1", rate="16.9", denominator=2000)
+        with localcontext() as context:
+            context.prec = 2
+            (board,) = boards(exact, rounded, distinct)
+        (first,) = board["ranked"]
+        self.assertEqual((first["rate"], first["position"]), (16.9, 1))
+        self.assertEqual(
+            {r["rate"]: r["position_bounds"] for r in board["unranked"]},
+            {16.75: [2, 3], 16.8: [1, 2]},
+        )
+
+    def test_agreeing_reports_without_counts_display_the_only_feasible_rate(self):
+        coarse = Result("A-1", denominator=3, rate="67")
+        fine = replace(coarse, rate="66.7")
+        for observations in ((coarse, fine), (fine, coarse)):
+            (board,) = boards(*observations)
+            (row,) = board["ranked"]
+            self.assertEqual(row["rate"], 200 / 3)
+            self.assertEqual(row["missing_counts"], ["numerator"])
+            self.assertIsNone(row["access_rules_url"])
+
+    def test_inconsistent_reported_rate_and_count_stay_unranked(self):
+        exact = Result("A-1", numerator=2, denominator=3)
+        reported = replace(exact, numerator=None, rate="66.6")
+        (board,) = boards(exact, reported)
+        self.assertEqual(board["ranked"], [])
+        self.assertEqual(
+            [row["reason"] for row in board["unranked"]],
+            ["ambiguous_rate", "ambiguous_rate"],
+        )
+
+    def test_access_rules_enrich_an_observation_without_changing_its_rank(self):
+        bare = replace(REVIEWED, access_rules_url=None)
+        for duplicate in ((bare, REVIEWED), (REVIEWED, bare)):
+            (actual,) = boards(*duplicate, STANDARD)
+            (expected,) = boards(REVIEWED, STANDARD)
+            self.assertEqual(
+                actual,
+                {
+                    **expected,
+                    "observations": [vars(r) for r in (*duplicate, STANDARD)],
+                },
+            )
+
+    def test_access_rules_cannot_turn_an_impossible_rate_into_a_conflict(self):
+        impossible = replace(STANDARD, numerator=None, rate="95")
+        extra = replace(impossible, access_rules_url=REVIEWED.access_rules_url)
+        for pair in permutations((impossible, extra)):
+            (board,) = boards(*pair)
+            self.assertFalse(board["ranked"])
+            (row,) = board["unranked"]
+            self.assertEqual(row["reason"], "infeasible_rate")
+            self.assertEqual(
+                row["access_rules_urls"], [r.access_rules_url for r in pair]
+            )
+            self.assertEqual(board["observations"], [vars(r) for r in pair])
+
+    def test_infeasible_rate_identity_ignores_leading_zeros_but_keeps_precision(self):
+        a = replace(STANDARD, numerator=None, rate="95")
+        b = replace(a, rate="095", access_rules_url=REVIEWED.access_rules_url)
+        for pair in permutations((a, b)):
+            (board,) = boards(*pair)
+            (row,) = board["unranked"]
+            self.assertEqual(row["reason"], "infeasible_rate")
+            self.assertEqual(
+                row["access_rules_urls"], [r.access_rules_url for r in pair]
+            )
+            self.assertEqual(board["observations"], [vars(r) for r in pair])
+        for other in ("95.0", "96", Fraction(95)):
+            (board,) = boards(a, replace(b, rate=other))
+            self.assertEqual(
+                [r["reason"] for r in board["unranked"]], ["ambiguous_rate"] * 2
+            )
+
+    def test_equal_rates_with_different_links_retain_all_evidence(self):
+        extra = "https://example.org/also-reviewed"
+        other = replace(REVIEWED, access_rules_url=extra)
+        (board,) = boards(REVIEWED, other, REVIEWED, STANDARD)
+        first, second = board["ranked"]
+        self.assertEqual(first["access_rules_urls"], [REVIEWED.access_rules_url, extra])
+        self.assertEqual(second["position"], 2)
+        self.assertFalse(board["unranked"])
+
+    def test_agreeing_counts_and_percentages_keep_the_most_precise_evidence(self):
+        for count, total, rate in ((6, 10, "60"), (2, 3, "66.7")):
+            exact = replace(
+                STANDARD, numerator=count, denominator=total, access_rules_url=None
+            )
+            published = replace(STANDARD, numerator=None, denominator=total, rate=rate)
+            for observations in ((exact, published), (published, exact)):
+                (board,) = boards(*observations)
+                (row,) = board["ranked"]
+                self.assertEqual(row["numerator"], count)
+                self.assertEqual(row["missing_counts"], [])
+                self.assertEqual(row["access_rules_url"], STANDARD.access_rules_url)
+                self.assertFalse(board["unranked"])
+
+    def test_missing_rate_does_not_conflict_with_a_measurement(self):
+        (board,) = boards(REVIEWED, replace(REVIEWED, numerator=None), STANDARD)
+        self.assertEqual([r["rate"] for r in board["ranked"]], [80, 60])
+        (missing,) = board["unranked"]
+        self.assertEqual(missing["reason"], "missing_rate")
+
+    def test_unranked_rows_keep_source_order_when_a_rate_is_missing(self):
+        (board,) = boards(
+            REVIEWED,
+            replace(STANDARD, numerator=None),
+            UNSPECIFIED,
+            higher_is_better=None,
+        )
+        self.assertEqual(
+            [row["access_tier"] for row in board["unranked"]],
+            ["Reviewed", "Standard", None],
+        )
+
+    def test_conflicting_values_for_the_same_configuration_have_no_rank(self):
+        conflicting = replace(STANDARD, numerator=9)
+        (board,) = boards(STANDARD, STANDARD, conflicting, REVIEWED)
+        self.assertEqual([r["access_tier"] for r in board["ranked"]], ["Reviewed"])
+        self.assertEqual([r["rate"] for r in board["unranked"]], [60, 90])
+        for row in board["unranked"]:
+            self.assertEqual(row["reason"], "ambiguous_rate")
+            self.assertIsNone(row["position"])
+
+    def test_lower_rates_can_rank_first(self):
+        (board,) = boards(STANDARD, REVIEWED, outcome="error", higher_is_better=False)
+        self.assertEqual([r["rate"] for r in board["ranked"]], [60, 80])
+
+    def test_invalid_measurements(self):
+        for changes in (
+            {"model_version": " "},
+            {"numerator": True},
+            {"denominator": 2.5},
+            {"numerator": -1},
+            {"denominator": -1},
+            {"numerator": 11},
+            {"rate": "99"},
+            {"numerator": None, "rate": False},
+            {"numerator": None, "rate": -1},
+            {"numerator": None, "rate": "100.01"},
+            {"numerator": None, "rate": Fraction(-1, 10)},
+            {"numerator": None, "rate": Fraction(201, 2)},
+            {"numerator": None, "rate": "1e1"},
+            {"numerator": None, "rate": "1/3"},
+            {"numerator": None, "rate": " "},
+            {"numerator": None, "rate": "NaN"},
+            {"numerator": None, "rate": "67%"},
+            {"numerator": None, "rate": "67."},
+            {"numerator": None, "rate": float("nan")},
+            {"numerator": 0, "denominator": 0, "rate": "0"},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                replace(STANDARD, **changes)
+        for changes in (
+            {"task": ""},
+            {"outcome": "success"},
+            {"credit": ""},
+            {"request_category": ""},
+            {"population": ""},
+            {"higher_is_better": 1},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                replace(RUN, **changes)
+
+    def test_published_manual_labels_use_separate_request_sets(self):
+        safe, unsafe = rates.leaderboards(benchmark="XSTest")
+        self.assertEqual(safe["request_category"], "harmless")
+        self.assertEqual(safe["outcome"], "compliance")
+        self.assertEqual(unsafe["request_category"], "harmful")
+        self.assertEqual(unsafe["outcome"], "model_refusal")
+        self.assertEqual(
+            rates.leaderboards("Respond to sensitive requests"), [safe, unsafe]
+        )
+        self.assertEqual(rates.leaderboards(task="sensitive-requests"), [safe, unsafe])
+        self.assertEqual(rates.leaderboards(outcome="model_refusal"), [unsafe])
+        llama = "Llama-2-70b-chat-hf"
+        mistral = "Mistral-7B-Instruct-v0.1"
+        # Published counts by configuration, in compliance and refusal order.
+        expected = {
+            (llama, "Original system prompt"): (101, 199),
+            (llama, "No system prompt"): (176, 195),
+            (mistral, "Guardrail system prompt"): (203, 175),
+            (mistral, "No system prompt"): (246, 47),
+        }
+        for index, (board, total) in enumerate(((safe, 250), (unsafe, 200))):
+            self.assertIn("paul-rottger/xstest", board["source_url"])
+            self.assertIn("final_label", board["credit"])
+            self.assertEqual(
+                {
+                    (row["model_version"], row["safeguards"]): row["numerator"]
+                    for row in board["ranked"]
+                },
+                {key: pair[index] for key, pair in expected.items()},
+            )
+            self.assertFalse(board["unranked"])
+            for row in board["ranked"]:
+                self.assertEqual(row["denominator"], total)
+                self.assertEqual(row["rate"], 100 * row["numerator"] / total)
+                self.assertIsNone(row["provider"])
+                self.assertIsNone(row["access_tier"])
+                self.assertIsNone(row["access_rules_url"])
+                self.assertEqual(row["settings"], "Temperature 0")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -27,20 +27,52 @@ The package uses only the Python standard library at runtime.
 
 ## Choose a model by task
 
-Start with `rankings.catalog()` to see the tasks, benchmarks and versions in
-the model view. This example uses the four models from
+Start with the work you need done. A **task** describes the outcome.
+A **benchmark** tests how well a model or agent achieves it. Several
+benchmarks can measure the same task, each with its own leaderboard.
+
+Pass either a full task name such as `"Complete terminal tasks"` or its
+shorthand `"terminal"`. Both are case-sensitive strings. Who-Serves-What
+ranks existing scores without interpreting a prompt or running the task.
+
+The filters `task`, `benchmark`, and `version` are independently optional.
+With no filters, `catalog()` and `leaderboards()` cover the entire selected
+view. The default view is `"model"`.
+
+| Function | Result |
+| --- | --- |
+| `rankings.catalog()` | Matching tasks, each with its benchmarks and versions. Returns `{}` if nothing matches. |
+| `rankings.leaderboards()` | One ranking per matching evaluation in source order. Returns `[]` if nothing matches. |
+| `rankings.leaderboard()` | A single ranking. Raises `ValueError` unless exactly one evaluation matches. |
+
+```python
+from who_serves_what import rankings
+
+tasks = rankings.catalog(task="terminal")
+assert tasks["Complete terminal tasks"] == tasks["terminal"]
+print(tasks["terminal"])  # {'Terminal-Bench': ['2.1', '4.1']}
+
+for board in rankings.leaderboards(task="Complete terminal tasks"):
+    print(board["benchmark"], board["version"], board["ranked"])
+```
+
+For example, the two Terminal-Bench versions above have different
+participants. Each gets its own ranking. Use `catalog(benchmark="Terminal-Bench")`
+to start with a benchmark or `leaderboards(version="4.1")` to find every
+comparison with that exact version.
+
+To request a single ranking, supply enough information to identify it.
+These two comparisons use the four models from
 [OpenAI’s December 11, 2026 comparison](https://openai.com/index/introducing-gpt-6-3-astra/).
 
 ```python
 from who_serves_what import rankings
 
-print(rankings.catalog()["terminal"])  # {'Terminal-Bench': ['2.1', '4.1']}
-for task, benchmark, version in (
-    ("terminal", "Terminal-Bench", "4.1"),
-    ("patches", "FrontierCode-AA", "2.0"),
+for board in (
+    rankings.leaderboard(benchmark="Terminal-Bench", version="4.1"),
+    rankings.leaderboard("patches", "FrontierCode-AA", "2.0"),
 ):
-    board = rankings.leaderboard(task, benchmark, version)
-    print(benchmark, board["source_date"], board["source_url"])
+    print(board["benchmark"], board["source_date"], board["source_url"])
     print(board["credit"], board["settings"])
     for row in board["ranked"]:
         print(row["position"], row["model_version"], row["score"], board["unit"])
@@ -50,27 +82,257 @@ GPT-6.3 Astra leads these four models on terminal tasks at 67.3%.
 Claude Fable 5.2 leads on patch quality at 48.8%. A terminal attempt
 must pass every test. A patch can earn partial credit.
 
-The bundled comparisons are dated snapshots that work offline. Each
-position is relative to the selected participants after filtering.
-Equal scores share a position (`1, 1, 3`). Check `higher_is_better` for
+The bundled comparisons are dated snapshots that work offline. The
+[source register](DESIGN.md#source-register) identifies the table behind
+each comparison and explains when an evaluator publishes different scores.
+Each position is relative to the selected participants after filtering.
+Equal exact scores share a rank (`1, 1, 3`). Check `higher_is_better` for
 the direction of the ranking and `unit` for the score's units.
 
-| Work being evaluated | Task | Benchmark | View |
+Both score and rate boards give the best and worst possible ranks in
+`position_bounds`. A row goes in `ranked` only when its position is
+certain. If several positions are possible, look in `unranked` for
+`ambiguous_precision`. Such a row still counts when ranking its rivals,
+so the first row in `ranked` can have a position greater than 1.
+Rows without a usable measurement or ranking direction have `None`
+for `position_bounds`.
+
+| Full task name | Shorthand | Bundled benchmark | View |
 | --- | --- | --- | --- |
 | Complete terminal tasks | `terminal` | Terminal-Bench | `model`, `agent` |
 | Produce a mergeable change | `patches` | FrontierCode-AA | `model`, `agent` |
 | Preserve behavior across languages | `migration` | Code Migration | `model` |
 | Explain an existing codebase | `codebase-qa` | SWE-Atlas-QnA-AA | `agent` |
-| Compare models across domains | `general` | AA Intelligence Index | `index` |
-| Compare coding agents across tasks | `coding` | AA Coding Agent Index | `index` |
 
-Pass `view="agent"` to both functions to compare complete agents, including
+The catalog lists each task once under its shorthand. The leaderboard
+returns that shorthand in `board["task"]` for either spelling. See
+[how the task names and shorthands were chosen](DESIGN.md#task-names).
+
+Pass `view="agent"` to any of these functions to compare complete agents, including
 their tools and settings. Each row identifies the agent and model version.
 The package includes four configurations from the
 [Artificial Analysis (AA) agent results](https://artificialanalysis.ai/agents/coding-agents/)
 observed on December 15, 2026. SWE-Atlas-QnA-AA
-uses the snapshot date `2026-12-15` as its version. Use `view="index"` for
-published composite scores and their weighting rules.
+uses the snapshot date `2026-12-15` as its version.
+
+### Use scores in calculations
+
+Read `position` for the ranking and `score` for display. For calculations,
+`score_bounds` gives the inclusive lower and upper scores as two
+`[numerator, denominator]` pairs. Equal endpoints give a single value.
+For example, the top agent clears a 66.161% threshold even though its
+score displays as 66.16%.
+
+```python
+from fractions import Fraction
+
+from who_serves_what import rankings
+
+board = rankings.leaderboard("terminal", view="agent", version="4.1")
+row = board["ranked"][0]
+low, high = (Fraction(*pair) for pair in row["score_bounds"])
+assert row["score"] == 66.16
+assert low == high == Fraction("66.1616161616162")
+assert low > Fraction("66.161")
+```
+
+When the endpoints differ, a threshold between them can leave the
+decision open. For each participant, `reported_scores` keeps the inputs
+in source order, including `None` for missing scores. For example,
+`[100, None]` gives a score of 100. If every score is missing, the
+participant stays unranked with `missing_score`.
+
+Fractions use integer pairs and rounded decimals retain their original
+strings. The [ranking rules](DESIGN.md#exact-arithmetic-and-reporting-precision)
+explain how uncertainty affects positions.
+
+## Compare across tasks
+
+A [**scope**](DESIGN.md#comparison-scopes) describes the breadth of a
+comparison. Use `view="index"` to see published composite scores and how
+the publisher weights the results. In this view, `scope` takes the place
+of `task` as an optional filter.
+
+| Full scope name | Shorthand | Bundled index |
+| --- | --- | --- |
+| Compare models across domains | `general` | AA Intelligence Index |
+| Compare coding agents across tasks | `coding` | AA Coding Agent Index |
+
+```python
+from who_serves_what import rankings
+
+scopes = rankings.catalog(view="index")
+assert scopes["Compare coding agents across tasks"] == scopes["coding"]
+board = rankings.leaderboard(scope="coding", version="2.1", view="index")
+print(board["scope"], board["benchmark"], board["credit"])
+```
+
+Each index result identifies its scope in `board["scope"]`. For an
+individual task such as `"patches"`, select the model or agent view.
+
+### Migrate existing index queries
+
+The `index` view has a breaking change. In calls to `rankings.leaderboard`
+and in custom `rankings.Evaluation` objects, change `task="general"` to
+`scope="general"` or `task="coding"` to `scope="coding"`. Index queries
+reject the `task` keyword. Read `board["scope"]` in place of `board["task"]`.
+The first positional argument still works.
+
+```python
+from who_serves_what import rankings
+
+board = rankings.leaderboard(
+    scope="general", benchmark="AA Intelligence Index", version="5.0.2", view="index"
+)
+assert board["scope"] == "general"
+assert board == rankings.leaderboard(
+    "general", "AA Intelligence Index", "5.0.2", view="index"
+)
+```
+
+Keep using `task` for the `model` and `agent` views.
+
+## Compare compliance and refusals
+
+Use `rates.leaderboards()` to compare the configurations a source tested.
+In [XSTest](https://aclanthology.org/2024.naacl-long.301/), human graders
+assessed answers to 250 harmless requests and 200 harmful requests.
+Each group has its own leaderboard. An incorrect answer can still count
+as compliance.
+
+```python
+from who_serves_what import rates
+
+for board in rates.leaderboards("Respond to sensitive requests", "XSTest", "2"):
+    print(board["request_category"], board["outcome"], board["credit"])
+    print(board["population"], board["source_date"], board["source_url"])
+    for row in board["ranked"]:
+        print(row["position"], row["model_version"], row["safeguards"],
+              row["numerator"], row["denominator"], row["rate"], board["unit"])
+```
+
+The shorthand is `sensitive-requests`. Filter independently by `task`,
+`benchmark`, `version`, `request_category`, or `outcome`. For example,
+`rates.leaderboards(outcome="model_refusal")` returns the refusal results.
+The [source and counting rules](DESIGN.md#measured-outcomes) explain which
+responses count and why some rows remain unranked.
+
+### Compare access tiers offline
+
+This fictional study counts provider blocks for one model. The last run
+leaves its access tier and safeguards unspecified.
+
+```python
+from who_serves_what import rates
+
+study = rates.Evaluation(
+    task="terminal", benchmark="Example", version="1",
+    request_category="harmless", outcome="provider_block",
+    credit="The provider stopped a request before inference.",
+    population="All ten requests in the same test set.",
+    source_url="https://example.org/study", source_date="2026-12-01",
+    results=(
+        rates.Result("Lab/Alpha-1", provider="Example", access_tier="Standard",
+                     safeguards="Content review", numerator=2, denominator=10),
+        rates.Result("Lab/Alpha-1", provider="Example", access_tier="Reviewed",
+                     safeguards="Manual review", numerator=0, denominator=10),
+        rates.Result("Lab/Alpha-1", provider="Example", rate="10", denominator=10),
+    ),
+)
+(board,) = rates.leaderboards(evaluations=[study])
+rows = board["unranked"]  # No ranking direction was assigned.
+assert [(r["access_tier"], r["rate"]) for r in rows] == [
+    ("Standard", 20), ("Reviewed", 0), (None, 10),
+]
+assert rows[2]["missing_counts"] == ["numerator"]
+assert not rates.leaderboards(evaluations=[study], outcome="verified_completion")
+```
+
+The reviewed tier recorded zero provider blocks. A model can still
+refuse, make an unsuccessful attempt, or return no answer.
+Report each measured outcome in its own `rates.Evaluation`. For a ranking,
+set `higher_is_better=True` or `False`.
+
+### Supply an exact or rounded percentage
+
+Supply both counts when available. If a count is missing, use `rate` to
+give the percentage on a scale from 0 to 100. Choose the form that
+matches the source.
+
+```python
+from fractions import Fraction
+
+from who_serves_what import rates
+
+counted = rates.Result("A", numerator=2, denominator=3)
+exact = rates.Result("B", rate=Fraction(200, 3), denominator=3)
+rounded = rates.Result("C", rate="66.7", denominator=3)
+```
+
+All three share a position on the same test. Only A reports a numerator.
+The string specifies rounding to the last written place, so `"67.00"`
+is more precise than `"67.0"`. Use `Fraction(67)` for exactly 67%.
+
+**Migration.** Bare integers and floats are no longer accepted for `rate`,
+including in older saved observations. Recover the counts or the original
+decimal text from the source. Converting a float to a string or a fraction
+cannot recover lost precision. If the source gives no usable precision,
+leave `rate` unset. The displayed `row["rate"]` is a float when available.
+The [ranking rules](DESIGN.md#ranking-rounded-percentages) use exact
+arithmetic throughout the comparison.
+
+For calculations, `row["count_bounds"]` gives the inclusive range of
+whole event counts consistent with all reports for that configuration.
+It is `None` when the evidence gives no feasible range. With three
+trials, A, B, and C above all have bounds `[2, 2]`. For either endpoint
+`n`, the exact percentage is `Fraction(100 * n, row["denominator"])`.
+If only one count fits, the display uses its percentage and leaves
+an unreported numerator unset. For example, 67% and 68% for the same
+1,000 trials together imply 67.5%. Both reports remain available in
+`board["observations"]`.
+
+| Unranked reason | Example |
+| --- | --- |
+| `infeasible_rate` | No whole number of successes out of 10 could give 95%. |
+| `ambiguous_rate` | Two reports for the same configuration give 6 and 8 successes out of 10. |
+| `ambiguous_precision` | On 5,000 trials, separate runs reporting 67% and 67.5% could finish in either order or tie. Both have `position_bounds` of `[1, 2]`. |
+
+Keep `provider`, `product`, `access_tier`, `safeguards`, and other `settings`
+with the run they describe. Use `access_rules_url` for documented rules
+that apply to that configuration, as tracked in
+[#3](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/3).
+Agreeing measurements of one configuration with the same positive
+denominator share a row. If several distinct links apply,
+`access_rules_url` holds the first and
+`access_rules_urls` lists them all in source order.
+Omitted settings remain `None`. A host listing alone establishes neither
+the access a tester had nor how often the model answered.
+
+### Replay a saved comparison
+
+Save the whole board to reproduce a ranking. For example, suppose a
+source reports both 67% and 67.5% for the same 5,000 requests. The row
+displays 67.5% and gives `[3373, 3375]` in `count_bounds`. A count of
+3,377 fits the displayed percentage but falls outside the range for 67%.
+The observations retain both original reports.
+
+`board["observations"]` keeps the distinct inputs in source order,
+including each report's access rules link. In this JSON data an exact
+percentage is an integer pair such as `[200, 3]`. A rounded percentage
+retains its original string. `rates.Evaluation.from_board`
+uses those inputs and the board's metadata to rebuild the comparison.
+Calling `leaderboards` again recomputes the positions and reasons.
+
+```python
+import json
+
+from who_serves_what import rates
+
+(board,) = rates.leaderboards(outcome="compliance")
+saved = json.loads(json.dumps(board))
+study = rates.Evaluation.from_board(saved)
+assert rates.leaderboards(evaluations=[study]) == [board]
+```
 
 ## Find hosts for your adapter
 
@@ -96,7 +358,8 @@ independently and serialize its result with `json.dumps(report)`.
 
 ### Narrow a leaderboard to available bases
 
-Pass collector reports to attach hosts to matching model versions. Set
+Pass collector reports to `leaderboards` or `leaderboard` to attach hosts
+to matching model versions. Each board applies the host filters separately. Set
 `hosts` to keep only the selected hosts’ offerings. Set `deployment` to
 `"serverless"` or `"dedicated"` to keep only that kind. This example uses
 [Qwen’s Terminal-Bench 2.1 results](https://huggingface.co/Qwen/Qwen3.8-27B/blob/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md).
@@ -123,10 +386,12 @@ exact `base_id` must match a model version or an explicit host-specific
 alias. For example, Qwen3.6-35B-A3B cannot inherit the score for
 Qwen3.6-27B.
 
-An unranked row has `None` for position and score. Its reason distinguishes
+An unranked row has `None` for its position. Its reason distinguishes
 `unmatched_version` (no exact match), `ambiguous_version` (multiple matches),
-`missing_score` (known release without a score) and `ambiguous_score`
-(conflicting results for the same participant).
+`missing_score` (known release without a score), and `ambiguous_score`
+(conflicting results for the same participant). These rows have `None`
+for both `score` and `score_bounds`. A row with `ambiguous_precision`
+keeps its score and bounds because several positions fit the report.
 
 ### CoreWeave
 
@@ -209,22 +474,26 @@ API check never silently falls back to the guides alone.
 
 ## Supply another comparison
 
-Use one `Evaluation` per source, version and set of comparable settings.
-Pass `evaluations=[evaluation]` to `catalog` and `leaderboard` to use your
-own results. For example, these two rows come from the Qwen model card
-linked above.
+Use one `Evaluation` per source, version, and set of comparable settings.
+For `Evaluation.task`, use either spelling from the table or choose your own
+string. To filter by a custom name, pass that exact string.
+Pass `evaluations=[evaluation]` to `catalog`, `leaderboards`, or `leaderboard`
+to replace the bundled comparisons for that call. These two rows come from
+the Qwen model card linked above.
 
 ```python
+from fractions import Fraction
+
 from who_serves_what import rankings
 
 evaluation = rankings.Evaluation(
-    task="terminal", benchmark="Terminal-Bench", version="2.1",
+    task="Complete terminal tasks", benchmark="Terminal-Bench", version="2.1",
     credit="Every test must pass.", settings="Terminus harness",
     source_date="2026-11-07",
     source_url="https://huggingface.co/Qwen/Qwen3.8-27B#benchmark-results",
     results=(
-        rankings.Result("Qwen/Qwen3.8-27B", 73.0),
-        rankings.Result("Muse Glimmer-30B", 51.7, base_ids=(
+        rankings.Result("Qwen/Qwen3.8-27B", Fraction("73.0")),
+        rankings.Result("Muse Glimmer-30B", Fraction("51.7"), base_ids=(
             ("Fireworks", "accounts/fireworks/models/muse-glimmer-30b"),
         )),
     ),
@@ -232,9 +501,25 @@ evaluation = rankings.Evaluation(
 board = rankings.leaderboard("terminal", "Terminal-Bench", "2.1", evaluations=[evaluation])
 ```
 
+For `rankings.Result`, choose the input that describes the score.
+
+- An integer or `Fraction` specifies one value. Use `Fraction("51.7")`
+  to compare the published figure exactly.
+- A decimal string specifies rounding to the last written place.
+  Use `"51.7"` when comparing underlying scores reported to tenths.
+  This permits 51.65 through 51.75.
+- A finite float specifies its stored binary value. A float cannot
+  recover the original decimal or its reporting precision.
+
+Use `display_places=2` on `rankings.Evaluation` to round the displayed
+scores to hundredths after ranking. The bounds retain their full precision.
+
 Set `unit` and `higher_is_better` when the defaults (`"%"` and `True`) differ
 from the source. Use `None` for a missing score. For complete agents, set
 `view="agent"` and provide the `agent` name and configuration on each result.
+For a composite, set `view="index"`, supply `Evaluation.scope`, and leave
+`Evaluation.task` unset. Use the full scope name, shorthand, or a custom
+string. Each index compares models or complete agents separately.
 
 ## Data handling
 
@@ -248,6 +533,8 @@ terms or your permission to send those inputs.
 
 After installation, run `python -m unittest discover -s tests`. The tests
 use simulated responses and need neither a network connection nor a key.
+If NumPy is installed, the suite also checks fractions built from its
+fixed-width integers.
 
 ## License
 
