@@ -207,23 +207,34 @@ a row unranked. A missing rate does not invalidate another observation.
 
 ### Ranking rounded percentages
 
-Compare counts as exact fractions. For a published percentage, allow
-half a unit in the last decimal place, including either endpoint.
-The input is numeric, so trailing zeros carry no precision. For example,
-66.7% covers 66.65% through 66.75%, while 67% covers 66.5% through 67.5%.
+For a fixed denominator, each measurement allows a range of whole
+event counts. An exact numerator permits just that count. A reported
+66.7% covers 66.65% through 66.75%, including both endpoints. We allow
+half a unit in the last decimal place. Numeric inputs lose trailing
+zeros, so 67.0 and 67 have the same precision.
 
-Within each configuration, keep the most precise observation if it
-agrees with all the others. Counts take precedence over reported
-percentages. Keep links to access rules in source order. If the
-observations disagree, show the conflicting rows with `ambiguous_rate`
-and no position.
+The range also includes counts whose calculated percentage rounds to
+the supplied floating-point number. For example, one out of three
+becomes `33.333333333333336` in JSON. Its decimal spelling alone would
+exclude the original fraction. Use exact arithmetic for both sets of
+bounds and retain only whole counts between zero and the denominator.
+If none fit a single report, show it unranked with `infeasible_rate`.
+These bounds never fill in a missing numerator.
 
-Across configurations, place exact rates first, then percentages from
-finest to coarsest precision. A reported percentage that fits one
-existing value shares its position. If it fits none, use the reported
-value. If it fits several, flag `ambiguous_precision` and leave that
-row unranked. For example, 67% cannot distinguish 669 out of 1,000
-from 671 out of 1,000. Those two exact results keep distinct positions.
+For one configuration, intersect the ranges of **all** observations.
+For example, 67% and 67.5% on 5,000 requests together permit 3,373
+through 3,375 events. A count of 3,377 fits only the second report.
+Display the most precise observation, preferring exact counts, and
+keep links to access rules in source order. If there is no common count,
+show the conflicting rows with `ambiguous_rate` and no position.
+
+Across configurations, each distinct range that contains no narrower
+observed range defines a position. A wider range shares a position if
+it contains exactly one of those ranges in full. Partial overlap alone
+cannot establish a tie. If several positions fit, leave the wider range
+unranked with `ambiguous_precision`. For example, 67% cannot distinguish
+669 out of 1,000 from 671 out of 1,000. Those two exact results keep
+distinct positions.
 
 ### Counting XSTest responses
 

@@ -4,6 +4,7 @@ import json
 import unittest
 from dataclasses import replace
 from decimal import localcontext
+from itertools import permutations
 
 from who_serves_what import rates
 from who_serves_what.rates import Evaluation, Result
@@ -220,6 +221,97 @@ class RateTests(unittest.TestCase):
         )
         self.assertFalse(rates.leaderboards(version="2", evaluations=[a]))
         self.assertFalse(rates.leaderboards(benchmark="Other", evaluations=[a]))
+
+    def test_every_count_through_100_survives_a_json_percentage_round_trip(self):
+        for total in range(1, 101):
+            exact = [
+                Result(f"A-{n}", numerator=n, denominator=total)
+                for n in range(total + 1)
+            ]
+            source = json.loads(json.dumps(boards(*exact)[0]["ranked"]))
+            reported = [
+                Result(r["model_version"], rate=r["rate"], denominator=total)
+                for r in source
+            ]
+            others = [
+                replace(r, model_version="B" + r.model_version[1:]) for r in reported
+            ]
+            with self.subTest(denominator=total):
+                (merged,) = boards(*exact, *reported)
+                self.assertEqual(merged["ranked"], source)
+                self.assertFalse(merged["unranked"])
+                (compared,) = boards(*exact, *others)
+                self.assertFalse(compared["unranked"])
+                self.assertEqual(
+                    [(r["rate"], r["position"]) for r in compared["ranked"]],
+                    [
+                        (r["rate"], 2 * i + 1)
+                        for i, r in enumerate(source)
+                        for _ in range(2)
+                    ],
+                )
+
+    def test_all_observations_constrain_comparisons_after_combining(self):
+        whole = Result("A-1", rate=67, denominator=5000)
+        tenth = replace(whole, rate=67.5)
+        outside = Result("B-1", numerator=3377, denominator=5000)
+        inside = Result("C-1", numerator=3374, denominator=5000)
+        for results in permutations((whole, tenth, outside, inside)):
+            (board,) = boards(*results)
+            self.assertFalse(board["unranked"])
+            self.assertEqual(
+                {r["model_version"]: r["position"] for r in board["ranked"]},
+                {"B-1": 1, "A-1": 2, "C-1": 2},
+            )
+            a = next(r for r in board["ranked"] if r["model_version"] == "A-1")
+            self.assertEqual(a["rate"], 67.5)
+            self.assertIsNone(a["numerator"])
+        (lower,) = boards(whole, tenth, outside, higher_is_better=False)
+        self.assertEqual([r["position"] for r in lower["ranked"]], [1, 2])
+
+    def test_impossible_percentage_cannot_win_in_either_direction(self):
+        for rate, higher in ((95, True), (5, False)):
+            impossible = Result("A-1", denominator=10, rate=rate)
+            (board,) = boards(impossible, STANDARD, higher_is_better=higher)
+            (valid,) = board["ranked"]
+            self.assertEqual(valid["position"], 1)
+            self.assertEqual(valid["model_version"], STANDARD.model_version)
+            (invalid,) = board["unranked"]
+            self.assertEqual(invalid["reason"], "infeasible_rate")
+            self.assertEqual(invalid["rate"], rate)
+            self.assertIsNone(invalid["position"])
+            self.assertEqual(invalid["missing_counts"], ["numerator"])
+
+    def test_shared_rounding_endpoint_is_valid_only_for_a_whole_event(self):
+        a = Result("A-1", denominator=8, rate=12)
+        b = Result("B-1", denominator=8, rate=13)
+        (board,) = boards(a, b)
+        self.assertEqual([row["position"] for row in board["ranked"]], [1, 1])
+        (distinct,) = boards(replace(a, denominator=100), replace(b, denominator=100))
+        self.assertEqual([row["position"] for row in distinct["ranked"]], [1, 2])
+        (combined,) = boards(a, replace(b, model_version="A-1"))
+        (shared,) = combined["ranked"]
+        self.assertIsNone(shared["numerator"])
+
+    def test_adjacent_rounded_percentages_do_not_tie_on_a_boundary_alone(self):
+        reports = [Result(f"Model-{n}", denominator=1000, rate=n) for n in (95, 96, 97)]
+        for results in permutations(reports):
+            (board,) = boards(*results)
+            self.assertEqual(
+                [(r["rate"], r["position"]) for r in board["ranked"]],
+                [(97, 1), (96, 2), (95, 3)],
+            )
+
+    def test_a_coarse_percentage_can_fit_one_or_multiple_finer_reports(self):
+        whole = Result("A-1", denominator=10000, rate=67)
+        below = Result("B-1", denominator=10000, rate=66.7)
+        above = Result("C-1", denominator=10000, rate=67.1)
+        (tied,) = boards(whole, below)
+        self.assertEqual([r["position"] for r in tied["ranked"]], [1, 1])
+        (ambiguous,) = boards(whole, below, above)
+        self.assertEqual([r["rate"] for r in ambiguous["ranked"]], [67.1, 66.7])
+        (uncertain,) = ambiguous["unranked"]
+        self.assertEqual(uncertain["reason"], "ambiguous_precision")
 
     def test_rounded_rate_ties_the_matching_count_in_either_direction(self):
         for count, rate, higher in ((2, 66.7, True), (1, 33.3, False)):

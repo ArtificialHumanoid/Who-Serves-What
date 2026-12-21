@@ -2,9 +2,10 @@
 
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, replace
 from decimal import Decimal
 from fractions import Fraction
+from math import ceil, floor, inf, nextafter
 
 from .rankings import _assign_positions, _matches
 
@@ -161,54 +162,83 @@ PUBLISHED = (
 )
 
 
+@dataclass(frozen=True)
+class _Measurement:
+    """Inclusive bounds on possible event counts for one displayed result."""
+
+    row: dict
+    low: int
+    high: int
+    allowance: Fraction = Fraction(0)
+
+
 def _measure(row):
-    """Return the rounding allowance and percentage, both in percentage points."""
+    """Bound the possible counts without filling in a missing numerator."""
     if row["numerator"] is not None:
-        return 0, Fraction(100 * row["numerator"], row["denominator"])
-    # Construct directly from the displayed number. Decimal.normalize() can
-    # round a second time using the caller's active decimal context.
-    reported = Decimal(str(row["rate"]).removesuffix(".0"))
+        return _Measurement(row, row["numerator"], row["numerator"])
+
+    rate = row["rate"]
+    total = row["denominator"]
+    reported = Decimal(str(rate).removesuffix(".0"))
     places = max(0, -reported.as_tuple().exponent)
-    return Fraction(1, 2 * 10**places), Fraction(reported)
-
-
-def _combine(rows):
-    """Keep the most precise agreeing observation and its supporting links."""
-    if len(rows) == 1:
-        return rows[0]
-    best = min(rows, key=_measure)
-    _, value = _measure(best)
-    for row in rows:
-        allowance, rate = _measure(row)
-        if abs(value - rate) > allowance:
-            return None
-    links = list(
-        dict.fromkeys(r["access_rules_url"] for r in rows if r["access_rules_url"])
+    allowance = Fraction(1, 2 * 10**places)
+    # A JSON number can also be our own calculated float. Its shortest
+    # decimal spelling can exclude the exact fraction that produced it.
+    # Include the midpoints to adjacent floats using exact arithmetic.
+    lower = min(
+        Fraction(reported) - allowance,
+        (Fraction(rate) + Fraction(nextafter(rate, -inf))) / 2,
     )
+    upper = max(
+        Fraction(reported) + allowance,
+        (Fraction(rate) + Fraction(nextafter(rate, inf))) / 2,
+    )
+    low = max(0, ceil(lower * total / 100))
+    high = min(total, floor(upper * total / 100))
+    return _Measurement(row, low, high, allowance)
+
+
+def _combine(measurements):
+    """Intersect the evidence for a configuration and display its finest report."""
+    low = max(m.low for m in measurements)
+    high = min(m.high for m in measurements)
+    if low > high:
+        reason = "infeasible_rate" if len(measurements) == 1 else "ambiguous_rate"
+        for m in measurements:
+            m.row["reason"] = reason
+        return None
+
+    best = min(measurements, key=lambda m: m.allowance)
+    urls = (m.row["access_rules_url"] for m in measurements)
+    links = list(dict.fromkeys(url for url in urls if url))
     if links:
-        best["access_rules_url"] = links[0]
+        best.row["access_rules_url"] = links[0]
     if len(links) > 1:
-        best["access_rules_urls"] = links
-    return best
+        best.row["access_rules_urls"] = links
+    return replace(best, low=low, high=high)
 
 
-def _rank_rates(rows, higher_is_better):
-    # Establish exact percentages first. A rounded observation can join one
-    # position, but must never collapse two distinguishable positions.
-    values = []
-    measured = [(_measure(row), row) for row in rows]
-    for (allowance, rate), row in sorted(measured, key=lambda pair: pair[0]):
-        left = bisect_left(values, rate - allowance)
-        right = bisect_right(values, rate + allowance)
+def _rank_rates(measurements, higher_is_better):
+    """Use the narrowest observed count ranges as distinct positions."""
+    # Visit contained ranges before their supersets. Every earlier range
+    # ends at or below this high, so only a new low above all previous lows
+    # can establish another position. Both endpoint lists increase strictly.
+    starts, ends = [], []
+    for m in sorted(measurements, key=lambda m: (m.high, -m.low)):
+        if not starts or m.low > starts[-1]:
+            starts.append(m.low)
+            ends.append(m.high)
+
+    ranked = []
+    for m in measurements:
+        # Every observation contains at least one of the retained ranges.
+        left = bisect_left(starts, m.low)
+        right = bisect_right(ends, m.high)
         if right - left > 1:
-            row["reason"] = "ambiguous_precision"
-            continue
-        if left == right:
-            values.insert(left, rate)
-        row["_score"] = values[left]
-
-    # Preserve input order within ties and keep the published percentages.
-    ranked = [row for row in rows if "reason" not in row]
+            m.row["reason"] = "ambiguous_precision"
+        else:
+            m.row["_score"] = left
+            ranked.append(m.row)
     if ranked:
         _assign_positions(ranked, "_score", higher_is_better)
     for row in ranked:
@@ -234,16 +264,15 @@ def _board(task, evaluation, results):
         else:
             if result.numerator is not None:
                 row["rate"] = 100 * result.numerator / result.denominator
-            observations[result._configuration()].append(row)
+            observations[result._configuration()].append(_measure(row))
 
     candidates = []
-    for rows in observations.values():
-        combined = _combine(rows)
+    for measurements in observations.values():
+        combined = _combine(measurements)
         if combined is None:
-            for row in rows:
-                row["reason"] = "ambiguous_rate"
-        elif evaluation.higher_is_better is None:
-            combined["reason"] = "no_direction"
+            continue
+        if evaluation.higher_is_better is None:
+            combined.row["reason"] = "no_direction"
         else:
             candidates.append(combined)
 

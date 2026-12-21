@@ -217,8 +217,14 @@ When a count is missing, supply the published percentage as `rate` if known.
 
 For example, a reported 66.7% shares a position with 2 out of 3 on
 the same test. The reported row keeps its percentage and its unknown
-numerator. If several distinct results fit a rounded percentage, the
-row remains unranked with reason `ambiguous_precision`.
+numerator. The [ranking rules](DESIGN.md#ranking-rounded-percentages)
+use the whole event counts consistent with the evidence.
+
+| Unranked reason | Example |
+| --- | --- |
+| `infeasible_rate` | No whole number of successes out of 10 could give 95%. |
+| `ambiguous_rate` | Two reports for the same configuration give 6 and 8 successes out of 10. |
+| `ambiguous_precision` | A rounded 67% could match either of two distinct results, 669 or 671 successes out of 1,000. |
 
 Keep `provider`, `product`, `access_tier`, `safeguards`, and other `settings`
 with the run they describe. Use `access_rules_url` for documented rules
