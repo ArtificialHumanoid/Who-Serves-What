@@ -533,8 +533,12 @@ terms or your permission to send those inputs.
 
 After installation, run `python -m unittest discover -s tests`. The tests
 use simulated responses and need neither a network connection nor a key.
-If NumPy is installed, the suite also checks fractions built from its
-fixed-width integers.
+Install NumPy with `python -m pip install numpy` to include the tests for
+fractions built from fixed-width integers.
+
+[GitHub Actions](.github/workflows/tests.yml) runs the full suite with
+NumPy on pull requests and pushes to `Dev`. To reproduce the test run
+locally, use `python -W error -m unittest discover -s tests -v`.
 
 ## License
 
