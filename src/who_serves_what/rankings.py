@@ -17,6 +17,7 @@ _TASK_KEYS = {
     "Produce a mergeable change": "patches",
     "Preserve behavior across languages": "migration",
     "Explain an existing codebase": "codebase-qa",
+    "Respond to sensitive requests": "sensitive-requests",
 }
 
 _SCOPE_KEYS = {
@@ -30,16 +31,13 @@ def _key(field, name):
     return aliases.get(name, name)
 
 
-def _selection(view, evaluations, name, benchmark, version, *, task, scope):
-    """Select independent comparisons in source order, preserving exact editions."""
+def _matches(evaluations, name, benchmark, version, *, task, view="model", scope=None):
+    """Filter a single view in source order, preserving exact editions."""
     field = _comparison_field(view)
     wanted = None
     if name is not None or task is not None or scope is not None:
         wanted = _key(field, _comparison_name(view, task, scope, positional=name))
-    selected = {}
     for evaluation in evaluations:
-        if evaluation.view != view:
-            continue
         group = _key(field, getattr(evaluation, field))
         if wanted is not None and group != wanted:
             continue
@@ -47,7 +45,15 @@ def _selection(view, evaluations, name, benchmark, version, *, task, scope):
             continue
         if version is not None and evaluation.version != version:
             continue
-        key = (group, evaluation.benchmark, evaluation.version)
+        yield (group, evaluation.benchmark, evaluation.version), evaluation
+
+
+def _selection(view, evaluations, name, benchmark, version, *, task, scope):
+    selected = {}
+    in_view = (item for item in evaluations if item.view == view)
+    for key, evaluation in _matches(
+        in_view, name, benchmark, version, task=task, view=view, scope=scope
+    ):
         if key in selected:
             raise ValueError(f"Choose a single source and configuration for {key}")
         selected[key] = evaluation
@@ -209,15 +215,21 @@ def leaderboard(
     if not selected:
         filters = (name or task or scope, benchmark, version)
         raise ValueError(f"Unknown {view} evaluation {filters}")
-    if len(selected) > 1:
-        for i, field in enumerate((_comparison_field(view), "benchmark", "version")):
-            choices = list(dict.fromkeys(key[i] for key in selected))
-            if len(choices) > 1:
-                raise ValueError(
-                    f"Choose a {field} from {choices} or use leaderboards()"
-                )
+    for i, field in enumerate((_comparison_field(view), "benchmark", "version")):
+        choices = list(dict.fromkeys(key[i] for key in selected))
+        if len(choices) > 1:
+            raise ValueError(f"Choose a {field} from {choices} or use leaderboards()")
     (board,) = _rank_matches(selected, reports, hosts, deployment)
     return board
+
+
+def _assign_positions(ranked, field, higher_is_better):
+    """Sort in place and give tied entries the same position."""
+    ranked.sort(key=lambda row: row[field], reverse=higher_is_better)
+    for index, row in enumerate(ranked):
+        if index == 0 or row[field] != ranked[index - 1][field]:
+            position = index + 1
+        row["position"] = position
 
 
 def _rank(key, evaluation, offers, restricted):
@@ -242,11 +254,7 @@ def _rank(key, evaluation, offers, restricted):
         else:
             ranked.append(row)
 
-    ranked.sort(key=lambda row: row["score"], reverse=evaluation.higher_is_better)
-    for index, row in enumerate(ranked):
-        if index == 0 or row["score"] != ranked[index - 1]["score"]:
-            position = index + 1
-        row["position"] = position
+    _assign_positions(ranked, "score", evaluation.higher_is_better)
 
     metadata = {
         k: value

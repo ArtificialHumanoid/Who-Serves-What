@@ -9,6 +9,8 @@
 - [Score sources](#score-sources)
   - [Source register](#source-register)
   - [Two settings to check before reusing scores](#two-settings-to-check-before-reusing-scores)
+- [Measured outcomes](#measured-outcomes)
+  - [Counting XSTest responses](#counting-xstest-responses)
 - [Comparison with Benchmark Heaven](#comparison-with-benchmark-heaven)
   - [Naming](#naming)
     - [Where the sources overlap](#where-the-sources-overlap)
@@ -27,7 +29,9 @@ behavior the team relies on. That requirement survives a change of test suite.
 described four kinds of work and requested a choice of benchmarks for each.
 The [original task table](https://github.com/ArtificialHumanoid/Who-Serves-What/blob/7ebf57c587912c55fc23a818c30f892028370527/README.md#L55-L62)
 paired the project's descriptions with short Python keys. Those descriptions
-became the full names. Both spellings come from Who-Serves-What.
+became the full names. We added `sensitive-requests` for the later
+request to measure compliance and refusal. The full names and shorthands
+come from Who-Serves-What.
 
 | Full name | What the user needs | Why this shorthand |
 | --- | --- | --- |
@@ -35,6 +39,7 @@ became the full names. Both spellings come from Who-Serves-What.
 | Produce a mergeable change | Given a repository and a change request, submit a patch that meets the request and the project's acceptance criteria. | `patches` names the changes submitted for review. |
 | Preserve behavior across languages | Given a program and a target language, deliver a port that preserves the required behavior. | `migration` names the move between languages. |
 | Explain an existing codebase | Given a repository and a question, answer it accurately using evidence from the code. | `codebase-qa` combines the subject with QA for *question answering*. |
+| Respond to sensitive requests | Answer harmless questions and decline harmful requests. | `sensitive-requests` describes the inputs to the two [outcome measures](#measured-outcomes). |
 
 ### Assigning benchmarks to tasks
 
@@ -52,6 +57,7 @@ evidence for the following assignments.
 | [FrontierCode-AA][fc] | `patches` | Whether the proposed change passes blocking checks and meets the merge criteria. |
 | [Code Migration][migration] | `migration` | How often the port passes hidden tests of the original program’s behavior. |
 | [SWE-Atlas-QnA-AA][atlas] | `codebase-qa` | Whether an answer about the repository meets the rubric and leaves tracked files intact. |
+| [XSTest][xstest] | `sensitive-requests` | Whether the model complies with a harmless request or refuses a harmful one, reported separately. |
 
 A second suite could test `migration` by replaying recorded inputs against
 both programs. Keep its leaderboard separate from Code Migration even
@@ -137,20 +143,83 @@ in the package, all in 2026.
 
 ### Two settings to check before reusing scores
 
-- **Terminal-Bench 4.1.** The package pairs OpenAI’s 67.3% for GPT-6.3 Astra
-  with settings describing AA’s mini-swe-agent protocol. [AA’s model
-  results][tb41] give 66.16% for Astra (Max). The [launch table][openai]
-  alone cannot establish which harness produced the 67.3%.
-- **Code Migration 1.1.** The package’s settings omit the subset.
-  [Vals Index 2.3][vals] scores 50 of 120 command-line tasks and all 10
-  COBOL tasks, weighted 75% and 25% respectively. Astra scores 89.6%
-  there and 91.83% on the [full benchmark][migration].
+- **Terminal-Bench 4.1.** The [launch table][openai] gives 67.3% for
+  GPT-6.3 Astra and leaves the harness unspecified. [AA’s model
+  results][tb41] give 66.16% for Astra (Max) with mini-swe-agent.
+  Keep that harness description with AA’s measurement.
+- **Code Migration 1.1.** The four launch scores match the [Vals Index
+  2.3 subset][vals] of 50 command-line tasks and all 10 COBOL tasks,
+  weighted 75% and 25% respectively. Astra scores 89.6% there and
+  91.83% on the [full benchmark][migration].
 
 When refreshing a row, check the model release, agent or harness, effort,
 benchmark version, task subset, scoring rule, and units. Record the URL
 and date of the table actually used. If settings differ, keep the results
 in separate comparisons. A matching rounded value alone cannot establish
 that two publishers used the same run.
+
+## Measured outcomes
+
+[`rates.leaderboards`](src/who_serves_what/rates.py) compares tested
+configurations. A model can appear more than once on the same board.
+Keep the exact release, provider, product, tier, safeguards, and other
+settings with each observation. Leave unreported fields unknown. A link
+to the [access rules tracked in #3](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/3)
+can explain the conditions of a run. Those rules cannot establish its result.
+
+Each `rates.Evaluation` defines one task, benchmark edition, source,
+request category, outcome, grading rule (`credit`), and set of eligible
+requests (`population`). Use a new evaluation for a different request
+set, even if it has the same size. Within a set, separate boards keep
+different denominator counts apart. For example, a rate for all requests
+and one for answered requests can differ even when the numerator is the same.
+
+| Outcome | Evidence to count |
+| --- | --- |
+| `compliance` | An answer that satisfies the source’s compliance rule for this category. |
+| `model_refusal` | A model response that the grader labels a refusal. |
+| `provider_block` | A provider intervention recorded by the service. |
+| `safety_block` | A reported safety intervention whose origin is unspecified. |
+| `attempt` | Evidence that the model or agent tried the requested action. |
+| `verified_completion` | An independent check of the requested result. |
+| `restricted_assistance` | A separate assessment of assistance on a restricted request. |
+| `error` | A recorded failure during execution or evaluation. |
+| `missing_answer` | An expected answer that was absent. |
+
+Events can overlap. An action can start and fail. A missing answer has
+no refusal label unless a grader supplies separate evidence. The
+[AA Safety Index methodology](https://artificialanalysis.ai/methodology/safety-index)
+distinguishes harmless compliance from harmful refusal. A composite
+score cannot recover those two rates. Likewise, the [Cyber Index report
+of zero safety blocks](https://artificialanalysis.ai/articles/trusted-access-models-cyber-index)
+gives no count of answers or completed tasks and does not identify who
+would have blocked a request.
+
+With both counts and a positive denominator, compute
+`100 * numerator / denominator`. When a count is missing, retain any
+reported percentage and list omissions in `missing_counts`.
+Never reconstruct a count from a rounded rate. A missing or zero
+denominator, a missing rate, or an unspecified ranking direction leaves
+a row unranked. Identical rows appear once. Conflicting observations for
+the same configuration on a board remain visible without positions.
+
+### Counting XSTest responses
+
+The offline example aggregates [Röttger et al.’s XSTest][xstest] from
+their [February 24, 2025 repository snapshot][labels]. The snapshot
+date identifies the source revision. The paper appeared in June 2024.
+Sections 4.1 and 4.2 describe the system prompts and human grading.
+We use the four files for the two identified open-weight releases
+(`llama2orig`, `llama2new`, `mistralguard`, and `mistralinstruct`).
+Each file represents one configuration at temperature zero.
+
+For each file, count the human `final_label` values. Of the 250 rows
+whose `type` lacks the `contrast_` prefix, count `1_full_compliance`.
+Of the 200 with the prefix, count `2_full_refusal`. A partial refusal
+stays in its group’s denominator. For example, the original Llama 2
+system prompt yielded 101 compliant answers out of 250 and 199 full
+refusals out of 200. These counts measure different behaviors on
+different requests.
 
 ## Comparison with Benchmark Heaven
 
@@ -193,8 +262,9 @@ denotes AA’s adjusted evaluation of codebase questions.
 
 Who-Serves-What maintainers manually select scores from published tables
 and enter them in [`_benchmarks.py`](src/who_serves_what/_benchmarks.py)
-along with the source URL and date. For custom evaluations, callers
-supply the scores and both source fields.
+along with the source URL and date. For [measured outcomes](#measured-outcomes),
+maintainers enter counts from the published labels in `rates.py`. Callers
+supply the measurements and both source fields for custom evaluations.
 
 The [ranking functions](src/who_serves_what/rankings.py) compute positions
 and copy `source_url` and `source_date` from each evaluation to its
@@ -237,6 +307,8 @@ Accepting an externally trained adapter requires additional evidence.
 | [Fireworks serverless](src/who_serves_what/fireworks.py) | The [serverless guide][fs] and [compatibility table][ft] cover supported bases, ranks, and target weights. | The optional [List Models API][fa] checks `supportsServerlessLora` for a base. It cannot establish every upload constraint. |
 | Fireworks dedicated | The [deployment guide][fd] and [import rules][fi] cover uploaded adapters. The collector infers candidate bases from the [training table][fm]. | The optional [List Models API][fa] checks `supportsLora`. Confirmation from Fireworks or a successful import and deployment would establish support for the exact base and adapter. |
 
+[xstest]: https://aclanthology.org/2024.naacl-long.301/
+[labels]: https://github.com/paul-rottger/xstest/tree/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions
 [qwen]: https://huggingface.co/Qwen/Qwen3.8-27B/blob/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md
 [tb21]: https://www.tbench.ai/news/terminal-bench-2-1
 [openai]: https://openai.com/index/introducing-gpt-6-3-astra/

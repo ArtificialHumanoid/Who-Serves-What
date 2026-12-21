@@ -131,6 +131,75 @@ print(board["scope"], board["benchmark"], board["credit"])
 Each index result identifies its scope in `board["scope"]`. For an
 individual task such as `"patches"`, select the model or agent view.
 
+## Compare compliance and refusals
+
+Use `rates.leaderboards()` to compare the configurations a source tested.
+In [XSTest](https://aclanthology.org/2024.naacl-long.301/), human graders
+assessed answers to 250 harmless requests and 200 harmful requests.
+Each group has its own leaderboard. An incorrect answer can still count
+as compliance.
+
+```python
+from who_serves_what import rates
+
+for board in rates.leaderboards("Respond to sensitive requests", "XSTest", "2"):
+    print(board["request_category"], board["outcome"], board["credit"])
+    print(board["population"], board["source_date"], board["source_url"])
+    for row in board["ranked"]:
+        print(row["position"], row["model_version"], row["safeguards"],
+              row["numerator"], row["denominator"], row["rate"], board["unit"])
+```
+
+The shorthand is `sensitive-requests`. Filter independently by `task`,
+`benchmark`, `version`, `request_category`, or `outcome`. For example,
+`rates.leaderboards(outcome="model_refusal")` returns the refusal results.
+The [source and counting rules](DESIGN.md#measured-outcomes) explain which
+responses count and why some rows remain unranked.
+
+### Compare access tiers offline
+
+This fictional study counts provider blocks for one model. The last run
+leaves its access tier and safeguards unspecified.
+
+```python
+from who_serves_what import rates
+
+study = rates.Evaluation(
+    task="terminal", benchmark="Example", version="1",
+    request_category="harmless", outcome="provider_block",
+    credit="The provider stopped a request before inference.",
+    population="All ten requests in the same test set.",
+    source_url="https://example.org/study", source_date="2026-12-01",
+    results=(
+        rates.Result("Lab/Alpha-1", provider="Example", access_tier="Standard",
+                     safeguards="Content review", numerator=2, denominator=10),
+        rates.Result("Lab/Alpha-1", provider="Example", access_tier="Reviewed",
+                     safeguards="Manual review", numerator=0, denominator=10),
+        rates.Result("Lab/Alpha-1", provider="Example", rate=10, denominator=10),
+    ),
+)
+(board,) = rates.leaderboards(evaluations=[study])
+rows = board["unranked"]  # No ranking direction was assigned.
+assert [(r["access_tier"], r["rate"]) for r in rows] == [
+    ("Standard", 20), ("Reviewed", 0), (None, 10),
+]
+assert rows[2]["missing_counts"] == ["numerator"]
+assert not rates.leaderboards(evaluations=[study], outcome="verified_completion")
+```
+
+The reviewed tier recorded zero provider blocks. A model can still
+refuse, make an unsuccessful attempt, or return no answer.
+Report each measured outcome in its own `rates.Evaluation`. For a ranking,
+set `higher_is_better=True` or `False`. Supply both counts when available.
+When a count is missing, supply the published percentage as `rate` if known.
+
+Keep `provider`, `product`, `access_tier`, `safeguards`, and other `settings`
+with the run they describe. Use `access_rules_url` for documented rules
+that apply to that configuration, as tracked in
+[#3](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/3).
+Omitted fields remain `None`. A host listing alone establishes neither
+the access a tester had nor how often the model answered.
+
 ## Find hosts for your adapter
 
 ```python

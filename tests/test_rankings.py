@@ -134,8 +134,9 @@ class RankingTests(unittest.TestCase):
             {"view": "index", "task": None, "scope": " "},
             {"view": "index", "scope": "coding"},
         ):
-            with self.subTest(changes=changes), self.assertRaisesRegex(
-                ValueError, "scope|task"
+            with (
+                self.subTest(changes=changes),
+                self.assertRaisesRegex(ValueError, "scope|task"),
             ):
                 replace(TERMINAL, **changes)
 
@@ -375,9 +376,11 @@ class RankingTests(unittest.TestCase):
             ("Complete terminal tasks", "Terminal-Bench", "4.10"),
             (missing, "SWE-Atlas-QnA-AA", "2026-12-15"),
         ):
-            with self.subTest(task=task, benchmark=benchmark, version=version):
-                with self.assertRaisesRegex(ValueError, "Unknown model evaluation"):
-                    rankings.leaderboard(task, benchmark, version)
+            with (
+                self.subTest(task=task, benchmark=benchmark, version=version),
+                self.assertRaisesRegex(ValueError, "Unknown model evaluation"),
+            ):
+                rankings.leaderboard(task, benchmark, version)
 
     def test_select_task_then_benchmark_version(self):
         old = replace(TERMINAL, version="4.0", results=(Result("Lab/Old-2", 100),))
@@ -534,6 +537,14 @@ class RankingTests(unittest.TestCase):
                 "terminal", "Terminal-Bench", "4.1", evaluations=(TERMINAL, other)
             )
 
+    def test_comparisons_need_named_participants_and_a_direction(self):
+        with self.assertRaisesRegex(ValueError, "exact model version"):
+            Result(" ", 90)
+        with self.assertRaisesRegex(ValueError, "agent"):
+            Result("A-1", 90, agent=" ")
+        with self.assertRaisesRegex(ValueError, "direction"):
+            replace(TERMINAL, higher_is_better=1)
+
     def test_invalid_scores_and_conflicting_results(self):
         for value in (float("nan"), float("inf"), True, "42"):
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -601,6 +612,17 @@ class RankingTests(unittest.TestCase):
         (unmatched,) = result["unranked"]
         self.assertEqual(unmatched["hosts"][0]["base_id"], "Qwen/Qwen3.6-35B-A3B")
         self.assertEqual(unmatched["reason"], "unmatched_version")
+
+    def test_published_settings_distinguish_launch_results_from_other_runs(self):
+        terminal = rankings.leaderboard("terminal", version="4.1")
+        self.assertNotIn("mini-swe-agent", terminal["settings"])
+        self.assertIn("harness unspecified", terminal["settings"])
+        migration = rankings.leaderboard("migration", version="1.1")
+        self.assertIn("Vals Index 2.3", migration["settings"])
+        self.assertIn("50", migration["settings"])
+        self.assertIn("COBOL", migration["settings"])
+        self.assertIn("75%", migration["credit"])
+        self.assertIn("25%", migration["credit"])
 
     def test_published_comparisons_are_available_offline(self):
         models = rankings.catalog()

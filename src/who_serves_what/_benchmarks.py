@@ -153,7 +153,7 @@ PUBLISHED = (
         benchmark="Terminal-Bench",
         version="4.1",
         credit=_TERMINAL_CREDIT,
-        settings="AA mini-swe-agent, pass@1 averaged over three runs of 66 tasks.",
+        settings="OpenAI launch comparison, harness unspecified in the table.",
         source_date=_LAUNCH_DATE,
         source_url=_LAUNCH,
         results=_launch_results(67.3, 65.8, 65.8, 61.2),
@@ -172,8 +172,11 @@ PUBLISHED = (
         task="migration",
         benchmark="Code Migration",
         version="1.1",
-        credit="Mean hidden-test pass rate with equal weight per source repository.",
-        settings="Vals AI Pi harness, 30 source repositories, revised hidden tests.",
+        credit="Hidden-test pass rates weighted 75% CLI and 25% COBOL.",
+        settings=(
+            "Launch scores match the Vals Index 2.3 subset of Code Migration "
+            "1.1 with the Pi harness, 50 CLI tasks, and 10 COBOL tasks."
+        ),
         source_date=_LAUNCH_DATE,
         source_url=_LAUNCH,
         results=_launch_results(89.6, 80.5, 85.8, 75.8),
