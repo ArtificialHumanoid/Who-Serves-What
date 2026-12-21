@@ -1,7 +1,10 @@
 """Compare measured outcomes for the configurations that were actually tested."""
 
-from collections import Counter, defaultdict
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
 from dataclasses import KW_ONLY, dataclass
+from decimal import Decimal
+from fractions import Fraction
 
 from .rankings import _assign_positions, _matches
 
@@ -158,35 +161,94 @@ PUBLISHED = (
 )
 
 
+def _measure(row):
+    """Return the rounding allowance and percentage, both in percentage points."""
+    if row["numerator"] is not None:
+        return 0, Fraction(100 * row["numerator"], row["denominator"])
+    # Construct directly from the displayed number. Decimal.normalize() can
+    # round a second time using the caller's active decimal context.
+    reported = Decimal(str(row["rate"]).removesuffix(".0"))
+    places = max(0, -reported.as_tuple().exponent)
+    return Fraction(1, 2 * 10**places), Fraction(reported)
+
+
+def _combine(rows):
+    """Keep the most precise agreeing observation and its supporting links."""
+    if len(rows) == 1:
+        return rows[0]
+    best = min(rows, key=_measure)
+    _, value = _measure(best)
+    for row in rows:
+        allowance, rate = _measure(row)
+        if abs(value - rate) > allowance:
+            return None
+    links = list(
+        dict.fromkeys(r["access_rules_url"] for r in rows if r["access_rules_url"])
+    )
+    if links:
+        best["access_rules_url"] = links[0]
+    if len(links) > 1:
+        best["access_rules_urls"] = links
+    return best
+
+
+def _rank_rates(rows, higher_is_better):
+    # Establish exact percentages first. A rounded observation can join one
+    # position, but must never collapse two distinguishable positions.
+    values = []
+    measured = [(_measure(row), row) for row in rows]
+    for (allowance, rate), row in sorted(measured, key=lambda pair: pair[0]):
+        left = bisect_left(values, rate - allowance)
+        right = bisect_right(values, rate + allowance)
+        if right - left > 1:
+            row["reason"] = "ambiguous_precision"
+            continue
+        if left == right:
+            values.insert(left, rate)
+        row["_score"] = values[left]
+
+    # Preserve input order within ties and keep the published percentages.
+    ranked = [row for row in rows if "reason" not in row]
+    if ranked:
+        _assign_positions(ranked, "_score", higher_is_better)
+    for row in ranked:
+        del row["_score"]
+    return ranked
+
+
 def _board(task, evaluation, results):
-    ranked = []
-    unranked = []
-    configurations = Counter(row._configuration() for row in results)
+    observations = defaultdict(list)
+    records = []
     for result in results:
         row = dict(vars(result), position=None)
+        records.append(row)
         row["missing_counts"] = [
             key for key in ("numerator", "denominator") if row[key] is None
         ]
-        if not row["missing_counts"] and result.denominator:
-            row["rate"] = 100 * result.numerator / result.denominator
-
         if result.denominator is None:
             row["reason"] = "missing_denominator"
         elif result.denominator == 0:
             row["reason"] = "empty_population"
-        elif row["rate"] is None:
+        elif result.rate is None and result.numerator is None:
             row["reason"] = "missing_rate"
-        elif configurations[result._configuration()] > 1:
-            row["reason"] = "ambiguous_rate"
-        elif evaluation.higher_is_better is None:
-            row["reason"] = "no_direction"
         else:
-            ranked.append(row)
-            continue
-        unranked.append(row)
+            if result.numerator is not None:
+                row["rate"] = 100 * result.numerator / result.denominator
+            observations[result._configuration()].append(row)
 
-    if ranked:
-        _assign_positions(ranked, "rate", evaluation.higher_is_better)
+    candidates = []
+    for rows in observations.values():
+        combined = _combine(rows)
+        if combined is None:
+            for row in rows:
+                row["reason"] = "ambiguous_rate"
+        elif evaluation.higher_is_better is None:
+            combined["reason"] = "no_direction"
+        else:
+            candidates.append(combined)
+
+    ranked = _rank_rates(candidates, evaluation.higher_is_better)
+    unranked = [row for row in records if "reason" in row]
     metadata = {k: v for k, v in vars(evaluation).items() if k != "results"}
     return {
         **metadata,

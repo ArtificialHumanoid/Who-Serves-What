@@ -3,6 +3,7 @@
 import json
 import unittest
 from dataclasses import replace
+from decimal import localcontext
 
 from who_serves_what import rates
 from who_serves_what.rates import Evaluation, Result
@@ -219,6 +220,120 @@ class RateTests(unittest.TestCase):
         )
         self.assertFalse(rates.leaderboards(version="2", evaluations=[a]))
         self.assertFalse(rates.leaderboards(benchmark="Other", evaluations=[a]))
+
+    def test_rounded_rate_ties_the_matching_count_in_either_direction(self):
+        for count, rate, higher in ((2, 66.7, True), (1, 33.3, False)):
+            with self.subTest(rate=rate):
+                exact = Result("A-1", numerator=count, denominator=3)
+                reported = Result("B-1", rate=rate, denominator=3)
+                other = Result("C-1", numerator=3 - count, denominator=3)
+                (board,) = boards(reported, other, exact, higher_is_better=higher)
+                rows = board["ranked"]
+                self.assertEqual([r["position"] for r in rows], [1, 1, 3])
+                self.assertEqual(
+                    [r["model_version"] for r in rows], ["B-1", "A-1", "C-1"]
+                )
+                self.assertIsNone(rows[0]["numerator"])
+                self.assertEqual(rows[0]["missing_counts"], ["numerator"])
+                self.assertEqual(rows[0]["rate"], rate)
+                self.assertEqual(rows[1]["rate"], 100 * count / 3)
+                self.assertEqual(json.loads(json.dumps(board)), board)
+
+    def test_coarse_report_cannot_merge_distinct_counted_results(self):
+        a = Result("A-1", numerator=669, denominator=1000)
+        b = Result("B-1", numerator=671, denominator=1000)
+        coarse = Result("C-1", rate=67, denominator=1000)
+        separate = Result("D-1", rate=68, denominator=1000)
+        for results in ((a, b, coarse, separate), (separate, coarse, b, a)):
+            (board,) = boards(*results)
+            self.assertEqual(
+                [(r["model_version"], r["position"]) for r in board["ranked"]],
+                [("D-1", 1), ("B-1", 2), ("A-1", 3)],
+            )
+            (uncertain,) = board["unranked"]
+            self.assertEqual(uncertain["model_version"], "C-1")
+            self.assertEqual(uncertain["reason"], "ambiguous_precision")
+            self.assertIsNone(uncertain["position"])
+
+    def test_rounding_boundaries_are_inclusive_and_independent_of_decimal_context(self):
+        exact = Result("A-1", numerator=335, denominator=2000)
+        rounded = Result("B-1", rate=16.8, denominator=2000)
+        distinct = Result("C-1", rate=16.9, denominator=2000)
+        with localcontext() as context:
+            context.prec = 2
+            (board,) = boards(exact, rounded, distinct)
+        self.assertEqual(
+            [(r["rate"], r["position"]) for r in board["ranked"]],
+            [(16.9, 1), (16.75, 2), (16.8, 2)],
+        )
+
+    def test_agreeing_reports_without_counts_keep_the_finer_percentage(self):
+        coarse = Result("A-1", denominator=3, rate=67)
+        fine = replace(coarse, rate=66.7)
+        for observations in ((coarse, fine), (fine, coarse)):
+            (board,) = boards(*observations)
+            (row,) = board["ranked"]
+            self.assertEqual(row["rate"], 66.7)
+            self.assertEqual(row["missing_counts"], ["numerator"])
+            self.assertIsNone(row["access_rules_url"])
+
+    def test_inconsistent_reported_rate_and_count_stay_unranked(self):
+        exact = Result("A-1", numerator=2, denominator=3)
+        reported = replace(exact, numerator=None, rate=66.6)
+        (board,) = boards(exact, reported)
+        self.assertEqual(board["ranked"], [])
+        self.assertEqual(
+            [row["reason"] for row in board["unranked"]],
+            ["ambiguous_rate", "ambiguous_rate"],
+        )
+
+    def test_access_rules_enrich_an_observation_without_changing_its_rank(self):
+        bare = replace(REVIEWED, access_rules_url=None)
+        for duplicate in ((bare, REVIEWED), (REVIEWED, bare)):
+            (actual,) = boards(*duplicate, STANDARD)
+            (expected,) = boards(REVIEWED, STANDARD)
+            self.assertEqual(actual, expected)
+
+    def test_equal_rates_with_different_links_retain_all_evidence(self):
+        extra = "https://example.org/also-reviewed"
+        other = replace(REVIEWED, access_rules_url=extra)
+        (board,) = boards(REVIEWED, other, REVIEWED, STANDARD)
+        first, second = board["ranked"]
+        self.assertEqual(first["access_rules_urls"], [REVIEWED.access_rules_url, extra])
+        self.assertEqual(second["position"], 2)
+        self.assertFalse(board["unranked"])
+
+    def test_agreeing_counts_and_percentages_keep_the_most_precise_evidence(self):
+        for count, total, rate in ((6, 10, 60), (2, 3, 66.7)):
+            exact = replace(
+                STANDARD, numerator=count, denominator=total, access_rules_url=None
+            )
+            published = replace(STANDARD, numerator=None, denominator=total, rate=rate)
+            for observations in ((exact, published), (published, exact)):
+                (board,) = boards(*observations)
+                (row,) = board["ranked"]
+                self.assertEqual(row["numerator"], count)
+                self.assertEqual(row["missing_counts"], [])
+                self.assertEqual(row["access_rules_url"], STANDARD.access_rules_url)
+                self.assertFalse(board["unranked"])
+
+    def test_missing_rate_does_not_conflict_with_a_measurement(self):
+        (board,) = boards(REVIEWED, replace(REVIEWED, numerator=None), STANDARD)
+        self.assertEqual([r["rate"] for r in board["ranked"]], [80, 60])
+        (missing,) = board["unranked"]
+        self.assertEqual(missing["reason"], "missing_rate")
+
+    def test_unranked_rows_keep_source_order_when_a_rate_is_missing(self):
+        (board,) = boards(
+            REVIEWED,
+            replace(STANDARD, numerator=None),
+            UNSPECIFIED,
+            higher_is_better=None,
+        )
+        self.assertEqual(
+            [row["access_tier"] for row in board["unranked"]],
+            ["Reviewed", "Standard", None],
+        )
 
     def test_conflicting_values_for_the_same_configuration_have_no_rank(self):
         conflicting = replace(STANDARD, numerator=9)

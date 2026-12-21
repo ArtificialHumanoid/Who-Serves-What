@@ -131,6 +131,28 @@ print(board["scope"], board["benchmark"], board["credit"])
 Each index result identifies its scope in `board["scope"]`. For an
 individual task such as `"patches"`, select the model or agent view.
 
+### Migrate existing index queries
+
+The `index` view has a breaking change. In calls to `rankings.leaderboard`
+and in custom `rankings.Evaluation` objects, change `task="general"` to
+`scope="general"` or `task="coding"` to `scope="coding"`. Index queries
+reject the `task` keyword. Read `board["scope"]` in place of `board["task"]`.
+The first positional argument still works.
+
+```python
+from who_serves_what import rankings
+
+board = rankings.leaderboard(
+    scope="general", benchmark="AA Intelligence Index", version="5.0.2", view="index"
+)
+assert board["scope"] == "general"
+assert board == rankings.leaderboard(
+    "general", "AA Intelligence Index", "5.0.2", view="index"
+)
+```
+
+Keep using `task` for the `model` and `agent` views.
+
 ## Compare compliance and refusals
 
 Use `rates.leaderboards()` to compare the configurations a source tested.
@@ -193,11 +215,20 @@ Report each measured outcome in its own `rates.Evaluation`. For a ranking,
 set `higher_is_better=True` or `False`. Supply both counts when available.
 When a count is missing, supply the published percentage as `rate` if known.
 
+For example, a reported 66.7% shares a position with 2 out of 3 on
+the same test. The reported row keeps its percentage and its unknown
+numerator. If several distinct results fit a rounded percentage, the
+row remains unranked with reason `ambiguous_precision`.
+
 Keep `provider`, `product`, `access_tier`, `safeguards`, and other `settings`
 with the run they describe. Use `access_rules_url` for documented rules
 that apply to that configuration, as tracked in
 [#3](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/3).
-Omitted fields remain `None`. A host listing alone establishes neither
+Agreeing measurements of one configuration with the same positive
+denominator share a row. If several distinct links apply,
+`access_rules_url` holds the first and
+`access_rules_urls` lists them all in source order.
+Omitted settings remain `None`. A host listing alone establishes neither
 the access a tester had nor how often the model answered.
 
 ## Find hosts for your adapter

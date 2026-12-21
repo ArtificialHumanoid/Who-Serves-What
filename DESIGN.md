@@ -10,6 +10,7 @@
   - [Source register](#source-register)
   - [Two settings to check before reusing scores](#two-settings-to-check-before-reusing-scores)
 - [Measured outcomes](#measured-outcomes)
+  - [Ranking rounded percentages](#ranking-rounded-percentages)
   - [Counting XSTest responses](#counting-xstest-responses)
 - [Comparison with Benchmark Heaven](#comparison-with-benchmark-heaven)
   - [Naming](#naming)
@@ -78,7 +79,9 @@ published composite scores by these scopes.
 
 For example, use `coding` to consider terminal work, patches, and codebase
 questions together. For an agent whose sole job is to produce mergeable
-changes, inspect the `patches` results in the `agent` view.
+changes, inspect the `patches` results in the `agent` view. See
+[how to migrate existing index queries](README.md#migrate-existing-index-queries)
+for the change from `task` to `scope`.
 
 ## Selection
 
@@ -200,8 +203,27 @@ With both counts and a positive denominator, compute
 reported percentage and list omissions in `missing_counts`.
 Never reconstruct a count from a rounded rate. A missing or zero
 denominator, a missing rate, or an unspecified ranking direction leaves
-a row unranked. Identical rows appear once. Conflicting observations for
-the same configuration on a board remain visible without positions.
+a row unranked. A missing rate does not invalidate another observation.
+
+### Ranking rounded percentages
+
+Compare counts as exact fractions. For a published percentage, allow
+half a unit in the last decimal place, including either endpoint.
+The input is numeric, so trailing zeros carry no precision. For example,
+66.7% covers 66.65% through 66.75%, while 67% covers 66.5% through 67.5%.
+
+Within each configuration, keep the most precise observation if it
+agrees with all the others. Counts take precedence over reported
+percentages. Keep links to access rules in source order. If the
+observations disagree, show the conflicting rows with `ambiguous_rate`
+and no position.
+
+Across configurations, place exact rates first, then percentages from
+finest to coarsest precision. A reported percentage that fits one
+existing value shares its position. If it fits none, use the reported
+value. If it fits several, flag `ambiguous_precision` and leave that
+row unranked. For example, 67% cannot distinguish 669 out of 1,000
+from 671 out of 1,000. Those two exact results keep distinct positions.
 
 ### Counting XSTest responses
 
