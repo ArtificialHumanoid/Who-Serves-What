@@ -1,6 +1,8 @@
 """Rank published or caller-supplied results by task or composite index scope."""
 
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from fractions import Fraction
 
 from ._benchmarks import (
     PUBLISHED,
@@ -155,6 +157,7 @@ def _match_hosts(offers, versions, aliases):
                     "model_version": None,
                     "agent": None,
                     "score": None,
+                    "score_bounds": None,
                     "position": None,
                     "hosts": [identity],
                     "reason": reason,
@@ -187,6 +190,7 @@ def leaderboards(
     the board to offerings from those hosts. Supplying a deployment restricts
     it to "serverless" or "dedicated" offerings. The JSON-compatible result
     gives tied scores the same position within the selected participants.
+    Use the two integer pairs in score_bounds for further calculations.
     """
     selected = _selection(
         view, evaluations, name, benchmark, version, task=task, scope=scope
@@ -223,38 +227,100 @@ def leaderboard(
     return board
 
 
-def _assign_positions(ranked, field, higher_is_better):
-    """Sort in place and give tied entries the same position."""
-    ranked.sort(key=lambda row: row[field], reverse=higher_is_better)
-    for index, row in enumerate(ranked):
-        if index == 0 or row[field] != ranked[index - 1][field]:
-            position = index + 1
-        row["position"] = position
+def _bounds(value):
+    """Use the supplied number exactly. Only decimal text asserts rounding."""
+    point = Fraction(value)
+    if isinstance(value, str):
+        places = len(value.partition(".")[2])
+        half = Fraction(1, 2 * 10**places)
+        return point - half, point + half
+    return point, point
+
+
+def _rank_ranges(rows, field, higher_is_better):
+    """Give each minimal observed interval a position, in score or count units."""
+    # Visit contained ranges before their supersets. Every earlier range
+    # ends at or below this high, so only a new low above all previous lows
+    # can establish another position. Both endpoint lists increase strictly.
+    starts, ends = [], []
+    intervals = (row[field] for row in rows)
+    for low, high in sorted(intervals, key=lambda pair: (pair[1], -pair[0])):
+        if not starts or low > starts[-1]:
+            starts.append(low)
+            ends.append(high)
+
+    groups = [[] for _ in starts]
+    for row in rows:
+        # Every observation contains at least one of the retained ranges.
+        low, high = row[field]
+        left = bisect_left(starts, low)
+        right = bisect_right(ends, high)
+        if right - left > 1:
+            row["reason"] = "ambiguous_precision"
+        else:
+            groups[left].append(row)
+
+    ranked = []
+    for group in reversed(groups) if higher_is_better else groups:
+        for row in group:
+            row["position"] = len(ranked) + 1
+        ranked.extend(group)
+    return ranked
+
+
+def _score(row, values):
+    """Intersect reports for one participant and keep the finest for display."""
+    if None in values:
+        row["reason"] = "ambiguous_score" if len(values) > 1 else "missing_score"
+        return
+    reports = [_bounds(value) for value in values]
+    low = max(start for start, _ in reports)
+    high = min(end for _, end in reports)
+    if low > high:
+        row["reason"] = "ambiguous_score"
+        return
+    row["score_bounds"] = low, high
+    start, end = min(reports, key=lambda pair: (pair[1] - pair[0], pair[0]))
+    row["score"] = (start + end) / 2
+
+
+def _display_score(row, places):
+    """Serialize the decision bounds separately from the displayed number."""
+    row["score_bounds"] = [[n.numerator, n.denominator] for n in row["score_bounds"]]
+    score = row["score"]
+    if places is not None:
+        score = round(score, places)
+    try:
+        row["score"] = score.numerator if score.denominator == 1 else float(score)
+    except OverflowError:
+        # JSON can still display an integer outside the range of a float.
+        row["score"] = round(row["score"])
 
 
 def _rank(key, evaluation, offers, restricted):
     scores, aliases = _participants(evaluation)
     versions = {model for model, _ in scores}
     matched, unranked = _match_hosts(offers, versions, aliases)
-    ranked = []
+    rows = []
     for (model, agent), values in sorted(scores.items()):
         if restricted and model not in matched:
             continue
-        score = next(iter(values)) if len(values) == 1 else None
         row = {
             "model_version": model,
             "agent": agent,
-            "score": score,
+            "score": None,
+            "score_bounds": None,
             "position": None,
             "hosts": matched.get(model, []),
         }
-        if score is None:
-            row["reason"] = "ambiguous_score" if len(values) > 1 else "missing_score"
-            unranked.append(row)
-        else:
-            ranked.append(row)
+        _score(row, values)
+        rows.append(row)
 
-    _assign_positions(ranked, "score", evaluation.higher_is_better)
+    candidates = [row for row in rows if row["score_bounds"] is not None]
+    ranked = _rank_ranges(candidates, "score_bounds", evaluation.higher_is_better)
+    for row in candidates:
+        _display_score(row, evaluation.display_places)
+    unranked.extend(row for row in rows if "reason" in row)
 
     metadata = {
         k: value

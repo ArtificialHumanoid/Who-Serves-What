@@ -1,13 +1,13 @@
 """Compare measured outcomes for the configurations that were actually tested."""
 
 import re
-from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from dataclasses import KW_ONLY, dataclass, fields, replace
+from dataclasses import KW_ONLY, dataclass, fields
 from fractions import Fraction
 from math import ceil, floor
 
-from .rankings import _assign_positions, _matches
+from ._benchmarks import _DECIMAL
+from .rankings import _bounds, _matches, _rank_ranges
 
 __all__ = ["Evaluation", "Result", "leaderboards"]
 
@@ -48,8 +48,7 @@ class Result:
                 raise ValueError("Counts must be nonnegative integers or None")
         if self.rate is not None:
             if not isinstance(self.rate, Fraction) and not (
-                isinstance(self.rate, str)
-                and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", self.rate)
+                isinstance(self.rate, str) and re.fullmatch(_DECIMAL, self.rate)
             ):
                 raise ValueError(
                     "Use a Fraction for an exact percentage or a decimal string "
@@ -202,7 +201,7 @@ class _Measurement:
     row: dict
     low: int
     high: int
-    allowance: Fraction = Fraction(0)
+    width: Fraction = Fraction(0)
 
 
 def _measure(row):
@@ -212,15 +211,10 @@ def _measure(row):
         count = row["numerator"]
         return _Measurement(row, count, count)
 
-    rate = row["rate"]
-    allowance = Fraction(0)
-    if isinstance(rate, str):
-        places = len(rate.partition(".")[2])
-        allowance = Fraction(1, 2 * 10**places)
-    percent = Fraction(rate)
-    low = max(0, ceil((percent - allowance) * total / 100))
-    high = min(total, floor((percent + allowance) * total / 100))
-    return _Measurement(row, low, high, allowance)
+    lower, upper = _bounds(row["rate"])
+    low = max(0, ceil(lower * total / 100))
+    high = min(total, floor(upper * total / 100))
+    return _Measurement(row, low, high, upper - lower)
 
 
 def _attach_links(row, measurements):
@@ -247,44 +241,17 @@ def _combine(measurements):
             _attach_links(row, copies)
         return None
 
-    best = min(measurements, key=lambda m: (m.row["numerator"] is None, m.allowance))
+    best = min(measurements, key=lambda m: (m.row["numerator"] is None, m.width))
     _attach_links(best.row, measurements)
-    return replace(best, low=low, high=high)
-
-
-def _rank_rates(measurements, higher_is_better):
-    """Use the narrowest observed count ranges as distinct positions."""
-    # Visit contained ranges before their supersets. Every earlier range
-    # ends at or below this high, so only a new low above all previous lows
-    # can establish another position. Both endpoint lists increase strictly.
-    starts, ends = [], []
-    for m in sorted(measurements, key=lambda m: (m.high, -m.low)):
-        if not starts or m.low > starts[-1]:
-            starts.append(m.low)
-            ends.append(m.high)
-
-    ranked = []
-    for m in measurements:
-        # Every observation contains at least one of the retained ranges.
-        left = bisect_left(starts, m.low)
-        right = bisect_right(ends, m.high)
-        if right - left > 1:
-            m.row["reason"] = "ambiguous_precision"
-        else:
-            m.row["_score"] = left
-            ranked.append(m.row)
-    if ranked:
-        _assign_positions(ranked, "_score", higher_is_better)
-    for row in ranked:
-        del row["_score"]
-    return ranked
+    best.row["count_bounds"] = [low, high]
+    return best.row
 
 
 def _board(task, evaluation, results):
     observations = defaultdict(list)
     records = []
     for result in results:
-        row = dict(vars(result), position=None)
+        row = dict(vars(result), position=None, count_bounds=None)
         records.append(row)
         row["missing_counts"] = [
             key for key in ("numerator", "denominator") if row[key] is None
@@ -304,11 +271,11 @@ def _board(task, evaluation, results):
         if combined is None:
             continue
         if evaluation.higher_is_better is None:
-            combined.row["reason"] = "no_direction"
+            combined["reason"] = "no_direction"
         else:
             candidates.append(combined)
 
-    ranked = _rank_rates(candidates, evaluation.higher_is_better)
+    ranked = _rank_ranges(candidates, "count_bounds", evaluation.higher_is_better)
     unranked = [row for row in records if "reason" in row]
     # Only the display value loses precision. Replay reads the original observations.
     for row in ranked + unranked:
@@ -343,6 +310,7 @@ def leaderboards(
     Use one Evaluation per request set and grading rule. Different denominator
     counts split that evaluation into separate boards. No rankings are assigned
     without a positive denominator and an explicit ranking direction.
+    When available, count_bounds gives the inclusive range of feasible counts.
     """
     boards = []
     for (group, _, _), evaluation in _matches(

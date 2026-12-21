@@ -3,6 +3,7 @@
 import json
 import unittest
 from dataclasses import replace
+from fractions import Fraction
 
 from who_serves_what import rankings
 from who_serves_what._benchmarks import PUBLISHED
@@ -546,12 +547,116 @@ class RankingTests(unittest.TestCase):
             replace(TERMINAL, higher_is_better=1)
 
     def test_invalid_scores_and_conflicting_results(self):
-        for value in (float("nan"), float("inf"), True, "42"):
+        for value in (float("nan"), float("inf"), True, "42%", "1/3", "1e1", "1."):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 board(replace(TERMINAL, results=(Result("A-1", value),)))
         conflict = replace(TERMINAL, results=(Result("A-1", 85), Result("A-1", 98)))
         self.assertFalse(board(conflict)["ranked"])
         self.assertEqual(board(conflict)["unranked"][0]["reason"], "ambiguous_score")
+        self.assertIsNone(board(conflict)["unranked"][0]["score_bounds"])
+
+    def test_distinct_exact_scores_survive_identical_displays_and_json(self):
+        low = Fraction(1, 3)
+        high = low + Fraction(1, 10**25)
+        for view in ("model", "agent", "index"):
+            agent = "Tool" if view == "agent" else None
+            study = replace(
+                TERMINAL,
+                view=view,
+                task=None if view == "index" else "terminal",
+                scope="coding" if view == "index" else None,
+                results=(Result("A", low, agent), Result("B", high, agent)),
+            )
+            with self.subTest(view=view):
+                first, second = json.loads(json.dumps(board(study)))["ranked"]
+                self.assertEqual(first["score"], second["score"])
+                self.assertEqual([first["position"], second["position"]], [1, 2])
+                for row, score in ((first, high), (second, low)):
+                    self.assertEqual(
+                        [Fraction(*end) for end in row["score_bounds"]], [score, score]
+                    )
+        conflict = replace(TERMINAL, results=(Result("A", low), Result("A", high)))
+        self.assertEqual(board(conflict)["unranked"][0]["reason"], "ambiguous_score")
+
+    def test_display_limits_do_not_discard_extreme_rational_scores(self):
+        scores = (Fraction(10**400, 3), Fraction(1, 10**400), Fraction(0))
+        study = replace(
+            TERMINAL, results=tuple(Result(str(i), n) for i, n in enumerate(scores))
+        )
+        rows = json.loads(json.dumps(board(study), allow_nan=False))["ranked"]
+        self.assertEqual([r["position"] for r in rows], [1, 2, 3])
+        self.assertEqual([Fraction(*r["score_bounds"][0]) for r in rows], list(scores))
+        self.assertEqual([r["score"] for r in rows], [round(scores[0]), 0, 0])
+
+    def test_rounded_scores_propagate_their_precision_without_a_tolerance(self):
+        a = Result("A", Fraction("66.9"))
+        b = Result("B", Fraction("67.1"))
+        coarse = Result("C", "67")
+        study = replace(TERMINAL, results=(a, b, coarse))
+        for higher in (True, False):
+            result = board(replace(study, higher_is_better=higher))
+            self.assertEqual([r["position"] for r in result["ranked"]], [1, 2])
+            self.assertEqual(
+                result["ranked"][0]["model_version"], "B" if higher else "A"
+            )
+            (uncertain,) = result["unranked"]
+            self.assertEqual(uncertain["reason"], "ambiguous_precision")
+            self.assertEqual(uncertain["score_bounds"], [[133, 2], [135, 2]])
+        refined = board(replace(study, results=(a, b, coarse, Result("C", "67.00"))))
+        self.assertEqual([r["position"] for r in refined["ranked"]], [1, 2, 3])
+        self.assertEqual(
+            refined["ranked"][1]["score_bounds"], [[13399, 200], [13401, 200]]
+        )
+        filtered = board(study, reports=[report("Host", "A", "C")], hosts="Host")
+        self.assertFalse(filtered["unranked"])
+        self.assertEqual([r["position"] for r in filtered["ranked"]], [1, 1])
+        self.assertEqual(filtered["ranked"][1]["score_bounds"], [[133, 2], [135, 2]])
+
+    def test_rounded_and_exact_scores_for_one_participant_agree_at_the_endpoint(self):
+        point = Result("A", Fraction("1.25"))
+        rounded = Result("A", "1.2")
+        for rows in ((point, rounded), (rounded, point)):
+            (row,) = board(replace(TERMINAL, results=rows))["ranked"]
+            self.assertEqual(row["score_bounds"], [[5, 4], [5, 4]])
+            self.assertEqual(row["score"], 1.25)
+        conflict = replace(TERMINAL, results=(point, Result("A", "1.20")))
+        self.assertEqual(board(conflict)["unranked"][0]["reason"], "ambiguous_score")
+
+    def test_rounding_for_presentation_does_not_change_the_score_or_position(self):
+        rows = (Result("A", "-1.20"), Result("B", Fraction("-1.206")))
+        study = replace(TERMINAL, results=rows, display_places=1)
+        a, b = board(study)["ranked"]
+        self.assertEqual([a["score"], b["score"]], [-1.2, -1.2])
+        self.assertEqual([a["position"], b["position"]], [1, 2])
+        self.assertEqual(a["score_bounds"], [[-241, 200], [-239, 200]])
+        halfway = replace(
+            study, results=(Result("A", Fraction("2.675")),), display_places=2
+        )
+        self.assertEqual(board(halfway)["ranked"][0]["score"], 2.68)
+        for invalid in (-1, True, 1.5):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                replace(study, display_places=invalid)
+
+    def test_a_binary_score_is_compared_at_its_supplied_value(self):
+        rows = (Result("A", 0.1), Result("B", Fraction(1, 10)))
+        a, b = board(replace(TERMINAL, results=rows))["ranked"]
+        self.assertEqual(a["score"], b["score"])
+        self.assertEqual([a["position"], b["position"]], [1, 2])
+        self.assertEqual(Fraction(*a["score_bounds"][0]), Fraction.from_float(0.1))
+
+    def test_bundled_scores_keep_the_published_digits_before_display(self):
+        for item in PUBLISHED:
+            for result in item.results:
+                self.assertIsInstance(result.score, Fraction)
+        terminal = rankings.leaderboard("terminal", version="4.1")
+        self.assertEqual(terminal["ranked"][0]["score_bounds"], [[673, 10], [673, 10]])
+        agents = rankings.leaderboard("terminal", view="agent")
+        codex = agents["ranked"][0]
+        self.assertEqual(codex["score"], 66.16)
+        self.assertEqual(
+            Fraction(*codex["score_bounds"][0]), Fraction("66.1616161616162")
+        )
+        self.assertIn("aa67710d", agents["source_url"])
 
     def test_model_and_agent_scores_never_share_an_index(self):
         with self.assertRaises(ValueError):

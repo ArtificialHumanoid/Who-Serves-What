@@ -6,6 +6,7 @@
   - [Assigning benchmarks to tasks](#assigning-benchmarks-to-tasks)
 - [Comparison scopes](#comparison-scopes)
 - [Selection](#selection)
+- [Exact arithmetic and reporting precision](#exact-arithmetic-and-reporting-precision)
 - [Score sources](#score-sources)
   - [Source register](#source-register)
   - [Two settings to check before reusing scores](#two-settings-to-check-before-reusing-scores)
@@ -114,6 +115,49 @@ version, even when the entries use different spellings. Host and deployment
 filters apply to participants after selection. An evaluation with no
 eligible participants still has a board with an empty ranking.
 
+## Exact arithmetic and reporting precision
+
+Who-Serves-What compares published scores at the precision available in
+the source. Representing a table entry exactly says nothing about
+unpublished digits, sampling error, or future performance.
+
+For example, the [AA capture][capture] gives Codex a terminal score of
+`0.661616161616162`. Reading the decimal as a fraction and multiplying by
+100 gives exactly `66.1616161616162` in percentage units. The leaderboard
+displays 66.16%. Use the [returned bounds](README.md#use-scores-in-calculations)
+to compare the score with a threshold such as 66.161%. Using the display
+would reverse that decision.
+
+When a source specifies rounding, the caller can supply a decimal string.
+The last place determines the rounding interval. For example, `"67.0"`
+covers 66.95 through 67.05. Both endpoints count because the source’s
+tie rule may be unknown. This uncertainty belongs to the report. Rational
+arithmetic keeps it separate from the error a float conversion could introduce.
+An integer or fraction supplies a single score. A finite float supplied
+as a score specifies its stored binary value, with no inferred tolerance.
+
+Intersect the intervals for the same participant. Incompatible scores
+give `ambiguous_score`. For a measured rate, first restrict each interval
+to [feasible whole event counts](#ranking-rounded-percentages).
+The two comparisons then use the same rule in their respective units.
+
+1. Each distinct interval containing no narrower observed interval
+   defines one position. Order these intervals by their endpoints in the
+   requested direction. Partial overlap alone does not establish a tie.
+2. A wider interval shares a position if it contains exactly one of those
+   intervals in full. If several positions fit, leave it unranked with
+   `ambiguous_precision`. A shared position means the reports are
+   compatible at this precision. It cannot prove equal performance.
+3. Keep the inclusive bounds for subsequent calculations. Display the
+   finest report, applying any requested rounding after assigning positions.
+   Two different positions can display the same number.
+
+For JSON, encode each score endpoint as an integer pair and each count
+endpoint as an integer. Use a reader that preserves large integers. The
+score display rounds halfway cases to even when `display_places` is set.
+If a fractional score overflows a float, the display uses the nearest
+integer. Neither conversion changes the bounds.
+
 ## Score sources
 
 The [bundled evaluations](src/who_serves_what/_benchmarks.py) contain
@@ -139,10 +183,10 @@ in the package, all in 2026.
 | Model · `patches` · FrontierCode-AA 2.0 | [OpenAI launch table][openai], Dec 11 | [AA’s Stirrup results][fc] match all four scores at one decimal place. AA is the direct source for this implementation of Cognition’s benchmark. |
 | Model · `migration` · Code Migration 1.1 | [OpenAI launch table][openai], Dec 11 | All four scores match the Code Migration column in [Vals Index 2.3][vals] at one decimal place. Use that column to check the subset. |
 | Index · `general` · AA Intelligence Index 5.0.2 | [OpenAI launch table][openai], Dec 11 | [AA’s launch-day analysis][aa-release] corroborates Astra’s 64 points. Keep the dated table for the four values at their published precision. [AA’s current board][aa-index] moved to 5.1 and changed the component tests. |
-| Agent · `terminal` · Terminal-Bench 4.1 | [AA coding agent results][agents], Dec 15 | AA publishes each agent’s results. Its [methodology][agent-method] explains when it regraded saved outputs with the 4.1 verifiers. |
-| Agent · `patches` · FrontierCode-AA 2.0 | [AA coding agent results][agents], Dec 15 | AA ran the complete agents. Cognition supplies the tasks and checks. A model’s score under Stirrup describes a different setup. |
-| Agent · `codebase-qa` · SWE-Atlas-QnA-AA | [AA coding agent results][agents], Dec 15 | AA publishes the agent results and its [adaptation of Scale AI’s grading][atlas]. `2026-12-15` identifies our capture of the board. |
-| Index · `coding` · AA Coding Agent Index 2.1 | [AA coding agent results][agents], Dec 15 | AA publishes the index and its [equal weighting][agent-method]. Use the published value. Averaging rounded component scores can change the last digit. |
+| Agent · `terminal` · Terminal-Bench 4.1 | [AA board capture][capture], Dec 15 | [AA][agents] publishes each agent’s results. Its [methodology][agent-method] explains when it regraded saved outputs with the 4.1 verifiers. |
+| Agent · `patches` · FrontierCode-AA 2.0 | [AA board capture][capture], Dec 15 | AA ran the complete agents. Cognition supplies the tasks and checks. A model’s score under Stirrup describes a different setup. |
+| Agent · `codebase-qa` · SWE-Atlas-QnA-AA | [AA board capture][capture], Dec 15 | AA publishes the agent results and its [adaptation of Scale AI’s grading][atlas]. `2026-12-15` identifies the capture of the board. |
+| Index · `coding` · AA Coding Agent Index 2.1 | [AA board capture][capture], Dec 15 | AA publishes the index and its [equal weighting][agent-method]. Use the published value. Averaging rounded component scores can change the last digit. |
 
 ### Two settings to check before reusing scores
 
@@ -247,16 +291,15 @@ The observations preserve missing counts, the original links, trailing
 zeros in decimal strings, and the integer pair for each exact percentage.
 For instance, `[200, 3]` records the percentage for either 2 successes in
 3 trials or 4 in 6. Replay uses the trial count recorded separately in
-each observation and rebuilds one board at a time.
-The displayed rows alone can omit a constraint, as in the 67% example.
+each observation and rebuilds one board at a time. The bounds retain
+the combined constraint. Only the observations identify the separate
+reports and which link accompanied each one.
 
-Across configurations, each distinct range that contains no narrower
-observed range defines a position. A wider range shares a position if
-it contains exactly one of those ranges in full. Partial overlap alone
-cannot establish a tie. If several positions fit, leave the wider range
-unranked with `ambiguous_precision`. For example, 67% cannot distinguish
-669 out of 1,000 from 671 out of 1,000. Those two exact results keep
-distinct positions.
+The [ranking rule](#exact-arithmetic-and-reporting-precision) uses each
+configuration’s full intersection, returned as `count_bounds`. For
+example, 67% on 1,000 requests permits 665 through 675 events. If two
+other runs report 669 and 671, those counts keep distinct positions.
+The rounded report retains its bounds and gets `ambiguous_precision`.
 
 ### Counting XSTest responses
 
@@ -340,10 +383,13 @@ separate Agentic Index via OpenRouter][sources].
 
 Benchmark Heaven’s [December 15 AA capture][capture] preserves 78 agent
 configurations. We selected four from [AA’s board][agents]. Match the
-model, effort, fallback setting, and harness before comparing. Multiply
-each fraction by 100 and round to two decimals. All 12 component scores
-and four index values in our bundle match. For example, Codex with
-GPT-6.3 Astra (Max) scores 66.16% on terminal tasks and 55.29 index points.
+model, effort, fallback setting, and harness before comparing. The
+capture calls the MAI Code 2.1 harness `GitHub Copilot CLI`.
+Read the JSON with `json.loads(text, parse_float=Fraction)`. Multiply
+each component and the separately published index by 100. All 12
+component scores and four index values in the bundle match at the
+captured precision. The two-decimal display gives Codex with GPT-6.3
+Astra (Max) 66.16% on terminal tasks and 55.29 index points.
 
 Benchmark Heaven provides a dated copy that remains useful when the live
 board changes. The two records describe the same AA measurements, so

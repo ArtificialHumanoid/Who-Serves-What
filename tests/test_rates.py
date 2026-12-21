@@ -309,6 +309,10 @@ class RateTests(unittest.TestCase):
         b = Result("B", rate=Fraction(50) + Fraction(100, total), denominator=total)
         (board,) = boards(a, b)
         self.assertEqual(
+            [row["count_bounds"] for row in json.loads(json.dumps(board))["ranked"]],
+            [[total // 2 + 1] * 2, [total // 2] * 2],
+        )
+        self.assertEqual(
             [(r["model_version"], r["rate"], r["position"]) for r in board["ranked"]],
             [("B", 50, 1), ("A", 50, 2)],
         )
@@ -332,6 +336,7 @@ class RateTests(unittest.TestCase):
             )
             a = next(r for r in board["ranked"] if r["model_version"] == "A-1")
             self.assertEqual(a["rate"], 67.5)
+            self.assertEqual(a["count_bounds"], [3373, 3375])
             self.assertIsNone(a["numerator"])
         (lower,) = boards(whole, tenth, outside, higher_is_better=False)
         self.assertEqual([r["position"] for r in lower["ranked"]], [1, 2])
@@ -460,7 +465,25 @@ class RateTests(unittest.TestCase):
             (uncertain,) = board["unranked"]
             self.assertEqual(uncertain["model_version"], "C-1")
             self.assertEqual(uncertain["reason"], "ambiguous_precision")
+            self.assertEqual(uncertain["count_bounds"], [665, 675])
             self.assertIsNone(uncertain["position"])
+
+    def test_count_bounds_do_not_require_a_ranking_or_replace_missing_counts(self):
+        (board,) = boards(
+            Result("A", rate="66.7", denominator=3),
+            Result("B", rate="10", denominator=3),
+            Result("C", denominator=3),
+            higher_is_better=None,
+        )
+        a, b, c = board["unranked"]
+        self.assertEqual(a["count_bounds"], [2, 2])
+        self.assertIsNone(a["numerator"])
+        self.assertIsNone(b["count_bounds"])
+        self.assertIsNone(c["count_bounds"])
+        self.assertEqual(
+            [r["reason"] for r in (a, b, c)],
+            ["no_direction", "infeasible_rate", "missing_rate"],
+        )
 
     def test_rounding_boundaries_are_inclusive_and_independent_of_decimal_context(self):
         exact = Result("A-1", numerator=335, denominator=2000)

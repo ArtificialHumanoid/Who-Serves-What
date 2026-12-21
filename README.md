@@ -107,6 +107,31 @@ The package includes four configurations from the
 observed on December 15, 2026. SWE-Atlas-QnA-AA
 uses the snapshot date `2026-12-15` as its version.
 
+### Use scores in calculations
+
+Read `position` for the ranking and `score` for display. For calculations,
+`score_bounds` gives the inclusive lower and upper scores as two
+`[numerator, denominator]` pairs. Equal endpoints give a single value.
+For example, the top agent clears a 66.161% threshold even though its
+score displays as 66.16%.
+
+```python
+from fractions import Fraction
+
+from who_serves_what import rankings
+
+board = rankings.leaderboard("terminal", view="agent", version="4.1")
+row = board["ranked"][0]
+low, high = (Fraction(*pair) for pair in row["score_bounds"])
+assert row["score"] == 66.16
+assert low == high == Fraction("66.1616161616162")
+assert low > Fraction("66.161")
+```
+
+When the endpoints differ, a threshold between them can leave the
+decision open. The [ranking rules](DESIGN.md#exact-arithmetic-and-reporting-precision)
+explain how reported precision affects ties.
+
 ## Compare across tasks
 
 A [**scope**](DESIGN.md#comparison-scopes) describes the breadth of a
@@ -242,6 +267,13 @@ leave `rate` unset. The displayed `row["rate"]` is a float when available.
 The [ranking rules](DESIGN.md#ranking-rounded-percentages) use exact
 arithmetic throughout the comparison.
 
+For calculations, `row["count_bounds"]` gives the inclusive range of
+whole event counts consistent with all reports for that configuration.
+It is `None` when the evidence gives no feasible range. With three
+trials, A, B, and C above all have bounds `[2, 2]`. For either endpoint
+`n`, the exact percentage is `Fraction(100 * n, row["denominator"])`.
+The bounds leave an unreported numerator unset.
+
 | Unranked reason | Example |
 | --- | --- |
 | `infeasible_rate` | No whole number of successes out of 10 could give 95%. |
@@ -263,8 +295,9 @@ the access a tester had nor how often the model answered.
 
 Save the whole board to reproduce a ranking. For example, suppose a
 source reports both 67% and 67.5% for the same 5,000 requests. The row
-displays 67.5%. A count of 3,377 fits that percentage but falls outside
-the range for 67%, so both observations matter.
+displays 67.5% and gives `[3373, 3375]` in `count_bounds`. A count of
+3,377 fits the displayed percentage but falls outside the range for 67%.
+The observations retain both original reports.
 
 `board["observations"]` keeps the distinct inputs in source order,
 including each report's access rules link. In this JSON data an exact
@@ -336,10 +369,12 @@ exact `base_id` must match a model version or an explicit host-specific
 alias. For example, Qwen3.6-35B-A3B cannot inherit the score for
 Qwen3.6-27B.
 
-An unranked row has `None` for position and score. Its reason distinguishes
+An unranked row has `None` for its position. Its reason distinguishes
 `unmatched_version` (no exact match), `ambiguous_version` (multiple matches),
-`missing_score` (known release without a score) and `ambiguous_score`
-(conflicting results for the same participant).
+`missing_score` (known release without a score), and `ambiguous_score`
+(conflicting results for the same participant). These rows have `None`
+for both `score` and `score_bounds`. A row with `ambiguous_precision`
+keeps its score and bounds because several positions fit the report.
 
 ### CoreWeave
 
@@ -430,6 +465,8 @@ to replace the bundled comparisons for that call. These two rows come from
 the Qwen model card linked above.
 
 ```python
+from fractions import Fraction
+
 from who_serves_what import rankings
 
 evaluation = rankings.Evaluation(
@@ -438,14 +475,27 @@ evaluation = rankings.Evaluation(
     source_date="2026-11-07",
     source_url="https://huggingface.co/Qwen/Qwen3.8-27B#benchmark-results",
     results=(
-        rankings.Result("Qwen/Qwen3.8-27B", 73.0),
-        rankings.Result("Muse Glimmer-30B", 51.7, base_ids=(
+        rankings.Result("Qwen/Qwen3.8-27B", Fraction("73.0")),
+        rankings.Result("Muse Glimmer-30B", Fraction("51.7"), base_ids=(
             ("Fireworks", "accounts/fireworks/models/muse-glimmer-30b"),
         )),
     ),
 )
 board = rankings.leaderboard("terminal", "Terminal-Bench", "2.1", evaluations=[evaluation])
 ```
+
+For `rankings.Result`, choose the input that describes the score.
+
+- An integer or `Fraction` specifies one value. Use `Fraction("51.7")`
+  to compare the published figure exactly.
+- A decimal string specifies rounding to the last written place.
+  Use `"51.7"` when comparing underlying scores reported to tenths.
+  This permits 51.65 through 51.75.
+- A finite float specifies its stored binary value. A float cannot
+  recover the original decimal or its reporting precision.
+
+Use `display_places=2` on `rankings.Evaluation` to round the displayed
+scores to hundredths after ranking. The bounds retain their full precision.
 
 Set `unit` and `higher_is_better` when the defaults (`"%"` and `True`) differ
 from the source. Use `None` for a missing score. For complete agents, set
