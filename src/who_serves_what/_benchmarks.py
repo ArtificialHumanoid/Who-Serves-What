@@ -133,7 +133,7 @@ def _agent_results(*scores):
             "Claude Fable 5.2", claude, agent="Claude Code (Xhigh, Default Fallback)"
         ),
         Result("Gemini 4 Neon", antigravity, agent="Antigravity CLI (Xhigh)"),
-        Result("MAI Code 2.1", copilot, agent="GitHub Copilot (Max)"),
+        Result("MAI Code 2.1", copilot, agent="GitHub Copilot CLI (Max)"),
     )
 
 

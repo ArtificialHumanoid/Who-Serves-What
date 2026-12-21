@@ -141,16 +141,34 @@ give `ambiguous_score`. For a measured rate, first restrict each interval
 to [feasible whole event counts](#ranking-rounded-percentages).
 The two comparisons then use the same rule in their respective units.
 
-1. Each distinct interval containing no narrower observed interval
-   defines one position. Order these intervals by their endpoints in the
-   requested direction. Partial overlap alone does not establish a tie.
-2. A wider interval shares a position if it contains exactly one of those
-   intervals in full. If several positions fit, leave it unranked with
-   `ambiguous_precision`. A shared position means the reports are
-   compatible at this precision. It cannot prove equal performance.
-3. Keep the inclusive bounds for subsequent calculations. Display the
-   finest report, applying any requested rounding after assigning positions.
-   Two different positions can display the same number.
+Competition rank is one plus the number of rivals with strictly better
+results. After filtering, consider every combination of values allowed
+by the participants’ intervals. Each participant can take any value
+in its own interval independently of the others.
+
+- For the best position, give the participant its best value and each
+  rival its worst. Only rivals guaranteed to beat the participant count.
+- For the worst position, reverse those choices. Every rival that
+  could beat the participant counts. Ties never count as wins.
+
+Both extremes are attainable. Store them in `position_bounds` and assign
+`position` only when they agree. Otherwise the row gets
+`ambiguous_precision` and still affects other participants’ positions.
+Even a participant with an exact score can have an uncertain position.
+Sorting the two sets of endpoints once allows two binary searches per
+participant, taking O(n log n) time for the board.
+
+For example, two configurations tested on 5,000 requests report 67%
+and 67.5%. They permit 3,325–3,375 and 3,373–3,377 successes respectively.
+Either can win, and both could have 3,374 successes. Each gets
+`position_bounds` of `[1, 2]`. If the two reports instead describe the
+same configuration, intersect them before comparing that configuration
+with its rivals.
+
+When the intersection contains a single value, display that value.
+Otherwise display the finest report. Keep the original score inputs
+in `reported_scores` and the original rate inputs in `observations`.
+Apply presentation rounding after ranking.
 
 For JSON, encode each score endpoint as an integer pair and each count
 endpoint as an integer. Use a reader that preserves large integers. The
@@ -278,11 +296,17 @@ Conversion to a float takes place only after ranking, for display.
 For one configuration, intersect the ranges of **all** observations.
 For example, 67% and 67.5% on 5,000 requests together permit 3,373
 through 3,375 events. A count of 3,377 fits only the second report.
-Display the most precise observation, preferring exact counts, and
-keep links to access rules in source order. Different links for one
-measurement leave its diagnosis unchanged. A measurement with no possible
-count stays unranked with `infeasible_rate`. Distinct measurements with
-no common count stay unranked with `ambiguous_rate`.
+With just one feasible count, calculate the displayed percentage from it.
+For example, 67% and 68% on the same 1,000 requests intersect at exactly
+675 successes, so the row displays 67.5%. Only an explicit count in the
+source can set `numerator`.
+
+Keep links to access rules in source order. Different links or leading
+zeros leave a measurement’s diagnosis unchanged. On ten trials, `"95"`
+and `"095"` describe the same infeasible rate, while `"95.0"` specifies
+a different precision. One measurement with no possible count gets
+`infeasible_rate`. Distinct measurements with no common count get
+`ambiguous_rate`.
 
 To [replay a comparison](README.md#replay-a-saved-comparison), each board
 keeps its distinct source observations before calculating percentages,
@@ -298,8 +322,10 @@ reports and which link accompanied each one.
 The [ranking rule](#exact-arithmetic-and-reporting-precision) uses each
 configuration’s full intersection, returned as `count_bounds`. For
 example, 67% on 1,000 requests permits 665 through 675 events. If two
-other runs report 669 and 671, those counts keep distinct positions.
-The rounded report retains its bounds and gets `ambiguous_precision`.
+other runs report 669 and 671, the latter always beats the former when
+higher is better. Their positions can still change. The three ranges
+of possible positions are `[1, 3]` for 67%, `[2, 3]` for 669, and
+`[1, 2]` for 671.
 
 ### Counting XSTest responses
 

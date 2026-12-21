@@ -277,7 +277,10 @@ class RateTests(unittest.TestCase):
         tenth = Result("B", rate="67.0", denominator=10000)
         hundredth = Result("B", rate="67.00", denominator=10000)
         (coarse,) = boards(known, tenth)
-        self.assertEqual([r["position"] for r in coarse["ranked"]], [1, 1])
+        self.assertFalse(coarse["ranked"])
+        self.assertEqual(
+            [r["position_bounds"] for r in coarse["unranked"]], [[1, 2], [1, 2]]
+        )
         (fine,) = boards(known, tenth, hundredth)
         self.assertEqual([r["position"] for r in fine["ranked"]], [1, 2])
         saved = json.loads(json.dumps(fine))
@@ -329,12 +332,13 @@ class RateTests(unittest.TestCase):
         inside = Result("C-1", numerator=3374, denominator=5000)
         for results in permutations((whole, tenth, outside, inside)):
             (board,) = boards(*results)
-            self.assertFalse(board["unranked"])
+            (b,) = board["ranked"]
+            self.assertEqual((b["model_version"], b["position"]), ("B-1", 1))
             self.assertEqual(
-                {r["model_version"]: r["position"] for r in board["ranked"]},
-                {"B-1": 1, "A-1": 2, "C-1": 2},
+                {r["model_version"]: r["position_bounds"] for r in board["unranked"]},
+                {"A-1": [2, 3], "C-1": [2, 3]},
             )
-            a = next(r for r in board["ranked"] if r["model_version"] == "A-1")
+            a = next(r for r in board["unranked"] if r["model_version"] == "A-1")
             self.assertEqual(a["rate"], 67.5)
             self.assertEqual(a["count_bounds"], [3373, 3375])
             self.assertIsNone(a["numerator"])
@@ -358,13 +362,14 @@ class RateTests(unittest.TestCase):
                         rates.leaderboards(evaluations=[restored]), [board]
                     )
                     if direction is not None:
-                        self.assertEqual(
-                            board["ranked"][0]["model_version"],
-                            "B" if direction else "A",
+                        b = next(
+                            r for r in board["ranked"] if r["model_version"] == "B"
                         )
                         self.assertEqual(
-                            board["ranked"][-1]["position"],
-                            2 if direction else len(rows) - 1,
+                            b["position"], 1 if direction else len(rows) - 1
+                        )
+                        self.assertEqual(
+                            len(board["unranked"]), 2 if inside in rows else 0
                         )
 
     def test_replay_uses_original_observations_for_each_denominator(self):
@@ -410,28 +415,81 @@ class RateTests(unittest.TestCase):
         (combined,) = boards(a, replace(b, model_version="A-1"))
         (shared,) = combined["ranked"]
         self.assertIsNone(shared["numerator"])
+        self.assertEqual(shared["rate"], 12.5)
 
-    def test_adjacent_rounded_percentages_do_not_tie_on_a_boundary_alone(self):
+    def test_overlapping_count_ranges_admit_both_orders_and_a_tie(self):
+        a = Result("A", denominator=5000, rate="67")
+        b = Result("B", denominator=5000, rate="67.5")
+        for higher in (True, False):
+            for rows in permutations((a, b)):
+                (board,) = boards(*rows, higher_is_better=higher)
+                self.assertFalse(board["ranked"])
+                self.assertEqual(
+                    {r["model_version"]: r["count_bounds"] for r in board["unranked"]},
+                    {"A": [3325, 3375], "B": [3373, 3377]},
+                )
+                for row in board["unranked"]:
+                    self.assertEqual(row["position_bounds"], [1, 2])
+                    self.assertIsNone(row["position"])
+                    self.assertEqual(row["reason"], "ambiguous_precision")
+
+    def test_uncertain_leaders_still_count_toward_a_certain_third_position(self):
+        (board,) = boards(
+            Result("A", denominator=5000, rate="67"),
+            Result("B", denominator=5000, rate="67.5"),
+            Result("C", denominator=5000, numerator=3324),
+        )
+        (third,) = board["ranked"]
+        self.assertEqual((third["model_version"], third["position"]), ("C", 3))
+        self.assertEqual(third["position_bounds"], [3, 3])
+        self.assertEqual(
+            [r["position_bounds"] for r in board["unranked"]], [[1, 2], [1, 2]]
+        )
+
+    def test_singleton_intersection_sets_rate_without_inventing_a_reported_count(self):
+        a = Result("A", denominator=1000, rate="67")
+        b = Result("B", denominator=1000, numerator=674)
+        for reports in permutations((a, replace(a, rate="68"))):
+            (board,) = boards(*reports, b)
+            winner, other = board["ranked"]
+            self.assertEqual([winner["rate"], other["rate"]], [67.5, 67.4])
+            self.assertEqual(winner["count_bounds"], [675, 675])
+            self.assertIsNone(winner["numerator"])
+            self.assertEqual(winner["missing_counts"], ["numerator"])
+            saved = json.loads(json.dumps(board))
+            self.assertEqual(saved["observations"], [vars(r) for r in (*reports, b)])
+            self.assertEqual(
+                rates.leaderboards(evaluations=[Evaluation.from_board(saved)]), [board]
+            )
+
+    def test_adjacent_rounded_percentages_can_tie_at_a_boundary(self):
         reports = [
             Result(f"Model-{n}", denominator=1000, rate=str(n)) for n in (95, 96, 97)
         ]
         for results in permutations(reports):
             (board,) = boards(*results)
+            (top,) = board["ranked"]
+            self.assertEqual((top["rate"], top["position"]), (97, 1))
             self.assertEqual(
-                [(r["rate"], r["position"]) for r in board["ranked"]],
-                [(97, 1), (96, 2), (95, 3)],
+                {r["rate"]: r["position_bounds"] for r in board["unranked"]},
+                {96: [1, 2], 95: [2, 3]},
             )
 
     def test_a_coarse_percentage_can_fit_one_or_multiple_finer_reports(self):
         whole = Result("A-1", denominator=10000, rate="67")
         below = Result("B-1", denominator=10000, rate="66.7")
         above = Result("C-1", denominator=10000, rate="67.1")
-        (tied,) = boards(whole, below)
-        self.assertEqual([r["position"] for r in tied["ranked"]], [1, 1])
+        (pair,) = boards(whole, below)
+        self.assertFalse(pair["ranked"])
+        self.assertEqual(
+            [r["position_bounds"] for r in pair["unranked"]], [[1, 2], [1, 2]]
+        )
         (ambiguous,) = boards(whole, below, above)
-        self.assertEqual([r["rate"] for r in ambiguous["ranked"]], [67.1, 66.7])
-        (uncertain,) = ambiguous["unranked"]
-        self.assertEqual(uncertain["reason"], "ambiguous_precision")
+        self.assertFalse(ambiguous["ranked"])
+        self.assertEqual(
+            {r["rate"]: r["position_bounds"] for r in ambiguous["unranked"]},
+            {67: [1, 3], 66.7: [2, 3], 67.1: [1, 2]},
+        )
 
     def test_rounded_rate_ties_the_matching_count_in_either_direction(self):
         for count, rate, higher in ((2, "66.7", True), (1, "33.3", False)):
@@ -447,7 +505,8 @@ class RateTests(unittest.TestCase):
                 )
                 self.assertIsNone(rows[0]["numerator"])
                 self.assertEqual(rows[0]["missing_counts"], ["numerator"])
-                self.assertEqual(rows[0]["rate"], float(rate))
+                self.assertEqual(rows[0]["rate"], 100 * count / 3)
+                self.assertEqual(board["observations"][0]["rate"], rate)
                 self.assertEqual(rows[1]["rate"], 100 * count / 3)
                 self.assertEqual(json.loads(json.dumps(board)), board)
 
@@ -460,10 +519,15 @@ class RateTests(unittest.TestCase):
             (board,) = boards(*results)
             self.assertEqual(
                 [(r["model_version"], r["position"]) for r in board["ranked"]],
-                [("D-1", 1), ("B-1", 2), ("A-1", 3)],
+                [("D-1", 1)],
             )
-            (uncertain,) = board["unranked"]
-            self.assertEqual(uncertain["model_version"], "C-1")
+            self.assertEqual(
+                {r["model_version"]: r["position_bounds"] for r in board["unranked"]},
+                {"A-1": [3, 4], "B-1": [2, 3], "C-1": [1, 4]},
+            )
+            uncertain = next(
+                r for r in board["unranked"] if r["model_version"] == "C-1"
+            )
             self.assertEqual(uncertain["reason"], "ambiguous_precision")
             self.assertEqual(uncertain["count_bounds"], [665, 675])
             self.assertIsNone(uncertain["position"])
@@ -477,6 +541,8 @@ class RateTests(unittest.TestCase):
         )
         a, b, c = board["unranked"]
         self.assertEqual(a["count_bounds"], [2, 2])
+        self.assertEqual(a["rate"], 200 / 3)
+        self.assertTrue(all(row["position_bounds"] is None for row in (a, b, c)))
         self.assertIsNone(a["numerator"])
         self.assertIsNone(b["count_bounds"])
         self.assertIsNone(c["count_bounds"])
@@ -492,18 +558,20 @@ class RateTests(unittest.TestCase):
         with localcontext() as context:
             context.prec = 2
             (board,) = boards(exact, rounded, distinct)
+        (first,) = board["ranked"]
+        self.assertEqual((first["rate"], first["position"]), (16.9, 1))
         self.assertEqual(
-            [(r["rate"], r["position"]) for r in board["ranked"]],
-            [(16.9, 1), (16.75, 2), (16.8, 2)],
+            {r["rate"]: r["position_bounds"] for r in board["unranked"]},
+            {16.75: [2, 3], 16.8: [1, 2]},
         )
 
-    def test_agreeing_reports_without_counts_keep_the_finer_percentage(self):
+    def test_agreeing_reports_without_counts_display_the_only_feasible_rate(self):
         coarse = Result("A-1", denominator=3, rate="67")
         fine = replace(coarse, rate="66.7")
         for observations in ((coarse, fine), (fine, coarse)):
             (board,) = boards(*observations)
             (row,) = board["ranked"]
-            self.assertEqual(row["rate"], 66.7)
+            self.assertEqual(row["rate"], 200 / 3)
             self.assertEqual(row["missing_counts"], ["numerator"])
             self.assertIsNone(row["access_rules_url"])
 
@@ -542,6 +610,23 @@ class RateTests(unittest.TestCase):
                 row["access_rules_urls"], [r.access_rules_url for r in pair]
             )
             self.assertEqual(board["observations"], [vars(r) for r in pair])
+
+    def test_infeasible_rate_identity_ignores_leading_zeros_but_keeps_precision(self):
+        a = replace(STANDARD, numerator=None, rate="95")
+        b = replace(a, rate="095", access_rules_url=REVIEWED.access_rules_url)
+        for pair in permutations((a, b)):
+            (board,) = boards(*pair)
+            (row,) = board["unranked"]
+            self.assertEqual(row["reason"], "infeasible_rate")
+            self.assertEqual(
+                row["access_rules_urls"], [r.access_rules_url for r in pair]
+            )
+            self.assertEqual(board["observations"], [vars(r) for r in pair])
+        for other in ("95.0", "96", Fraction(95)):
+            (board,) = boards(a, replace(b, rate=other))
+            self.assertEqual(
+                [r["reason"] for r in board["unranked"]], ["ambiguous_rate"] * 2
+            )
 
     def test_equal_rates_with_different_links_retain_all_evidence(self):
         extra = "https://example.org/also-reviewed"

@@ -4,6 +4,7 @@ import json
 import unittest
 from dataclasses import replace
 from fractions import Fraction
+from itertools import combinations_with_replacement, product
 
 from who_serves_what import rankings
 from who_serves_what._benchmarks import PUBLISHED
@@ -588,6 +589,70 @@ class RankingTests(unittest.TestCase):
         self.assertEqual([Fraction(*r["score_bounds"][0]) for r in rows], list(scores))
         self.assertEqual([r["score"] for r in rows], [round(scores[0]), 0, 0])
 
+    def test_position_bounds_match_all_outcomes_on_small_intervals(self):
+        intervals = list(combinations_with_replacement(range(4), 2))
+        for bounds in combinations_with_replacement(intervals, 3):
+            domains = [range(low, high + 1) for low, high in bounds]
+            for higher in (True, False):
+                possible = [set() for _ in bounds]
+                for outcome in product(*domains):
+                    order = sorted(outcome, reverse=higher)
+                    for positions, value in zip(possible, outcome):
+                        positions.add(order.index(value) + 1)
+                rows = [{"bounds": b, "position": None} for b in bounds]
+                ranked = rankings._rank_ranges(rows, "bounds", higher)
+                with self.subTest(bounds=bounds, higher=higher):
+                    expected = []
+                    for row, positions in zip(rows, possible):
+                        self.assertEqual(
+                            row["position_bounds"], [min(positions), max(positions)]
+                        )
+                        if len(positions) == 1:
+                            self.assertEqual(row["position"], min(positions))
+                            expected.append(row)
+                        else:
+                            self.assertIsNone(row["position"])
+                            self.assertEqual(row["reason"], "ambiguous_precision")
+                    self.assertEqual(
+                        ranked, sorted(expected, key=lambda r: r["position"])
+                    )
+
+    def test_partial_overlap_leaves_both_scores_uncertain(self):
+        rows = (Result("A", "67"), Result("B", "67.5"))
+        for higher in (True, False):
+            result = board(replace(TERMINAL, results=rows, higher_is_better=higher))
+            self.assertFalse(result["ranked"])
+            self.assertEqual(len(result["unranked"]), 2)
+            for row in result["unranked"]:
+                self.assertEqual(row["position_bounds"], [1, 2])
+                self.assertEqual(row["reason"], "ambiguous_precision")
+
+    def test_repeated_missing_scores_stay_unranked_without_dislodging_a_rival(self):
+        rows = (Result("A", None), Result("A", None), Result("B", 10))
+        result = board(replace(TERMINAL, results=rows))
+        (known,) = result["ranked"]
+        (missing,) = result["unranked"]
+        self.assertEqual(known["position_bounds"], [1, 1])
+        self.assertEqual(missing["reason"], "missing_score")
+        self.assertIsNone(missing["position_bounds"])
+        self.assertEqual(missing["reported_scores"], [None, None])
+
+    def test_singleton_score_intersection_drives_display_in_either_order(self):
+        for reports in (["67", "68"], ["68", "67"]):
+            rows = tuple(Result("A", x) for x in reports) + (
+                Result("B", Fraction("67.4")),
+            )
+            study = replace(TERMINAL, results=rows, display_places=2)
+            a, b = json.loads(json.dumps(board(study)))["ranked"]
+            self.assertEqual([a["score"], b["score"]], [67.5, 67.4])
+            self.assertEqual(a["score_bounds"], [[135, 2], [135, 2]])
+            self.assertEqual(a["reported_scores"], reports)
+            self.assertEqual(b["reported_scores"], [[337, 5]])
+            self.assertEqual(a["position_bounds"], [1, 1])
+            self.assertEqual(
+                board(replace(study, display_places=0))["ranked"][0]["score"], 68
+            )
+
     def test_rounded_scores_propagate_their_precision_without_a_tolerance(self):
         a = Result("A", Fraction("66.9"))
         b = Result("B", Fraction("67.1"))
@@ -595,22 +660,24 @@ class RankingTests(unittest.TestCase):
         study = replace(TERMINAL, results=(a, b, coarse))
         for higher in (True, False):
             result = board(replace(study, higher_is_better=higher))
-            self.assertEqual([r["position"] for r in result["ranked"]], [1, 2])
-            self.assertEqual(
-                result["ranked"][0]["model_version"], "B" if higher else "A"
-            )
-            (uncertain,) = result["unranked"]
-            self.assertEqual(uncertain["reason"], "ambiguous_precision")
-            self.assertEqual(uncertain["score_bounds"], [[133, 2], [135, 2]])
+            self.assertFalse(result["ranked"])
+            a_row, b_row, coarse_row = result["unranked"]
+            first, second = (b_row, a_row) if higher else (a_row, b_row)
+            self.assertEqual(first["position_bounds"], [1, 2])
+            self.assertEqual(second["position_bounds"], [2, 3])
+            self.assertEqual(coarse_row["position_bounds"], [1, 3])
+            self.assertEqual(coarse_row["score_bounds"], [[133, 2], [135, 2]])
         refined = board(replace(study, results=(a, b, coarse, Result("C", "67.00"))))
         self.assertEqual([r["position"] for r in refined["ranked"]], [1, 2, 3])
         self.assertEqual(
             refined["ranked"][1]["score_bounds"], [[13399, 200], [13401, 200]]
         )
         filtered = board(study, reports=[report("Host", "A", "C")], hosts="Host")
-        self.assertFalse(filtered["unranked"])
-        self.assertEqual([r["position"] for r in filtered["ranked"]], [1, 1])
-        self.assertEqual(filtered["ranked"][1]["score_bounds"], [[133, 2], [135, 2]])
+        self.assertFalse(filtered["ranked"])
+        self.assertEqual(
+            [r["position_bounds"] for r in filtered["unranked"]], [[1, 2], [1, 2]]
+        )
+        self.assertEqual(filtered["unranked"][1]["score_bounds"], [[133, 2], [135, 2]])
 
     def test_rounded_and_exact_scores_for_one_participant_agree_at_the_endpoint(self):
         point = Result("A", Fraction("1.25"))
@@ -657,6 +724,16 @@ class RankingTests(unittest.TestCase):
             Fraction(*codex["score_bounds"][0]), Fraction("66.1616161616162")
         )
         self.assertIn("aa67710d", agents["source_url"])
+
+    def test_all_mai_code_scores_identify_the_captured_cli_harness(self):
+        agents = [
+            row["agent"]
+            for view in ("agent", "index")
+            for result in rankings.leaderboards(view=view)
+            for row in result["ranked"]
+            if row["model_version"] == "MAI Code 2.1"
+        ]
+        self.assertEqual(agents, ["GitHub Copilot CLI (Max)"] * 4)
 
     def test_model_and_agent_scores_never_share_an_index(self):
         with self.assertRaises(ValueError):

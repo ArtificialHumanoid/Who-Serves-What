@@ -86,8 +86,16 @@ The bundled comparisons are dated snapshots that work offline. The
 [source register](DESIGN.md#source-register) identifies the table behind
 each comparison and explains when an evaluator publishes different scores.
 Each position is relative to the selected participants after filtering.
-Equal scores share a position (`1, 1, 3`). Check `higher_is_better` for
+Equal exact scores share a rank (`1, 1, 3`). Check `higher_is_better` for
 the direction of the ranking and `unit` for the score's units.
+
+Both score and rate boards give the best and worst possible ranks in
+`position_bounds`. A row goes in `ranked` only when its position is
+certain. If several positions are possible, look in `unranked` for
+`ambiguous_precision`. Such a row still counts when ranking its rivals,
+so the first row in `ranked` can have a position greater than 1.
+Rows without a usable measurement or ranking direction have `None`
+for `position_bounds`.
 
 | Full task name | Shorthand | Bundled benchmark | View |
 | --- | --- | --- | --- |
@@ -129,8 +137,10 @@ assert low > Fraction("66.161")
 ```
 
 When the endpoints differ, a threshold between them can leave the
-decision open. The [ranking rules](DESIGN.md#exact-arithmetic-and-reporting-precision)
-explain how reported precision affects ties.
+decision open. For each participant, `reported_scores` keeps the inputs
+in source order. Fractions use integer pairs and rounded decimals retain
+their original strings. The [ranking rules](DESIGN.md#exact-arithmetic-and-reporting-precision)
+explain how uncertainty affects positions.
 
 ## Compare across tasks
 
@@ -272,13 +282,16 @@ whole event counts consistent with all reports for that configuration.
 It is `None` when the evidence gives no feasible range. With three
 trials, A, B, and C above all have bounds `[2, 2]`. For either endpoint
 `n`, the exact percentage is `Fraction(100 * n, row["denominator"])`.
-The bounds leave an unreported numerator unset.
+If only one count fits, the display uses its percentage and leaves
+an unreported numerator unset. For example, 67% and 68% for the same
+1,000 trials together imply 67.5%. Both reports remain available in
+`board["observations"]`.
 
 | Unranked reason | Example |
 | --- | --- |
 | `infeasible_rate` | No whole number of successes out of 10 could give 95%. |
 | `ambiguous_rate` | Two reports for the same configuration give 6 and 8 successes out of 10. |
-| `ambiguous_precision` | A rounded 67% could match either of two distinct results, 669 or 671 successes out of 1,000. |
+| `ambiguous_precision` | On 5,000 trials, separate runs reporting 67% and 67.5% could finish in either order or tie. Both have `position_bounds` of `[1, 2]`. |
 
 Keep `provider`, `product`, `access_tier`, `safeguards`, and other `settings`
 with the run they describe. Use `access_rules_url` for documented rules

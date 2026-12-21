@@ -1,6 +1,6 @@
 """Rank published or caller-supplied results by task or composite index scope."""
 
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left
 from collections import defaultdict
 from fractions import Fraction
 
@@ -105,11 +105,11 @@ def catalog(
 
 
 def _participants(evaluation):
-    scores = defaultdict(set)
+    scores = defaultdict(list)
     aliases = defaultdict(set)
     for result in evaluation.results:
         model = result.model_version
-        scores[model, result.agent].add(result.score)
+        scores[model, result.agent].append(result.score)
         for host, base_id in result.base_ids:
             aliases[host, base_id].add(model)
     return scores, aliases
@@ -158,7 +158,9 @@ def _match_hosts(offers, versions, aliases):
                     "agent": None,
                     "score": None,
                     "score_bounds": None,
+                    "reported_scores": [],
                     "position": None,
+                    "position_bounds": None,
                     "hosts": [identity],
                     "reason": reason,
                 }
@@ -190,7 +192,9 @@ def leaderboards(
     the board to offerings from those hosts. Supplying a deployment restricts
     it to "serverless" or "dedicated" offerings. The JSON-compatible result
     gives tied scores the same position within the selected participants.
-    Use the two integer pairs in score_bounds for further calculations.
+    A position is assigned only if all feasible scores give the same rank.
+    Use position_bounds for the best and worst ranks and score_bounds for
+    the two exact score endpoints.
     """
     selected = _selection(
         view, evaluations, name, benchmark, version, task=task, scope=scope
@@ -238,40 +242,40 @@ def _bounds(value):
 
 
 def _rank_ranges(rows, field, higher_is_better):
-    """Give each minimal observed interval a position, in score or count units."""
-    # Visit contained ranges before their supersets. Every earlier range
-    # ends at or below this high, so only a new low above all previous lows
-    # can establish another position. Both endpoint lists increase strictly.
-    starts, ends = [], []
-    intervals = (row[field] for row in rows)
-    for low, high in sorted(intervals, key=lambda pair: (pair[1], -pair[0])):
-        if not starts or low > starts[-1]:
-            starts.append(low)
-            ends.append(high)
-
-    groups = [[] for _ in starts]
-    for row in rows:
-        # Every observation contains at least one of the retained ranges.
-        low, high = row[field]
-        left = bisect_left(starts, low)
-        right = bisect_right(ends, high)
-        if right - left > 1:
-            row["reason"] = "ambiguous_precision"
-        else:
-            groups[left].append(row)
-
+    """Bound each competition rank across all feasible scores or counts."""
+    # Work in ascending order so a strictly smaller value always wins.
+    intervals = [row[field] for row in rows]
+    if higher_is_better:
+        intervals = [(-high, -low) for low, high in intervals]
+    starts = sorted(low for low, _ in intervals)
+    ends = sorted(high for _, high in intervals)
     ranked = []
-    for group in reversed(groups) if higher_is_better else groups:
-        for row in group:
-            row["position"] = len(ranked) + 1
-        ranked.extend(group)
+    for row, (low, high) in zip(rows, intervals, strict=True):
+        # Count rivals who must beat this row, then those who can beat it.
+        # Only the second search can include the row's own lower endpoint.
+        best = 1 + bisect_left(ends, low)
+        worst = 1 + bisect_left(starts, high) - int(low < high)
+        row["position_bounds"] = [best, worst]
+        if best == worst:
+            row["position"] = best
+            ranked.append(row)
+        else:
+            row["reason"] = "ambiguous_precision"
+    ranked.sort(key=lambda row: row["position"])
     return ranked
 
 
+def _reported_value(value):
+    """Preserve source decimals and encode rational inputs as JSON integer pairs."""
+    return list(value.as_integer_ratio()) if isinstance(value, Fraction) else value
+
+
 def _score(row, values):
-    """Intersect reports for one participant and keep the finest for display."""
+    """Use the unique score when known, otherwise display the finest report."""
     if None in values:
-        row["reason"] = "ambiguous_score" if len(values) > 1 else "missing_score"
+        row["reason"] = (
+            "ambiguous_score" if any(v is not None for v in values) else "missing_score"
+        )
         return
     reports = [_bounds(value) for value in values]
     low = max(start for start, _ in reports)
@@ -280,13 +284,16 @@ def _score(row, values):
         row["reason"] = "ambiguous_score"
         return
     row["score_bounds"] = low, high
+    if low == high:
+        row["score"] = low
+        return
     start, end = min(reports, key=lambda pair: (pair[1] - pair[0], pair[0]))
     row["score"] = (start + end) / 2
 
 
 def _display_score(row, places):
     """Serialize the decision bounds separately from the displayed number."""
-    row["score_bounds"] = [[n.numerator, n.denominator] for n in row["score_bounds"]]
+    row["score_bounds"] = [_reported_value(n) for n in row["score_bounds"]]
     score = row["score"]
     if places is not None:
         score = round(score, places)
@@ -310,7 +317,9 @@ def _rank(key, evaluation, offers, restricted):
             "agent": agent,
             "score": None,
             "score_bounds": None,
+            "reported_scores": [_reported_value(value) for value in values],
             "position": None,
+            "position_bounds": None,
             "hosts": matched.get(model, []),
         }
         _score(row, values)

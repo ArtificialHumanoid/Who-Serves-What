@@ -7,7 +7,7 @@ from fractions import Fraction
 from math import ceil, floor
 
 from ._benchmarks import _DECIMAL
-from .rankings import _bounds, _matches, _rank_ranges
+from .rankings import _bounds, _matches, _rank_ranges, _reported_value
 
 __all__ = ["Evaluation", "Result", "leaderboards"]
 
@@ -66,10 +66,7 @@ class Result:
 
     def _observation(self):
         """Keep the source precision and encode rational percentages as integer pairs."""
-        row = vars(self).copy()
-        if isinstance(self.rate, Fraction):
-            row["rate"] = [self.rate.numerator, self.rate.denominator]
-        return row
+        return dict(vars(self), rate=_reported_value(self.rate))
 
     @classmethod
     def _from_observation(cls, row):
@@ -227,13 +224,16 @@ def _attach_links(row, measurements):
 
 
 def _combine(measurements):
-    """Intersect the evidence for a configuration and display its finest report."""
+    """Store the shared feasible counts on the most precise source row."""
     low = max(m.low for m in measurements)
     high = min(m.high for m in measurements)
     if low > high:
         reports = defaultdict(list)
         for m in measurements:
-            reports[m.row["numerator"], m.row["rate"]].append(m)
+            # Leading zeros change only the spelling. Keep the reported precision.
+            rate = m.row["rate"]
+            percent = Fraction(rate) if rate is not None else None
+            reports[m.row["numerator"], percent, m.width].append(m)
         reason = "infeasible_rate" if len(reports) == 1 else "ambiguous_rate"
         for copies in reports.values():
             row = copies[0].row
@@ -251,7 +251,7 @@ def _board(task, evaluation, results):
     observations = defaultdict(list)
     records = []
     for result in results:
-        row = dict(vars(result), position=None, count_bounds=None)
+        row = dict(vars(result), position=None, position_bounds=None, count_bounds=None)
         records.append(row)
         row["missing_counts"] = [
             key for key in ("numerator", "denominator") if row[key] is None
@@ -279,8 +279,12 @@ def _board(task, evaluation, results):
     unranked = [row for row in records if "reason" in row]
     # Only the display value loses precision. Replay reads the original observations.
     for row in ranked + unranked:
-        if row["numerator"] is not None and row["denominator"]:
-            row["rate"] = 100 * row["numerator"] / row["denominator"]
+        count = row["numerator"]
+        bounds = row["count_bounds"]
+        if bounds is not None and bounds[0] == bounds[1]:
+            count = bounds[0]
+        if count is not None and row["denominator"]:
+            row["rate"] = 100 * count / row["denominator"]
         elif row["rate"] is not None:
             row["rate"] = float(row["rate"])
     metadata = {k: v for k, v in vars(evaluation).items() if k != "results"}
@@ -311,6 +315,8 @@ def leaderboards(
     counts split that evaluation into separate boards. No rankings are assigned
     without a positive denominator and an explicit ranking direction.
     When available, count_bounds gives the inclusive range of feasible counts.
+    A range of possible ranks appears in position_bounds even when uncertainty
+    prevents assigning a single position.
     """
     boards = []
     for (group, _, _), evaluation in _matches(
