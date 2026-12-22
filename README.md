@@ -449,6 +449,11 @@ linked copy share a row. If the original lacks `tested`, keeping both
 counts the run twice and can change other ranks. The leaderboard
 cannot tell whether a run with unknown conditions is the same run.
 
+For a custom access tier, pass the dated policy in `rules=` and use
+the same tier name in the rule and the study. For example, a custom
+tier can require a Blue workspace grant. Record the custom name in
+`result.access_tier` and the actual grant in `conditions.user_tier`.
+
 To require a setting from the study, name it in `additional_conditions`
 on the `rates.Result` with its `tested` conditions. For example,
 `additional_conditions=("retention",)` leaves a project measurement

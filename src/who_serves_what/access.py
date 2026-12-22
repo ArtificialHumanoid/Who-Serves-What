@@ -234,13 +234,22 @@ class Rule:
         if self.provider == "OpenAI" and self.access_tier in (_BLUE, _RED):
             first += (_REQUEST_ENABLED,)
             grants = _daybreak_grants(self.path, self.access_tier)
-        checks = [supplied.pop(check._predicate(), check) for check in first]
-        checks.extend(supplied.values())
-        # Fill gaps in sign-in order while preserving explicit policy ordering.
-        for index, grant in enumerate(grants, start=len(first)):
-            if grant._predicate() not in supplied:
-                checks.insert(index, grant)
-        return checks
+        prefix = [supplied.pop(check._predicate(), check) for check in first]
+        explicit = {grant._predicate() for grant in grants} & supplied.keys()
+        while True:
+            # Rebuild from the source so each default keeps its sign-in position.
+            checks = [*prefix, *supplied.values()]
+            for index, grant in enumerate(grants, start=len(prefix)):
+                if grant._predicate() not in explicit:
+                    checks.insert(index, grant)
+            if not explicit:
+                return checks
+            # An inferred approval can make a later grant unreachable, or vice
+            # versa. Each retry removes at least one match from the source.
+            reachable = {check._predicate() for check, _ in _reachable_checks(checks)}
+            if explicit <= reachable:
+                return checks
+            explicit.intersection_update(reachable)
 
     @classmethod
     def _from_observation(cls, row):
@@ -719,6 +728,7 @@ def link_result(
         or not tested._supports_link(required, check_path=result.provider == "OpenAI")
         or (
             result.provider == "OpenAI"
+            and result.access_tier in _TIERS
             and not _matches_daybreak_tier(result.access_tier, tested)
         )
     ):

@@ -787,6 +787,86 @@ class AccessTests(unittest.TestCase):
                             "standard_safeguards",
                         )
 
+    def test_inferred_approval_can_make_an_explicit_grant_unreachable(self):
+        for product, tier, facts, excluded, fallback, expected in (
+            (
+                "Codex",
+                BLUE,
+                replace(WORKSPACE, user_tier="Standard"),
+                "Standard",
+                "unavailable",
+                "standard_safeguards",
+            ),
+            (
+                "Responses API",
+                RED,
+                replace(PROJECT, organization_approval=RED, project_tier="Standard"),
+                BLUE,
+                "standard_safeguards",
+                "unavailable",
+            ),
+        ):
+            (base,) = access.catalog(
+                provider="OpenAI",
+                product=product,
+                path=facts.path,
+                access_tier=tier,
+                model_version="GPT-6 Sol",
+            )
+            model, enabled, approval, *rest = base.requirements
+            grant = rest[-1]
+            stop = replace(approval, accepts=(excluded,), otherwise=fallback)
+            short = replace(base, requirements=(model, enabled, stop))
+            padded = replace(short, requirements=(*short.requirements, grant))
+            for value in ("Standard", None, tier):
+                tested = replace(facts, **{grant.condition: value})
+                with self.subTest(product=product, grant=value):
+                    self.assert_equivalent_rules(tested, short, padded)
+            row = only(access.compare(facts, rules=[padded]))
+            self.assertEqual(
+                (row["status"], row["reason"]), (expected, grant.condition)
+            )
+
+    def test_inferred_grant_can_make_the_approval_check_unreachable(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        model, enabled, approval, grant = base.requirements
+        retention = access.Requirement("retention", ("standard",), "unavailable")
+        stop = replace(grant, accepts=("Standard",), otherwise="unavailable")
+        short = replace(base, requirements=(model, enabled, retention, stop))
+        padded = replace(short, requirements=(*short.requirements, approval))
+        for workspace in ("Standard", BLUE):
+            facts = replace(
+                WORKSPACE,
+                workspace_approval=workspace,
+                user_tier="Standard",
+                retention="zdr_validated",
+            )
+            self.assert_equivalent_rules(facts, short, padded)
+            row = only(access.compare(facts, rules=[padded]))
+            self.assertEqual(row["status"], "standard_safeguards")
+
+    def test_project_minimums_can_make_two_source_checks_unreachable_in_turn(self):
+        (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
+        model, enabled, approval, named, grant = base.requirements
+        default = replace(named, accepts=(False,), otherwise="standard_safeguards")
+        unapproved = replace(approval, accepts=("Standard",))
+        # The minimum approval cuts off the final named-project check.
+        # Restoring that check in turn cuts off the supplied grant.
+        short = replace(base, requirements=(model, enabled, default, unapproved))
+        padded = replace(
+            base, requirements=(model, enabled, default, grant, unapproved, named)
+        )
+        for tier, expected in (
+            ("Standard", "unavailable"),
+            (None, "unknown"),
+            (BLUE, "standard_safeguards"),
+        ):
+            facts = replace(PROJECT, project_tier=tier)
+            self.assert_equivalent_rules(facts, short, padded)
+            report = access.compare(facts, rules=[short, padded])
+            (row,) = report["results"] + report["review"]
+            self.assertEqual(row["status"], expected)
+
     def test_source_agreement_uses_only_values_that_can_reach_each_check(self):
         for facts, filters in ((WORKSPACE, CODEX), (PROJECT, API)):
             (rule,) = access.catalog(
@@ -1251,6 +1331,53 @@ class MeasuredResultsTests(unittest.TestCase):
             ),
             run,
         )
+
+    def test_custom_openai_tiers_link_against_their_own_requirements(self):
+        for product, facts in (
+            ("Codex", PERSON),
+            ("Codex", WORKSPACE),
+            ("Codex", PROJECT),
+            ("Responses API", PROJECT),
+        ):
+            (base,) = access.catalog(
+                **dict(CODEX, product=product),
+                path=facts.path,
+                model_version=self.measured.model_version,
+            )
+            rule = replace(
+                base,
+                access_tier="Other tier",
+                source_url="https://example.org/policy",
+                program="other" if product == "Responses API" else None,
+            )
+            run = replace(self.measured, product=product, access_tier=rule.access_tier)
+            with self.subTest(product=product, path=facts.path):
+                linked = access.link_result(
+                    run, tested=facts, as_of=CHECKED, rules=[rule]
+                )
+                self.assertEqual(linked.access_rules_url, rule.source_url)
+                self.assertEqual(linked.tested, facts)
+                study = replace(self.study, results=(linked,))
+                (board,) = rates.leaderboards(evaluations=[study])
+                self.assertEqual(
+                    only(board, "ranked")["access_rules_url"], rule.source_url
+                )
+                self.assertEqual(
+                    rates.Evaluation.from_board(json.loads(json.dumps(board))), study
+                )
+                for check in rule.requirements:
+                    missing = replace(facts, **{check.condition: None})
+                    self.assertIs(
+                        access.link_result(
+                            run, tested=missing, as_of=CHECKED, rules=[rule]
+                        ),
+                        run,
+                    )
+                other = replace(rule, access_tier="Different tier")
+                self.assertIs(
+                    access.link_result(run, tested=facts, as_of=CHECKED, rules=[other]),
+                    run,
+                )
 
     def test_redundant_minimum_check_cannot_prevent_a_link(self):
         (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")

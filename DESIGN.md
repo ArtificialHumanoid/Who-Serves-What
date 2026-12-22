@@ -445,6 +445,13 @@ fail. A more permissive test still needs the minimum check. A rule
 that assigns standard safeguards after denying model access contains
 conflicting evidence and goes to review.
 
+Recheck the order after filling gaps. For example, a Blue workspace
+requires Blue or Red approval. If a source then tests for Standard
+approval, no request can reach a user grant check that follows it.
+Restore the minimum user grant check in its usual position. Repeat
+until every source check standing in for a minimum can still fail.
+Each repetition restores at least one minimum check.
+
 The source supplies any further model-specific checks. For a Blue user
 on Astra, check the surrounding approval again for Red. The user can
 keep Blue in a Red-approved workspace.
@@ -522,6 +529,12 @@ tier, safeguards, settings, and required conditions are known and agree.
 Require the fields in reachable checks from any agreeing source, the
 minimum checks for the selected path, and any additional settings
 the study identifies for comparison.
+
+Match the study's access tier to the rule by exact name. For OpenAI's
+Standard, Daybreak Blue, and Daybreak Red tiers, also verify the tier
+against the tested sign-in path. A custom tier can require a Blue
+grant without sharing its name. In that case use the rule's checks
+and verify the approval behind any reported grant.
 
 A Standard run requires evidence that Daybreak was off. The study can
 omit the grant unless a rule checks it. If a workspace rule checks
