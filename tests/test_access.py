@@ -716,6 +716,39 @@ class AccessTests(unittest.TestCase):
             )
             self.assertEqual(access.replay(json.loads(json.dumps(report))), report)
 
+    def test_a_broader_check_cannot_disagree_after_a_stricter_one(self):
+        (base,) = access.catalog(
+            **dict(CODEX, access_tier=RED), path="workspace", model_version="GPT-6 Sol"
+        )
+        red = replace(WORKSPACE, workspace_approval=RED, user_tier=RED)
+        for strict in base.requirements[-2:]:
+            wider = replace(strict, accepts=(BLUE, RED), otherwise="unknown")
+            other = replace(base, requirements=(*base.requirements, wider))
+            for value in (None, "Standard", BLUE, RED):
+                facts = replace(red, **{strict.condition: value})
+                expected = access.compare(facts, rules=[base])
+                for sources in ((base, other), (other, base)):
+                    with self.subTest(field=strict.condition, value=value):
+                        report = access.compare(facts, rules=sources)
+                        for section in ("results", "review"):
+                            self.assertEqual(report[section], expected[section])
+                        self.assertEqual(
+                            report["rules"],
+                            [
+                                only(access.compare(facts, rules=[r]), "rules")
+                                for r in sources
+                            ],
+                        )
+                        self.assertEqual(
+                            access.replay(json.loads(json.dumps(report))), report
+                        )
+            # Before the strict check, the wider check can still fail.
+            checks = list(base.requirements)
+            checks.insert(checks.index(strict), wider)
+            earlier = replace(base, requirements=checks)
+            conflict = access.compare(red, rules=[base, earlier])
+            self.assertEqual(only(conflict, "review")["reason"], "conflicting_rules")
+
     def test_a_denied_model_cannot_have_standard_safeguards(self):
         (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
         denied = replace(base.requirements[0], otherwise="standard_safeguards")
@@ -1201,6 +1234,64 @@ class MeasuredResultsTests(unittest.TestCase):
                 linked.additional_conditions,
                 ("named_project", "organization_approval", "project_tier"),
             )
+
+    def test_a_standard_fallback_needs_no_inferred_project_evidence(self):
+        run = replace(
+            self.measured, access_tier="Standard", safeguards="standard_safeguards"
+        )
+        (base,) = access.catalog(
+            **dict(CODEX, access_tier="Standard"),
+            path="workspace",
+            model_version=run.model_version,
+        )
+        grant = access.Requirement("project_tier", (BLUE, RED), run.safeguards)
+        rule = replace(base, requirements=(*base.requirements, grant))
+        off = access.Conditions(
+            path="workspace",
+            model_access=True,
+            request_enabled=False,
+            project_tier="Standard",
+        )
+        for approval in (None, "Standard", BLUE, RED):
+            for named in (None, False, True):
+                with self.subTest(approval=approval, named=named):
+                    facts = replace(
+                        off, organization_approval=approval, named_project=named
+                    )
+                    linked = access.link_result(
+                        run, tested=facts, as_of=CHECKED, rules=[rule]
+                    )
+                    self.assertEqual(linked.access_rules_url, base.source_url)
+                    self.assertEqual(linked.tested, facts)
+                    self.assertEqual(
+                        linked.additional_conditions,
+                        ("organization_approval", "project_tier"),
+                    )
+        for tier in (None, BLUE, RED):
+            facts = replace(off, project_tier=tier)
+            self.assertIs(
+                access.link_result(run, tested=facts, as_of=CHECKED, rules=[rule]), run
+            )
+
+    def test_agreeing_sources_keep_explicit_study_requirements_in_either_order(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        run = replace(self.measured, safeguards="standard_safeguards")
+        grant = access.Requirement("project_tier", (BLUE, RED), run.safeguards)
+        implicit = replace(base, requirements=(*base.requirements, grant))
+        named = access.Requirement("named_project", (True,), "unavailable")
+        explicit = replace(implicit, requirements=(*implicit.requirements, named))
+        facts = replace(WORKSPACE, project_tier="Standard")
+        for sources in ((implicit, explicit), (explicit, implicit)):
+            self.assertIs(
+                access.link_result(run, tested=facts, as_of=CHECKED, rules=sources), run
+            )
+            linked = access.link_result(
+                run,
+                tested=replace(facts, named_project=False),
+                as_of=CHECKED,
+                rules=sources,
+            )
+            self.assertEqual(linked.access_rules_url, base.source_url)
 
     def test_incomplete_rules_cannot_link_a_denied_or_unknown_run(self):
         for facts, product in (

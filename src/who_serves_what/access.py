@@ -151,15 +151,14 @@ class Requirement:
     def _predicate(self):
         return self.condition, self.accepts
 
-    def _passing(self, remaining):
-        """Restrict this condition to values that can pass the next check."""
+    def _narrow(self, remaining):
+        """Return the values still possible before and after this check."""
         values = remaining.get(self.condition, _DOMAINS[self.condition])
-        return tuple(value for value in values if value in self.accepts)
+        return values, tuple(value for value in values if value in self.accepts)
 
     def _can_fail(self, remaining):
-        return self._passing(remaining) != remaining.get(
-            self.condition, _DOMAINS[self.condition]
-        )
+        possible, passing = self._narrow(remaining)
+        return passing != possible
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -203,8 +202,8 @@ class Rule:
         ]
         return row
 
-    def _effective_requirements(self):
-        """Supply mandatory checks without changing the source observation."""
+    def _ordered_requirements(self):
+        """Order the source checks and supply the selected path's minimum checks."""
         # A test accepting every value cannot fail or require study evidence.
         # Only the first occurrence of any other test can reach its fallback.
         supplied = {}
@@ -225,7 +224,7 @@ class Rule:
         for index, grant in enumerate(grants, start=len(first)):
             if grant._predicate() not in supplied:
                 checks.insert(index, grant)
-        return _with_grant_prerequisites(checks)
+        return checks
 
     @classmethod
     def _from_observation(cls, row):
@@ -287,11 +286,17 @@ def _grant_prerequisites(remaining):
                 deferred.update(c.otherwise for c in checks if c._can_fail(remaining))
 
 
-def _with_grant_prerequisites(checks):
-    """Complete a partially stated sequence without reordering explicit checks."""
+def _effective_requirements(ordered):
+    """Keep reachable fallbacks and complete the shared grant prerequisites."""
     remaining = {}
-    for check in checks:
-        remaining[check.condition] = check._passing(remaining)
+    checks = []
+    for check in ordered:
+        # Once Red is required, a later Blue-or-Red check cannot fail.
+        possible, passing = check._narrow(remaining)
+        if passing == possible:
+            continue
+        remaining[check.condition] = passing
+        checks.append(check)
 
     # Fill gaps in a partially stated sequence, such as a named project
     # without its organization approval. A different fallback makes the
@@ -465,15 +470,20 @@ class _Decision:
 
 def _decide(evidence, conditions):
     policies = set()
+    required = set()
     for rule in evidence:
-        checks = rule._effective_requirements()
+        ordered = rule._ordered_requirements()
         if (
             not _present(rule.source_url)
             or rule.checked_on is None
             or rule.safeguards is None
-            or (not checks and rule.safeguards != _UNAVAILABLE)
+            or (not ordered and rule.safeguards != _UNAVAILABLE)
         ):
             return _Decision(_UNKNOWN, "missing_evidence")
+        # Keep each source's study requirements. Inferred prerequisites
+        # depend on which grants the study actually reports.
+        required.update(check.condition for check in ordered)
+        checks = _effective_requirements(ordered)
         policies.add((rule.program, rule.safeguards, checks, rule.reason))
     if len(policies) > 1:
         return _Decision(_UNKNOWN, "conflicting_rules")
@@ -481,7 +491,6 @@ def _decide(evidence, conditions):
     decision = _check_policy(evidence[0], checks)
     if decision is not None:
         return _Decision(*decision)
-    required = frozenset(check.condition for check in checks)
     paths = _grant_paths(required)
     outcome = _apply_checks(
         checks,
@@ -491,7 +500,7 @@ def _decide(evidence, conditions):
         grants=[path for path in paths if _GRANTS[path][1] in required],
         conflicting_grant=any(conditions._conflicting_grant(path) for path in paths),
     )
-    return _Decision(*outcome, required)
+    return _Decision(*outcome, frozenset(required))
 
 
 def _apply_checks(
@@ -506,8 +515,7 @@ def _apply_checks(
         actual = getattr(conditions, check.condition)
         if actual is None:
             # Only values that passed all earlier checks can reach this one.
-            possible = remaining.get(check.condition, _DOMAINS[check.condition])
-            passing = check._passing(remaining)
+            possible, passing = check._narrow(remaining)
             if not passing:
                 outcome = check.otherwise, check.condition
                 break

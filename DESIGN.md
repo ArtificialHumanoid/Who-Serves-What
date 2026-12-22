@@ -447,9 +447,13 @@ keep Blue in a Red-approved workspace.
 
 If a missing fact could change the outcome, return `unknown` in `review`.
 When successive checks use the same missing fact, only values that
-passed the earlier checks reach the next one. A check that accepts
-all remaining values cannot trigger its fallback. A check that
-rejects them all ends evaluation of that rule.
+passed the earlier checks reach the next one. A check that rejects
+them all ends evaluation of that rule. A check that accepts them
+all cannot trigger its fallback. For example, after a Red-only check,
+a Blue-or-Red check on the same field cannot fail. Keep both checks
+in the saved rule and ignore the second when comparing sources.
+In the reverse order, Standard fails the first check and Blue fails
+the second.
 
 For an unreported grant, check the prerequisites of each tier that
 could pass the rule. Suppose a workspace rule also requires a Blue
@@ -501,10 +505,20 @@ subsequent catalog updates.
 `access.link_result` connects a [measured outcome](#measured-outcomes)
 to one documented URL only if the tested provider, product, exact model,
 tier, safeguards, settings, and required conditions are known and agree.
+Require the fields checked explicitly by any agreeing source, the
+minimum checks for the selected path, and any additional settings
+the study identifies for comparison.
+
 A Standard run requires evidence that Daybreak was off. The study can
-omit the grant. If it reports a Blue or Red grant, verify that the
-workspace or organization approved at least that tier. A project grant
-also requires confirmation that the study used a [named project][daybreak-admin].
+omit the grant unless a rule checks it. If a workspace rule checks
+for a Blue or Red project grant and falls back to standard safeguards,
+a reported Standard project tier establishes that fallback. The study
+can omit organization approval and project type unless a source or
+the study explicitly requires them.
+
+If the study reports a Blue or Red grant, verify that the workspace
+or organization approved at least that tier. A project grant also
+requires confirmation that the study used a [named project][daybreak-admin].
 Leave the measurement unlinked if that evidence is missing or contradicts
 the grant, even when the safeguards are known.
 
