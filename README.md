@@ -488,6 +488,7 @@ from dataclasses import replace
 from who_serves_what import providers
 
 model = "Lab/Alpha-1"
+adapter = {"rank": 16, "targets": ("Attention",)}
 north = ("North", model, "serverless")
 south = ("South", model, "serverless")
 reports = {}
@@ -505,20 +506,22 @@ quote = providers.Price(
     input_rate="1.00", output_rate="5.00", per_tokens=1_000_000,
     adapter_charge="0.0001", currency="USD", settings=short.settings,
     source_url="https://example.org/quotes", source_date="2026-10-04",
+    **adapter,
 )
 timing = providers.Measurement(
     value=80, unit="ms", statistic="p50", workload=short,
     source_url="https://example.org/timings", source_date="2026-10-05",
+    **adapter,
 )
 speed = replace(timing, value=50, unit="tokens/s", statistic="mean")
 
 def compare(workload):
     return providers.compare(
-        model, deployment="serverless", rank=16, targets=["Attention"],
-        reports=reports, workload=workload,
+        model, deployment="serverless", reports=reports, workload=workload,
         prices={north: quote, south: replace(quote, input_rate=3, output_rate=1)},
         latency={north: timing, south: replace(timing, value=90)},
         throughput={north: speed, south: replace(speed, value=100)},
+        **adapter,
     )
 
 result = compare(short)
@@ -543,17 +546,22 @@ South generates more output tokens per second (100). Both timings stay
 ### Supply comparable evidence
 
 - Map each host name to its report, including hosts with only `review`
-  items. If a host uses a different ID for the exact release, pass
+  items. Any host named in a review item must match the report key.
+  If a host uses a different ID for the exact release, pass
   `base_ids={"Fireworks": "accounts/fireworks/models/qwen3p8-27b"}` for
   `Qwen/Qwen3.8-27B`. Key each price or measurement by
   `(host, base_id, deployment)` with the host's ID.
+- Give `compare`, `Price`, and `Measurement` the LoRA `rank` and `targets`
+  that apply to each. Supply at least one target. Use a tuple or list
+  when reusing targets across calls. A different rank or target set
+  leaves that metric `unranked` with reason `different_adapter`.
 - Check `eligible`, `excluded`, and `review` before comparing scores. An
   out-of-range rank or a blocked or ignored required target excludes an
   offer. Unknown rank limits, missing target support, and unresolved
   collector findings require review. See the returned `reason` and
   check `report_metadata` for each collector's sources and check time.
 - Specify input and output token counts for one request. Use the same
-  `settings` string for comparable conditions such as the region, adapter,
+  `settings` string for comparable conditions such as the region, adapter version,
   and cache state. Performance measurements must also match both token
   counts and `concurrency` (default 1).
 - Supply a `Price` for the applicable billing tier. Include per-token

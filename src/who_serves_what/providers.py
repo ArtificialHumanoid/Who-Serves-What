@@ -1,9 +1,11 @@
 """Compare compatible LoRA inference offers using supplied reports and evidence."""
 
 import re
+from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 from fractions import Fraction
+from functools import partial
 
 from ._benchmarks import _DECIMAL, _native_fraction
 from .rankings import _bounds, _display_score, _rank_ranges, _reported_value
@@ -15,6 +17,16 @@ _Number = int | Fraction | str
 
 def _present(value):
     return isinstance(value, str) and bool(value.strip())
+
+
+def _validate_adapter(rank, targets):
+    """Check the rank and freeze the nonempty target set in a stable order."""
+    if type(rank) is not int or rank < 1:
+        raise ValueError("Use a positive integer for the adapter rank")
+    names = (targets,) if isinstance(targets, str) else tuple(targets)
+    if not names or not all(_present(name) for name in names):
+        raise ValueError("Specify at least one target and use nonempty target names")
+    return tuple(sorted(set(names)))
 
 
 def _number(value):
@@ -51,7 +63,26 @@ class Workload:
 
 
 @dataclass(frozen=True, kw_only=True)
-class Price:
+class _Evidence:
+    """Record which adapter configuration a source describes."""
+
+    rank: int
+    targets: Iterable[str]
+    source_url: str | None
+    source_date: str | None
+
+    def __post_init__(self):
+        targets = _validate_adapter(self.rank, self.targets)
+        object.__setattr__(self, "targets", targets)
+
+    def _observation(self):
+        values = asdict(self)
+        values["targets"] = list(self.targets)
+        return {k: _reported_value(v) for k, v in values.items()}
+
+
+@dataclass(frozen=True, kw_only=True)
+class Price(_Evidence):
     """Exact token rates and an explicit per-request adapter charge in one currency."""
 
     input_rate: _Number | None
@@ -60,10 +91,9 @@ class Price:
     adapter_charge: _Number | None
     currency: str
     settings: str
-    source_url: str | None
-    source_date: str | None
 
     def __post_init__(self):
+        super().__post_init__()
         if self.per_tokens is not None and (
             type(self.per_tokens) is not int or self.per_tokens < 1
         ):
@@ -73,17 +103,16 @@ class Price:
 
 
 @dataclass(frozen=True, kw_only=True)
-class Measurement:
+class Measurement(_Evidence):
     """A timing or generation rate. A decimal string denotes a rounded reading."""
 
     value: _Number | None
     workload: Workload
     unit: str
     statistic: str
-    source_url: str | None
-    source_date: str | None
 
     def __post_init__(self):
+        super().__post_init__()
         object.__setattr__(self, "value", _number(self.value))
 
 
@@ -132,11 +161,12 @@ def _select(reports, model_version, base_ids, deployment, rank, targets):
                 groups["excluded"].append(dict(offer, reason="different_deployment"))
             elif offer not in matches:
                 matches.append(offer)
-        pending = [
-            dict(item, host=host)
-            for item in report.get("review", ())
-            if item["base_id"] == base and item["deployment"] == deployment
-        ]
+        pending = []
+        for item in report.get("review", ()):
+            if item.get("host", host) != host:
+                raise ValueError("Report key must match the review item's host")
+            if item["base_id"] == base and item["deployment"] == deployment:
+                pending.append(dict(item, host=host))
         if pending:
             groups["review"].extend(pending)
         elif len(matches) > 1:
@@ -195,7 +225,7 @@ def _performance(row, reading, workload, unit, statistic):
     row["score_bounds"] = max(low, Fraction(0)), high
 
 
-def _board(offers, workload, records, unit, *, statistic=None, higher=False):
+def _board(offers, workload, adapter, records, unit, *, statistic=None, higher=False):
     """Join evidence on the full route and rank only like-for-like observations."""
     expected = Price if statistic is None else Measurement
     candidates, unranked = [], []
@@ -216,8 +246,10 @@ def _board(offers, workload, records, unit, *, statistic=None, higher=False):
         elif not isinstance(record, expected):
             raise TypeError(f"Expected {expected.__name__} for {key}")
         else:
-            row["evidence"] = {k: _reported_value(v) for k, v in asdict(record).items()}
-            if not _present(record.source_date) or not _present(record.source_url):
+            row["evidence"] = record._observation()
+            if (record.rank, record.targets) != adapter:
+                reason = "different_adapter"
+            elif not _present(record.source_date) or not _present(record.source_url):
                 reason = "missing_source"
             elif expected is Price:
                 reason = _cost(row, record, workload, unit)
@@ -266,6 +298,9 @@ def compare(
     time to first token (Measurement in ms), and generation throughput
     (Measurement in tokens/s) by (host, base_id, deployment).
 
+    Supply the LoRA rank and at least one target on both the request and
+    each record. Target order and duplicate names do not affect matching.
+
     The JSON-compatible result separates incompatible and unresolved offers
     from the ranked and unranked rows for each metric.
     """
@@ -273,13 +308,7 @@ def compare(
         raise ValueError(
             "Specify an exact version and serverless or dedicated deployment"
         )
-    if type(rank) is not int or rank < 1:
-        raise ValueError("Use a positive integer for the adapter rank")
-    if isinstance(targets, str):
-        targets = [targets]
-    targets = list(dict.fromkeys(targets))
-    if not all(_present(t) for t in targets):
-        raise ValueError("Use nonempty target names")
+    targets = _validate_adapter(rank, targets)
     if not isinstance(workload, Workload):
         raise TypeError("Supply a Workload")
     if not all(
@@ -288,24 +317,17 @@ def compare(
         raise ValueError("Specify the currency and statistics to compare")
 
     groups = _select(reports, model_version, base_ids or {}, deployment, rank, targets)
-    offers = groups["eligible"]
+    board = partial(_board, groups["eligible"], workload, (rank, targets))
     return {
         "model_version": model_version,
         "deployment": deployment,
         "rank": rank,
-        "targets": targets,
+        "targets": list(targets),
         "workload": asdict(workload),
         **groups,
-        "cost": _board(offers, workload, prices or {}, currency),
-        "latency": _board(
-            offers, workload, latency or {}, "ms", statistic=latency_statistic
-        ),
-        "throughput": _board(
-            offers,
-            workload,
-            throughput or {},
-            "tokens/s",
-            statistic=throughput_statistic,
-            higher=True,
+        "cost": board(prices or {}, currency),
+        "latency": board(latency or {}, "ms", statistic=latency_statistic),
+        "throughput": board(
+            throughput or {}, "tokens/s", statistic=throughput_statistic, higher=True
         ),
     }

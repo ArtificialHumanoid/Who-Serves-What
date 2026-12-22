@@ -15,6 +15,8 @@ SETTINGS = "US East, warm adapter, uncached input"
 LOAD = Workload(900, 100, settings=SETTINGS)
 SOURCE = {"source_date": "2026-10-04", "source_url": "https://example.org/prices"}
 QUOTE = Price(
+    rank=16,
+    targets=("Attention",),
     input_rate="1.00",
     output_rate="5.00",
     per_tokens=1000,
@@ -24,6 +26,8 @@ QUOTE = Price(
     **SOURCE,
 )
 TTFT = Measurement(
+    rank=16,
+    targets=("Attention",),
     value=80,
     workload=LOAD,
     statistic="p50",
@@ -78,6 +82,105 @@ def reasons(rows):
 
 
 class ProviderTests(unittest.TestCase):
+    def test_target_order_and_repetition_do_not_change_the_adapter(self):
+        targets = ["Experts", "Attention", "Experts"]
+        quote = replace(QUOTE, targets=iter(targets))
+        timing = replace(TTFT, targets=targets)
+        targets.clear()
+        result = compare(
+            reports={
+                "A": report(
+                    "A", targets={"Attention": "supported", "Experts": "supported"}
+                )
+            },
+            targets=["Attention", "Experts"],
+            prices={key("A"): quote},
+            latency={key("A"): timing},
+        )
+        for metric in ("cost", "latency"):
+            self.assertEqual(order(result[metric]), [("A", 1)])
+            self.assertEqual(
+                result[metric]["ranked"][0]["evidence"]["targets"], result["targets"]
+            )
+        self.assertEqual(json.loads(json.dumps(result)), result)
+
+    def test_evidence_requires_a_positive_rank_and_at_least_one_named_target(self):
+        for record in (QUOTE, TTFT):
+            for change in (
+                {"rank": 0},
+                {"rank": True},
+                {"targets": []},
+                {"targets": [" "]},
+                {"targets": [None]},
+            ):
+                with (
+                    self.subTest(record=type(record).__name__, change=change),
+                    self.assertRaises(ValueError),
+                ):
+                    replace(record, **change)
+
+    def test_empty_or_exhausted_targets_cannot_bypass_a_blocked_target(self):
+        reports = {"A": report("A", targets={"Experts": "blocked"})}
+        targets = iter(["Experts"])
+        first = compare(reports=reports, targets=targets)
+        self.assertEqual(reasons(first["excluded"]), {"A": "blocked_target"})
+        for empty in (targets, [], (), "", ["  "]):
+            with self.subTest(targets=empty), self.assertRaises(ValueError):
+                compare(
+                    reports=reports,
+                    targets=empty,
+                    workload=replace(LOAD, input_tokens=100),
+                )
+
+    def test_review_hosts_must_agree_with_the_report_before_filtering(self):
+        entry = {
+            "base_id": MODEL,
+            "deployment": "serverless",
+            "reason": "api_disagrees",
+        }
+        data = {"offerings": [], "review": [entry]}
+        for item in (entry, dict(entry, host="A")):
+            result = compare(reports={"A": dict(data, review=[item])})
+            self.assertEqual(result["review"], [dict(entry, host="A")])
+        self.assertNotIn("host", entry)
+        for deployment in ("serverless", "dedicated"):
+            data["review"] = [dict(entry, host="B", deployment=deployment)]
+            with (
+                self.subTest(deployment=deployment),
+                self.assertRaisesRegex(ValueError, "host"),
+            ):
+                compare(reports={"A": data})
+
+    def test_compatible_offers_cannot_reuse_evidence_for_another_adapter(self):
+        supported = {"Attention": "supported", "Experts": "supported"}
+        reports = {host: report(host, targets=supported) for host in ("A", "B")}
+        for change in (
+            {"rank": 4},
+            {"targets": ["Experts"]},
+            {"targets": ["Attention", "Experts"]},
+        ):
+            with self.subTest(change=change):
+                result = compare(
+                    reports=reports,
+                    prices={key("A"): QUOTE, key("B"): replace(QUOTE, **change)},
+                    latency={key("A"): replace(TTFT, **change), key("B"): TTFT},
+                    throughput={key("A"): SPEED, key("B"): replace(SPEED, **change)},
+                    **change,
+                )
+                self.assertEqual(len(result["eligible"]), 2)
+                for metric, winner in (
+                    ("cost", "B"),
+                    ("latency", "A"),
+                    ("throughput", "B"),
+                ):
+                    self.assertEqual(order(result[metric]), [(winner, 1)])
+                    (other,) = result[metric]["unranked"]
+                    self.assertEqual(other["reason"], "different_adapter")
+                    self.assertEqual(other["evidence"]["rank"], 16)
+                    self.assertEqual(other["evidence"]["targets"], ["Attention"])
+                    self.assertIsNone(other["score"])
+                self.assertEqual(json.loads(json.dumps(result)), result)
+
     def test_snapshot_keeps_collector_and_metric_sources_separate(self):
         data = report("A")
         result = compare(reports={"A": data}, prices={key("A"): QUOTE})

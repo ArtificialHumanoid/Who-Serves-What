@@ -462,8 +462,9 @@ measurement. The comparison makes no inference requests.
 ### Eligibility
 
 A collector can return a review item without a host name, even when
-the report contains no offerings. The caller keys each report by host
-so that such items can still be attributed. Match the requested version
+the report contains no offerings. A review item inherits the report key
+only when it omits the host. A conflicting host on any offering or review
+item raises `ValueError` before filtering. Match the requested version
 literally or use the single ID supplied for that host in `base_ids`.
 Display names cannot establish a match. Keep serverless and dedicated
 deployments separate even when a provider uses the same ID for both.
@@ -478,6 +479,18 @@ missing lower bound, for example, still permits rejecting a rank over
 its documented maximum. A rank within that maximum needs confirmation.
 
 ### Cost and performance
+
+Every quote and measurement records the adapter rank and target names
+from its source. The request and each record require a positive rank and
+at least one target. Empty collections and exhausted iterators raise
+`ValueError`. Target names are case-sensitive. Sorting the distinct
+names makes order and repetition immaterial.
+
+An eligible host may have measured a different adapter configuration.
+For example, a rank-4 latency measurement cannot establish rank-16
+latency even if the host accepts both. Keep the original evidence on
+the unranked row with reason `different_adapter`. A matching quote for
+the same host can still establish cost.
 
 For a quote in the selected currency and settings, compute the cost of
 one request as
