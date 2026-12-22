@@ -387,6 +387,82 @@ class AccessTests(unittest.TestCase):
                         saved = json.loads(json.dumps(report))
                         self.assertEqual(access.replay(saved), report)
 
+    def test_explicit_fallback_survives_mandatory_checks_and_replay(self):
+        for facts, filters, field, denied in (
+            (PERSON, CODEX, "individual_approved", False),
+            (WORKSPACE, CODEX, "user_tier", "Standard"),
+            (PROJECT, API, "project_tier", "Standard"),
+            (PROJECT, API, "named_project", False),
+            (PROJECT, API, "request_enabled", False),
+            (WORKSPACE, CODEX, "model_access", False),
+        ):
+            (base,) = access.catalog(
+                **filters, path=facts.path, model_version="GPT-6 Sol"
+            )
+            tested = replace(facts, **{field: denied})
+            for fallback in ("unknown", "unavailable"):
+                with self.subTest(field=field, fallback=fallback):
+                    rule = replace(
+                        base,
+                        requirements=tuple(
+                            replace(c, otherwise=fallback)
+                            if c.condition == field
+                            else c
+                            for c in base.requirements
+                        ),
+                    )
+                    report = access.compare(tested, rules=[rule])
+                    (row,) = report["results"] + report["review"]
+                    self.assertEqual(bool(report["review"]), fallback == "unknown")
+                    self.assertEqual((row["status"], row["reason"]), (fallback, field))
+                    saved = json.loads(json.dumps(report))
+                    self.assertEqual(access.replay(saved), report)
+                    self.assertEqual(
+                        only(access.compare(facts, rules=[rule]))["status"],
+                        base.safeguards,
+                    )
+
+    def test_fallback_disagreements_and_weaker_grants_still_need_checks(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        grant = base.requirements[-1]
+        explicit = replace(grant, otherwise="unknown")
+        rule = replace(base, requirements=(*base.requirements[:-1], explicit))
+        denied = replace(WORKSPACE, user_tier="Standard")
+        for sources in ((base, rule), (rule, base)):
+            report = access.compare(denied, rules=sources)
+            self.assertEqual(only(report, "review")["reason"], "conflicting_rules")
+        weaker = replace(explicit, accepts=("Standard", BLUE, RED))
+        partial = replace(rule, requirements=(weaker,))
+        self.assertEqual(
+            only(access.compare(denied, rules=[partial]))["status"],
+            "standard_safeguards",
+        )
+
+    def test_repeating_a_grant_check_preserves_its_first_fallback(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        grant = base.requirements[-1]
+        explicit = replace(grant, otherwise="unknown")
+        denied = replace(WORKSPACE, user_tier="Standard")
+        for first, last in ((grant, explicit), (explicit, grant)):
+            rule = replace(base, requirements=(*base.requirements[:-1], first))
+            repeated = replace(rule, requirements=(*rule.requirements, last))
+            report = access.compare(denied, rules=[rule, repeated])
+            (row,) = report["results"] + report["review"]
+            self.assertEqual(
+                (row["status"], row["reason"]), (first.otherwise, "user_tier")
+            )
+            self.assertEqual(access.replay(json.loads(json.dumps(report))), report)
+
+    def test_a_denied_model_cannot_have_standard_safeguards(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        denied = replace(base.requirements[0], otherwise="standard_safeguards")
+        rule = replace(base, requirements=(denied, *base.requirements[1:]))
+        for value in (False, None):
+            facts = replace(WORKSPACE, model_access=value, request_enabled=False)
+            report = access.compare(facts, rules=[rule])
+            self.assertFalse(report["results"])
+            self.assertEqual(only(report, "review")["reason"], "conflicting_rules")
+
     def test_only_the_order_of_checks_matters(self):
         (rule,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
         checks = list(rule.requirements)
@@ -515,6 +591,29 @@ class AccessTests(unittest.TestCase):
             (baseline["program"], baseline["status"]),
             ("standard", "standard_safeguards"),
         )
+
+    def test_program_validation_is_specific_to_supported_products_and_tiers(self):
+        (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
+        unavailable = replace(
+            base,
+            program=None,
+            requirements=(),
+            safeguards="unavailable",
+            reason="not_offered",
+        )
+        for rule in (
+            unavailable,
+            replace(base, product="Other API", program="other"),
+            replace(base, provider="Example", program="other"),
+            replace(base, access_tier="Other tier", program="other"),
+        ):
+            with self.subTest(rule=rule):
+                report = access.compare(PROJECT, rules=[rule])
+                row = only(report)
+                self.assertEqual(
+                    (row["status"], row["reason"]), (rule.safeguards, rule.reason)
+                )
+                self.assertEqual(access.replay(json.loads(json.dumps(report))), report)
 
     def test_missing_sources_and_conflicts_are_replayable(self):
         (rule,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
@@ -715,6 +814,46 @@ class MeasuredResultsTests(unittest.TestCase):
             run,
         )
 
+    def test_inconsistent_tier_or_program_cannot_validate_a_measurement(self):
+        reduced = {"safeguards": "reduced_refusals"}
+        red = replace(PROJECT, organization_approval=RED, project_tier=RED)
+        for facts, tier, changes in (
+            (WORKSPACE, "Standard", reduced),
+            (PERSON, "Standard", reduced),
+            (PROJECT, "Standard", reduced),
+            (PROJECT, "Standard", {"program": "daybreak_blue"}),
+            (PROJECT, BLUE, {"program": "standard"}),
+            (red, RED, {"program": "standard"}),
+            (PROJECT, BLUE, {"program": None}),
+            (red, RED, {"program": " "}),
+            (WORKSPACE, BLUE, {"program": "daybreak_blue"}),
+        ):
+            product = "Responses API" if facts.path == "project" else "Codex"
+            (base,) = access.catalog(
+                **dict(CODEX, product=product, access_tier=tier),
+                path=facts.path,
+                model_version=self.measured.model_version,
+            )
+            rule = replace(base, **changes)
+            tested = replace(facts, request_enabled=tier != "Standard")
+            run = replace(
+                self.measured,
+                product=product,
+                access_tier=tier,
+                safeguards=rule.safeguards,
+            )
+            with self.subTest(rule=rule):
+                report = access.compare(tested, rules=[rule])
+                self.assertFalse(report["results"])
+                incomplete = "program" in changes and not (rule.program or "").strip()
+                reason = "missing_evidence" if incomplete else "conflicting_rules"
+                self.assertEqual(only(report, "review")["reason"], reason)
+                self.assertEqual(access.replay(json.loads(json.dumps(report))), report)
+                self.assertIs(
+                    access.link_result(run, tested=tested, as_of=CHECKED, rules=[rule]),
+                    run,
+                )
+
     def test_linking_requires_an_allowed_path_and_one_agreeing_source(self):
         (rule,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
         partial = replace(rule, requirements=rule.requirements[2:])
@@ -899,6 +1038,44 @@ class MeasuredResultsTests(unittest.TestCase):
                             ["ambiguous_rate"] * 2,
                         )
                     self.assertIsNone(ranked[-1]["additional_conditions"])
+                    saved = json.loads(json.dumps(board, allow_nan=False))
+                    replay = rates.Evaluation.from_board(saved)
+                    self.assertEqual(replay, study)
+                    self.assertEqual(rates.leaderboards(evaluations=[replay]), [board])
+
+    def test_missing_rate_preserves_the_fields_used_for_grouping(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        retention = access.Requirement(
+            "retention", ("standard", "zdr_validated"), "unknown"
+        )
+        rule = replace(base, requirements=(*base.requirements, retention))
+        first = replace(self.measured, tested=replace(WORKSPACE, retention="standard"))
+        missing = access.link_result(
+            replace(first, numerator=None),
+            tested=first.tested,
+            as_of=CHECKED,
+            rules=[rule],
+        )
+        self.assertEqual(missing.additional_conditions, ("retention",))
+        for count in (3, 7):
+            second = replace(
+                first,
+                numerator=count,
+                tested=replace(WORKSPACE, retention="zdr_validated"),
+            )
+            for rows in permutations((first, second, missing)):
+                with self.subTest(count=count, rows=rows):
+                    study = replace(self.study, source_date=CHECKED, results=rows)
+                    (board,) = rates.leaderboards(evaluations=[study])
+                    self.assertEqual(
+                        [r["rate"] for r in board["ranked"]], [30, 10 * count]
+                    )
+                    (unranked,) = board["unranked"]
+                    self.assertEqual(unranked["reason"], "missing_rate")
+                    self.assertEqual(unranked["access_rules_url"], rule.source_url)
+                    for row in board["ranked"]:
+                        self.assertEqual(row["additional_conditions"], ["retention"])
+                        self.assertIsNone(row["access_rules_url"])
                     saved = json.loads(json.dumps(board, allow_nan=False))
                     replay = rates.Evaluation.from_board(saved)
                     self.assertEqual(replay, study)

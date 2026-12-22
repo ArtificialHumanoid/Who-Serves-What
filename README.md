@@ -450,10 +450,11 @@ The bundled project rules ignore individual approval. If a custom
 rule checks another condition, such as retention for a workspace,
 `access.link_result` records its name in `result.additional_conditions`.
 The leaderboard then compares retention across all otherwise matching
-measurements, even if only one source names it. A measurement and its
-linked copy share a row. Different retention settings keep separate
-rows. The board's `observations` keep each source's facts and extra
-field names for `rates.Evaluation.from_board`.
+measurements. Even a source with a missing rate can identify retention
+as relevant. Its own row stays unranked. A measurement and its linked
+copy share a row. Different retention settings keep separate rows.
+The board's `observations` keep each source's facts and extra field
+names for `rates.Evaluation.from_board`.
 
 ## Find hosts for your adapter
 

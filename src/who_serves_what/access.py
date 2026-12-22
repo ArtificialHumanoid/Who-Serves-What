@@ -125,6 +125,9 @@ class Requirement:
         # Membership is unordered. Use the field's domain order for stable replay.
         object.__setattr__(self, "accepts", tuple(v for v in valid if v in values))
 
+    def _predicate(self):
+        return self.condition, self.accepts
+
 
 @dataclass(frozen=True, kw_only=True)
 class Rule:
@@ -176,10 +179,15 @@ class Rule:
         if self.provider == "OpenAI" and self.access_tier in (_BLUE, _RED):
             first += (_REQUEST_ENABLED,)
             grants = _daybreak_grants(self.path, self.access_tier)
-        checks = list(dict.fromkeys((*first, *self.requirements)))
+        # Only the first occurrence of a test can reach its fallback.
+        supplied = {}
+        for check in self.requirements:
+            supplied.setdefault(check._predicate(), check)
+        checks = [supplied.pop(check._predicate(), check) for check in first]
+        checks.extend(supplied.values())
         # Fill gaps in sign-in order while preserving explicit policy ordering.
         for index, grant in enumerate(grants, start=len(first)):
-            if grant not in checks:
+            if grant._predicate() not in supplied:
                 checks.insert(index, grant)
         return tuple(checks)
 
@@ -240,6 +248,12 @@ def _daybreak(product, path, tier, needs_red, check_retention):
     return checks, _REDUCED, "requirements_met"
 
 
+def _openai_program(product, tier):
+    if product == "Responses API":
+        return "standard" if tier == "Standard" else "daybreak_blue"
+    return None
+
+
 def _openai(checked_on, models, tiers, references):
     for model, needs_red, check_retention in models:
         for product in ("Codex", "Responses API"):
@@ -256,9 +270,7 @@ def _openai(checked_on, models, tiers, references):
                         product=product,
                         access_tier=tier,
                         path=path,
-                        program=("standard" if tier == "Standard" else "daybreak_blue")
-                        if api
-                        else None,
+                        program=_openai_program(product, tier),
                         safeguards=safeguards,
                         requirements=checks,
                         reason=reason,
@@ -340,6 +352,27 @@ def catalog(
     )
 
 
+def _check_policy(rule, checks):
+    """Resolve unsupported paths and contradictory evidence before applying a rule."""
+    # Model access is the first check of every conditional rule.
+    if checks and checks[0].otherwise == _STANDARD:
+        return _UNKNOWN, "conflicting_rules"
+    if rule.provider != "OpenAI" or rule.access_tier not in _TIERS:
+        return None
+    exclusion = _unsupported_path(rule.product, rule.path, rule.access_tier)
+    if exclusion:
+        return _UNAVAILABLE, exclusion
+    if rule.access_tier == "Standard" and rule.safeguards == _REDUCED:
+        return _UNKNOWN, "conflicting_rules"
+    if checks and rule.product in ("Codex", "Responses API"):
+        program = _openai_program(rule.product, rule.access_tier)
+        if program is not None and not _present(rule.program):
+            return _UNKNOWN, "missing_evidence"
+        if rule.program != program:
+            return _UNKNOWN, "conflicting_rules"
+    return None
+
+
 def _decide(evidence, conditions):
     if any(
         not _present(r.source_url)
@@ -355,12 +388,10 @@ def _decide(evidence, conditions):
     }
     if len(policies) > 1:
         return _UNKNOWN, "conflicting_rules"
-    rule = evidence[0]
-    if rule.provider == "OpenAI" and rule.access_tier in _TIERS:
-        exclusion = _unsupported_path(rule.product, rule.path, rule.access_tier)
-        if exclusion:
-            return _UNAVAILABLE, exclusion
     _, status, checks, reason = policies.pop()
+    decision = _check_policy(evidence[0], checks)
+    if decision is not None:
+        return decision
     missing = []
     remaining = {}
     for check in checks:

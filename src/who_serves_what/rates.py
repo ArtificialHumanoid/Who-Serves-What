@@ -285,6 +285,8 @@ def _group_measurements(observations):
     # Keep source order for ties and leave each original observation intact.
     groups = defaultdict(list)
     for key, row in observations:
+        if "reason" in row:
+            continue
         names = sorted(additional[key])
         values = tuple(row["tested"][name] for name in names)
         row["additional_conditions"] = names or None
@@ -309,8 +311,8 @@ def _board(task, evaluation, results):
             row["reason"] = "empty_population"
         elif result.rate is None and result.numerator is None:
             row["reason"] = "missing_rate"
-        else:
-            observations.append((result._configuration(), row))
+        # A report can identify relevant settings even when it supplies no rate.
+        observations.append((result._configuration(), row))
 
     candidates = []
     for measurements in _group_measurements(observations):

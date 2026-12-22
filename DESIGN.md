@@ -389,6 +389,13 @@ send the same value for GPT-6 Sol and Astra and receive different
 treatment. For Codex, `program` is unset. The caller supplies the
 effective request state for the selected client.
 
+For the OpenAI tiers covered here, a conditional Responses API rule
+must name the program for its tier. The Standard tier uses `standard`.
+Blue and Red use `daybreak_blue`. A missing API program needs review.
+A program that conflicts with the product or tier also needs review,
+as does a Standard rule claiming reduced refusals. These rules cannot
+validate a measurement.
+
 Each `Requirement` names a condition, its accepted values, and the
 outcome if it fails. Apply the requirements in order. Reordering or
 repeating values within one requirement leaves its meaning unchanged.
@@ -404,6 +411,14 @@ Apply the same minimum checks to a supplied rule, even if it omits
 one of them. The Responses API requires a project, and an individual
 sign-in cannot qualify for Red. A rule with no checks needs review
 unless it declares the configuration unavailable.
+
+Match a required check by its condition and accepted values. If the
+source supplies that check, keep its explicit outcome on failure.
+For example, a source can leave the outcome of a failed user tier
+check unknown. Only the first occurrence of an identical test can
+fail. A more permissive test still needs the minimum check. A rule
+that assigns standard safeguards after denying model access contains
+conflicting evidence and goes to review.
 
 The source supplies any further model-specific checks. For a Blue user
 on Astra, check the surrounding approval again for Red. The user can
@@ -464,9 +479,11 @@ save the names of these fields in `additional_conditions`. The values
 stay in `tested`. For measurements that otherwise describe the same
 configuration, compare the union of the fields named by those
 measurements. For example, if one source requires workspace retention,
-use each observation's retention setting. A known setting and an
-unknown setting remain distinct. A measurement and its linked copy
-with identical settings share one row.
+use each observation's retention setting. A source can identify
+retention as relevant even when it omits the rate. Its row remains
+unranked and contributes no count or rate to the comparison.
+A known setting and an unknown setting remain distinct. A measurement
+and its linked copy with identical settings share one row.
 
 The board keeps each source observation's original field names and
 values for replay. Multiple source URLs can still describe the same
