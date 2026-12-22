@@ -392,8 +392,10 @@ effective request state for the selected client.
 Each `Requirement` names a condition, its accepted values, and the
 outcome if it fails. Apply the requirements in order. Reordering or
 repeating values within one requirement leaves its meaning unchanged.
-Check model access first. On an available general-purpose model,
-turning Daybreak off yields standard safeguards. With Daybreak on,
+Check model access first. For OpenAI's Blue and Red tiers, check
+request activation next. These checks apply even if a supplied rule
+omits them. On an available general-purpose model, turning Daybreak
+off yields standard safeguards. With Daybreak on,
 a workspace user needs the appropriate grant, and a project needs its
 own enablement in an approved organization. Individual approval applies
 only to the approved ChatGPT sign-in. For a Blue user on Astra, check
@@ -401,8 +403,11 @@ the surrounding approval again for Red. The user can keep Blue in a
 Red-approved workspace.
 
 If a missing fact could change the outcome, return `unknown` in `review`.
-If a requirement accepts every possible value, its fallback cannot
-apply even when the value is missing.
+When successive checks use the same missing fact, only values that
+passed the earlier checks reach the next one. A check that accepts
+all remaining values cannot trigger its fallback. A check that
+rejects them all ends evaluation of that rule.
+
 For an individual who can use GPT-6 Astra, standard safeguards apply
 whether Blue is on or off. The comparison can establish this outcome
 even if the study omits the setting. Likewise, a default project cannot
@@ -441,9 +446,16 @@ The caller supplies the conditions from the study. Each linked
 Grouping uses the sign-in path, model access, and request state,
 plus the approval and settings for that path. For instance, project
 access depends on organization approval, project type, project tier,
-and retention. Personal and workspace permissions cannot split those
-measurements into separate ranks. Multiple source URLs can still
-describe the same configuration. Save the dated report alongside
+and retention. The bundled project rules ignore personal and workspace
+permissions.
+
+Custom rules can add conditions to a path. When linking a result,
+save the names of these fields in `additional_conditions`. The values
+stay in `tested`. For example, a workspace rule that checks retention
+distinguishes two otherwise identical runs with different retention
+settings. A saved board preserves that distinction without consulting
+the current catalog. Multiple source URLs can still describe the
+same configuration. Save the dated report alongside
 the measurement to preserve the policy behind a live link.
 The bundled XSTest observations lack these access details and remain
 unlinked.

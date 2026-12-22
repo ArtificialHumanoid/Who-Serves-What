@@ -24,8 +24,13 @@ _BLUE = "Daybreak Blue"
 _RED = "Daybreak Red"
 _TIERS = ("Standard", _BLUE, _RED)
 _AUTHORITIES = {"workspace": "workspace_approval", "project": "organization_approval"}
-_PATHS = ("individual", *_AUTHORITIES)
 _GRANTS = {"workspace_approval": "user_tier", "organization_approval": "project_tier"}
+_PATH_FIELDS = {
+    "individual": ("individual_approved",),
+    "workspace": ("workspace_approval", "user_tier"),
+    "project": ("organization_approval", "named_project", "project_tier", "retention"),
+}
+_PATHS = tuple(_PATH_FIELDS)
 _VALUES = {
     **dict.fromkeys((*_GRANTS, *_GRANTS.values()), _TIERS),
     "retention": ("standard", "zdr_validated", "zdr_unvalidated"),
@@ -68,20 +73,18 @@ class Conditions:
             elif type(value) is not bool:
                 raise ValueError(f"Use True, False, or None for {key}")
 
-    def _configuration(self):
-        """Identify a run by the facts applicable to its sign-in path."""
-        common = (self.path, self.model_access, self.request_enabled)
-        if self.path == "individual":
-            return (*common, self.individual_approved)
-        if self.path == "workspace":
-            return (*common, self.workspace_approval, self.user_tier)
-        return (
-            *common,
-            self.organization_approval,
-            self.named_project,
-            self.project_tier,
-            self.retention,
-        )
+    def _path_fields(self):
+        return ("model_access", "request_enabled", *_PATH_FIELDS[self.path])
+
+    def _additional_fields(self, names):
+        if any(not isinstance(name, str) or name not in _DOMAINS for name in names):
+            raise ValueError("Unknown additional condition")
+        return tuple(sorted(set(names).difference(self._path_fields()))) or None
+
+    def _configuration(self, additional=()):
+        """Include any facts the study's rule requires beyond the usual path."""
+        names = (*self._path_fields(), *additional)
+        return self.path, tuple((name, getattr(self, name)) for name in names)
 
     def _conflicting_grant(self, authority):
         approval = getattr(self, authority)
@@ -174,6 +177,8 @@ _TABLE = "https://help.openai.com/en/articles/20001258-openai-daybreak-trusted-a
 _API = "https://developers.openai.com/api/docs/guides/daybreak"
 _SETUP = "https://help.openai.com/en/articles/20001531-openai-daybreak-set-up-access-for-your-team"
 _ISSUE = "https://github.com/ArtificialHumanoid/Who-Serves-What/issues/3"
+_MODEL_ACCESS = Requirement("model_access", (True,), _UNAVAILABLE)
+_REQUEST_ENABLED = Requirement("request_enabled", (True,), _STANDARD)
 
 
 def _daybreak(product, path, tier, needs_red, check_retention):
@@ -183,10 +188,10 @@ def _daybreak(product, path, tier, needs_red, check_retention):
     if path == "individual" and tier == _RED:
         return (), _UNAVAILABLE, "individual_blue_only"
 
-    checks = [Requirement("model_access", (True,), _UNAVAILABLE)]
+    checks = [_MODEL_ACCESS]
     if tier == "Standard":
         return checks, _STANDARD, "standard_tier"
-    checks.append(Requirement("request_enabled", (True,), _STANDARD))
+    checks.append(_REQUEST_ENABLED)
     if path == "individual":
         checks.append(Requirement("individual_approved", (True,), _STANDARD))
         if needs_red:
@@ -321,13 +326,28 @@ def _decide(evidence, conditions):
     if len({(r.program, r.safeguards, r.requirements, r.reason) for r in evidence}) > 1:
         return _UNKNOWN, "conflicting_rules"
     rule = evidence[0]
+    checks = rule.requirements
+    if checks:
+        # Only an unconditional denial can skip the access checks.
+        required = (_MODEL_ACCESS,)
+        if rule.provider == "OpenAI" and rule.access_tier in (_BLUE, _RED):
+            required += (_REQUEST_ENABLED,)
+        checks = dict.fromkeys((*required, *checks))
     status, reason = rule.safeguards, rule.reason
     missing = []
-    for check in rule.requirements:
+    remaining = {}
+    for check in checks:
         actual = getattr(conditions, check.condition)
         if actual is None:
-            if check.accepts != _DOMAINS[check.condition]:
+            # Only values that passed all earlier checks can reach this one.
+            possible = remaining.get(check.condition, _DOMAINS[check.condition])
+            passing = tuple(v for v in possible if v in check.accepts)
+            if not passing:
+                status, reason = check.otherwise, check.condition
+                break
+            if passing != possible:
                 missing.append(check)
+                remaining[check.condition] = passing
             continue
         if check.condition in _GRANTS and conditions._conflicting_grant(
             check.condition
@@ -405,6 +425,8 @@ def replay(report):
 
 def _matches_daybreak_tier(tier, tested):
     """Verify the tested tier even when the request used standard safeguards."""
+    if tested.request_enabled is None:
+        return False
     authority = _AUTHORITIES.get(tested.path)
     if authority and tested._conflicting_grant(authority):
         return False
@@ -431,7 +453,9 @@ def link_result(
 ) -> "rates.Result":
     """Keep the study's tested conditions and policy URL on a matching measurement."""
     _check_date(as_of)
-    if result.tested is not None and result.tested != tested:
+    if tested.model_access is not True or (
+        result.tested is not None and result.tested != tested
+    ):
         return result
     if result.access_rules_url or not all(
         _present(value)
@@ -456,15 +480,22 @@ def link_result(
     if not evidence:
         return result
     status, _ = _decide(evidence, tested)
+    required = {check.condition for check in evidence[0].requirements}
+    required.update(result.additional_conditions or ())
     if (
         status not in (_STANDARD, _REDUCED)
         or status != result.safeguards
         or len({r.source_url for r in evidence}) != 1
-        or any(getattr(tested, r.condition) is None for r in evidence[0].requirements)
+        or any(getattr(tested, name) is None for name in required)
         or (
             result.provider == "OpenAI"
             and not _matches_daybreak_tier(result.access_tier, tested)
         )
     ):
         return result
-    return replace(result, tested=tested, access_rules_url=evidence[0].source_url)
+    return replace(
+        result,
+        tested=tested,
+        additional_conditions=tuple(required),
+        access_rules_url=evidence[0].source_url,
+    )

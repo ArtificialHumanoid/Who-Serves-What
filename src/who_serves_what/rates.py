@@ -37,6 +37,7 @@ class Result:
     safeguards: str | None = None
     settings: str | None = None
     tested: "access.Conditions | None" = None
+    additional_conditions: tuple[str, ...] | None = None
     access_rules_url: str | None = None
     numerator: int | None = None
     denominator: int | None = None
@@ -47,6 +48,18 @@ class Result:
             raise ValueError("Each result needs an exact model version")
         if self.tested is not None and not isinstance(self.tested, access.Conditions):
             raise ValueError("Use access.Conditions for the tested configuration")
+        if self.additional_conditions is not None:
+            if self.tested is None or not isinstance(
+                self.additional_conditions, (list, tuple)
+            ):
+                raise ValueError(
+                    "Supply tested conditions and a sequence of field names"
+                )
+            object.__setattr__(
+                self,
+                "additional_conditions",
+                self.tested._additional_fields(self.additional_conditions),
+            )
         for count in (self.numerator, self.denominator):
             if count is not None and (type(count) is not int or count < 0):
                 raise ValueError("Counts must be nonnegative integers or None")
@@ -71,9 +84,15 @@ class Result:
             if self.rate is not None:
                 raise ValueError("Supply a percentage only when a count is missing")
 
+    def _row(self):
+        row = asdict(self)
+        if self.additional_conditions:
+            row["additional_conditions"] = list(self.additional_conditions)
+        return row
+
     def _observation(self):
         """Keep the source precision and encode rational percentages as integer pairs."""
-        return dict(asdict(self), rate=_reported_value(self.rate))
+        return dict(self._row(), rate=_reported_value(self.rate))
 
     @classmethod
     def _from_observation(cls, row):
@@ -94,7 +113,9 @@ class Result:
             self.access_tier,
             self.safeguards,
             self.settings,
-            self.tested._configuration() if self.tested is not None else None,
+            self.tested._configuration(self.additional_conditions or ())
+            if self.tested is not None
+            else None,
         )
 
 
@@ -262,7 +283,7 @@ def _board(task, evaluation, results):
     records = []
     for result in results:
         row = dict(
-            asdict(result), position=None, position_bounds=None, count_bounds=None
+            result._row(), position=None, position_bounds=None, count_bounds=None
         )
         records.append(row)
         row["missing_counts"] = [

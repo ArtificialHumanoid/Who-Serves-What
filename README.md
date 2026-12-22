@@ -446,9 +446,12 @@ and already linked results stay unchanged.
 The leaderboard groups runs by the conditions for the sign-in path used.
 A Codex run with an individual sign-in and one with a project key keep
 separate rows even if both recorded three refusals in ten attempts.
-Individual approval has no effect on the rank of a run made with a
-project key. The board's `observations` keep all supplied facts for
-`rates.Evaluation.from_board`.
+The bundled project rules ignore individual approval. If a custom
+rule checks another condition, such as retention for a workspace,
+`access.link_result` records its name in `result.additional_conditions`.
+The leaderboard then separates runs with different retention settings.
+The board's `observations` keep all supplied facts and the extra field
+names for `rates.Evaluation.from_board`.
 
 ## Find hosts for your adapter
 

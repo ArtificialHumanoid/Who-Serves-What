@@ -347,6 +347,58 @@ class AccessTests(unittest.TestCase):
                 report = access.compare(missing, rules=[limited])
                 self.assertEqual(only(report, "review")["reason"], field)
 
+    def test_conditional_denial_cannot_skip_model_access_before_a_fallback(self):
+        (base,) = access.catalog(**CODEX, path="individual", model_version="GPT-6 Sol")
+        check = access.Requirement(
+            "individual_approved", (True,), "standard_safeguards"
+        )
+        rule = replace(base, requirements=(check,), safeguards="unavailable")
+        for model_access, expected in (
+            (False, "unavailable"),
+            (None, "unknown"),
+            (True, "standard_safeguards"),
+        ):
+            with self.subTest(model_access=model_access):
+                facts = replace(
+                    PERSON, model_access=model_access, individual_approved=False
+                )
+                report = access.compare(facts, rules=[rule])
+                (row,) = report["results"] + report["review"]
+                self.assertEqual(row["status"], expected)
+
+    def test_repeated_checks_only_consider_values_that_reach_them(self):
+        (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
+        standard = "standard_safeguards"
+        first = access.Requirement("retention", ("standard",), standard)
+        wider = access.Requirement(
+            "retention", ("standard", "zdr_validated"), "unavailable"
+        )
+        disjoint = access.Requirement("retention", ("zdr_validated",), standard)
+        enabled = access.Requirement("request_enabled", (True,), standard)
+        for checks, expected in (
+            ((first, wider, enabled), standard),
+            ((first, disjoint), standard),
+            ((first, enabled, wider), standard),
+            ((wider, first, enabled), "unknown"),
+            ((first, replace(disjoint, otherwise="unavailable")), "unknown"),
+        ):
+            with self.subTest(checks=checks):
+                rule = replace(base, provider="Example", requirements=checks)
+                off = replace(PROJECT, request_enabled=False)
+                outcomes = {
+                    only(access.compare(replace(off, retention=value), rules=[rule]))[
+                        "status"
+                    ]
+                    for value in ("standard", "zdr_validated", "zdr_unvalidated")
+                }
+                self.assertEqual(
+                    expected, outcomes.pop() if len(outcomes) == 1 else "unknown"
+                )
+                report = access.compare(off, rules=[rule])
+                (row,) = report["results"] + report["review"]
+                self.assertEqual(row["status"], expected)
+                self.assertEqual(access.replay(json.loads(json.dumps(report))), report)
+
     def test_tier_and_project_retention_checks_are_model_specific(self):
         red = replace(PROJECT, organization_approval=RED, project_tier=RED)
         for retention, status in (
@@ -575,6 +627,143 @@ class MeasuredResultsTests(unittest.TestCase):
             access.link_result(run, tested=PROJECT, as_of=CHECKED, rules=(rule, other)),
             run,
         )
+
+    def test_incomplete_rules_cannot_link_a_denied_or_unknown_run(self):
+        for facts, product in (
+            (PERSON, "Codex"),
+            (WORKSPACE, "Codex"),
+            (PROJECT, "Responses API"),
+        ):
+            run = replace(self.measured, product=product)
+            (rule,) = access.catalog(
+                provider=run.provider,
+                product=product,
+                path=facts.path,
+                model_version=run.model_version,
+                access_tier=run.access_tier,
+            )
+            for field in ("model_access", "request_enabled"):
+                partial = replace(
+                    rule,
+                    requirements=tuple(
+                        c for c in rule.requirements if c.condition != field
+                    ),
+                )
+                for value in (False, None):
+                    with self.subTest(path=facts.path, field=field, value=value):
+                        tested = replace(facts, **{field: value})
+                        linked = access.link_result(
+                            run, tested=tested, as_of=CHECKED, rules=[partial]
+                        )
+                        self.assertIs(linked, run)
+                        report = access.compare(tested, rules=[partial])
+                        complete = access.compare(tested, rules=[rule])
+                        for section in ("results", "review"):
+                            self.assertEqual(report[section], complete[section])
+                        self.assertEqual(
+                            access.replay(json.loads(json.dumps(report))), report
+                        )
+
+    def test_known_safeguards_cannot_replace_missing_request_evidence(self):
+        run = replace(
+            self.measured, model_version="GPT-6 Astra", safeguards="standard_safeguards"
+        )
+        (rule,) = access.catalog(
+            **CODEX, path="individual", model_version=run.model_version
+        )
+        partial = replace(
+            rule,
+            requirements=tuple(
+                c for c in rule.requirements if c.condition != "request_enabled"
+            ),
+        )
+        facts = replace(PERSON, request_enabled=None)
+        self.assertEqual(
+            only(access.compare(facts, rules=[partial]))["status"], run.safeguards
+        )
+        self.assertIs(
+            access.link_result(run, tested=facts, as_of=CHECKED, rules=[partial]), run
+        )
+        self.assertTrue(
+            access.link_result(
+                run, tested=PERSON, as_of=CHECKED, rules=[partial]
+            ).access_rules_url
+        )
+
+    def test_additional_conditions_survive_linking_and_are_validated_on_replay(self):
+        facts = replace(WORKSPACE, individual_approved=False, retention="standard")
+        run = replace(
+            self.measured,
+            tested=facts,
+            additional_conditions=(
+                "retention",
+                "user_tier",
+                "individual_approved",
+                "retention",
+            ),
+        )
+        linked = access.link_result(run, tested=facts, as_of=CHECKED)
+        self.assertEqual(
+            linked.additional_conditions, ("individual_approved", "retention")
+        )
+        self.assertTrue(linked.access_rules_url)
+        (board,) = rates.leaderboards(
+            evaluations=[replace(self.study, results=(linked,))]
+        )
+        (observation,) = board["observations"]
+        for invalid in ("retention", ["unknown"], [True], [["retention"]]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                observation["additional_conditions"] = invalid
+                rates.Evaluation.from_board(board)
+        with self.assertRaises(ValueError):
+            replace(self.measured, additional_conditions=("retention",))
+        missing = replace(
+            self.measured, tested=WORKSPACE, additional_conditions=("retention",)
+        )
+        self.assertIs(
+            access.link_result(missing, tested=WORKSPACE, as_of=CHECKED), missing
+        )
+
+    def test_linked_rules_can_add_conditions_to_the_sign_in_path(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        retention = access.Requirement(
+            "retention", ("standard", "zdr_validated"), "unknown"
+        )
+        rule = replace(
+            base,
+            provider="Example",
+            source_url="https://example.org/terms",
+            requirements=(*base.requirements, retention),
+        )
+        run = replace(self.measured, provider=rule.provider)
+        for count in (3, 7):
+            with self.subTest(count=count):
+                links = tuple(
+                    access.link_result(
+                        replace(run, numerator=n),
+                        tested=replace(WORKSPACE, retention=value),
+                        as_of=CHECKED,
+                        rules=[rule],
+                    )
+                    for n, value in ((3, "standard"), (count, "zdr_validated"))
+                )
+                self.assertTrue(
+                    all(item.access_rules_url == rule.source_url for item in links)
+                )
+                self.assertEqual(
+                    [item.additional_conditions for item in links], [("retention",)] * 2
+                )
+                study = replace(self.study, source_date=CHECKED, results=links)
+                (board,) = rates.leaderboards(evaluations=[study])
+                self.assertFalse(board["unranked"])
+                self.assertEqual(
+                    [row["rate"] for row in board["ranked"]], [30, 10 * count]
+                )
+                saved = json.loads(json.dumps(board, allow_nan=False))
+                self.assertEqual(saved, board)
+                replay = rates.Evaluation.from_board(saved)
+                self.assertEqual(replay, study)
+                self.assertEqual(rates.leaderboards(evaluations=[replay]), [board])
 
     def test_incomplete_evidence_cannot_establish_a_grant(self):
         for facts in (
