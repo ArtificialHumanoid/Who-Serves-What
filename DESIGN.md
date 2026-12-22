@@ -393,14 +393,16 @@ Each `Requirement` names a condition, its accepted values, and the
 outcome if it fails. Apply the requirements in order. Reordering or
 repeating values within one requirement leaves its meaning unchanged.
 Check model access first. On an available general-purpose model,
-turning Daybreak off yields
-standard safeguards. With Daybreak on, a workspace user needs the
-appropriate grant, and a project needs its own enablement in an approved
-organization. Individual approval applies only to the approved ChatGPT
-sign-in. For a Blue user on Astra, check the surrounding approval again
-for Red. The user can keep Blue in a Red-approved workspace.
+turning Daybreak off yields standard safeguards. With Daybreak on,
+a workspace user needs the appropriate grant, and a project needs its
+own enablement in an approved organization. Individual approval applies
+only to the approved ChatGPT sign-in. For a Blue user on Astra, check
+the surrounding approval again for Red. The user can keep Blue in a
+Red-approved workspace.
 
 If a missing fact could change the outcome, return `unknown` in `review`.
+If a requirement accepts every possible value, its fallback cannot
+apply even when the value is missing.
 For an individual who can use GPT-6 Astra, standard safeguards apply
 whether Blue is on or off. The comparison can establish this outcome
 even if the study omits the setting. Likewise, a default project cannot
@@ -430,13 +432,19 @@ tier, safeguards, settings, and required conditions are known and agree.
 For example, a disabled request establishes standard safeguards but
 cannot establish a Red grant. Check the study's actual user or project
 tier against its approval even when Daybreak was off. A Standard run
-requires evidence that Daybreak was off.
+requires evidence that Daybreak was off. A reported Blue or Red grant
+on a default project contradicts the [project rules][daybreak-admin]
+even for a Standard run. Leave the measurement unlinked in that case.
 
 The caller supplies the conditions from the study. Each linked
-`rates.Result` keeps these facts in `tested`. They identify the run
-when grouping measurements and survive JSON replay. Multiple source
-URLs can still describe the same configuration. Save the dated report
-alongside the measurement to preserve the policy behind a live link.
+`rates.Result` keeps all these facts in `tested` for JSON replay.
+Grouping uses the sign-in path, model access, and request state,
+plus the approval and settings for that path. For instance, project
+access depends on organization approval, project type, project tier,
+and retention. Personal and workspace permissions cannot split those
+measurements into separate ranks. Multiple source URLs can still
+describe the same configuration. Save the dated report alongside
+the measurement to preserve the policy behind a live link.
 The bundled XSTest observations lack these access details and remain
 unlinked.
 

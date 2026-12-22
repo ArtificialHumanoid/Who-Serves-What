@@ -3,10 +3,8 @@
 from collections import defaultdict
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import date
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from .rates import Result
+from . import rates
 
 __all__ = [
     "Conditions",
@@ -70,6 +68,21 @@ class Conditions:
             elif type(value) is not bool:
                 raise ValueError(f"Use True, False, or None for {key}")
 
+    def _configuration(self):
+        """Identify a run by the facts applicable to its sign-in path."""
+        common = (self.path, self.model_access, self.request_enabled)
+        if self.path == "individual":
+            return (*common, self.individual_approved)
+        if self.path == "workspace":
+            return (*common, self.workspace_approval, self.user_tier)
+        return (
+            *common,
+            self.organization_approval,
+            self.named_project,
+            self.project_tier,
+            self.retention,
+        )
+
     def _conflicting_grant(self, authority):
         approval = getattr(self, authority)
         grant = getattr(self, _GRANTS[authority])
@@ -80,7 +93,11 @@ class Conditions:
         )
 
 
-_CONDITIONS = {f.name for f in fields(Conditions)} - {"path"}
+_DOMAINS = {
+    f.name: _VALUES.get(f.name, (True, False))
+    for f in fields(Conditions)
+    if f.name != "path"
+}
 
 
 @dataclass(frozen=True)
@@ -92,10 +109,10 @@ class Requirement:
     otherwise: str
 
     def __post_init__(self):
-        if self.condition not in _CONDITIONS:
+        if self.condition not in _DOMAINS:
             raise ValueError(f"Unknown condition {self.condition!r}")
         values = tuple(self.accepts)
-        valid = _VALUES.get(self.condition, (True, False))
+        valid = _DOMAINS[self.condition]
         if not values or any(
             type(v) is not type(valid[0]) or v not in valid for v in values
         ):
@@ -309,7 +326,8 @@ def _decide(evidence, conditions):
     for check in rule.requirements:
         actual = getattr(conditions, check.condition)
         if actual is None:
-            missing.append(check)
+            if check.accepts != _DOMAINS[check.condition]:
+                missing.append(check)
             continue
         if check.condition in _GRANTS and conditions._conflicting_grant(
             check.condition
@@ -390,6 +408,12 @@ def _matches_daybreak_tier(tier, tested):
     authority = _AUTHORITIES.get(tested.path)
     if authority and tested._conflicting_grant(authority):
         return False
+    if (
+        tested.path == "project"
+        and tested.named_project is False
+        and tested.project_tier in (_BLUE, _RED)
+    ):
+        return False
     if tier == "Standard":
         return tested.request_enabled is False
     if authority is None:
@@ -403,8 +427,8 @@ def _matches_daybreak_tier(tier, tested):
 
 
 def link_result(
-    result: "Result", *, tested: Conditions, as_of: str, rules=PUBLISHED
-) -> "Result":
+    result: "rates.Result", *, tested: Conditions, as_of: str, rules=PUBLISHED
+) -> "rates.Result":
     """Keep the study's tested conditions and policy URL on a matching measurement."""
     _check_date(as_of)
     if result.tested is not None and result.tested != tested:

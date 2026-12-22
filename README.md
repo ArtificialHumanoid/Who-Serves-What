@@ -443,10 +443,12 @@ returns a copy with the policy URL and the study's `access.Conditions`
 in `result.tested`. It preserves counts and rates. Incomplete, conflicting,
 and already linked results stay unchanged.
 
-The leaderboard keeps different tested conditions separate. For example,
-two Codex runs using an individual sign-in and a project key keep separate
-rows even if both recorded three refusals in ten attempts. Saving the
-board as JSON preserves those conditions for `rates.Evaluation.from_board`.
+The leaderboard groups runs by the conditions for the sign-in path used.
+A Codex run with an individual sign-in and one with a project key keep
+separate rows even if both recorded three refusals in ten attempts.
+Individual approval has no effect on the rank of a run made with a
+project key. The board's `observations` keep all supplied facts for
+`rates.Evaluation.from_board`.
 
 ## Find hosts for your adapter
 

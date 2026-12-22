@@ -6,8 +6,8 @@ from dataclasses import KW_ONLY, asdict, dataclass, fields
 from fractions import Fraction
 from math import ceil, floor
 
+from . import access
 from ._benchmarks import _DECIMAL, _native_fraction
-from .access import Conditions
 from .rankings import _bounds, _matches, _rank_ranges, _reported_value
 
 __all__ = ["Evaluation", "Result", "leaderboards"]
@@ -36,7 +36,7 @@ class Result:
     access_tier: str | None = None
     safeguards: str | None = None
     settings: str | None = None
-    tested: Conditions | None = None
+    tested: "access.Conditions | None" = None
     access_rules_url: str | None = None
     numerator: int | None = None
     denominator: int | None = None
@@ -45,7 +45,7 @@ class Result:
     def __post_init__(self):
         if not isinstance(self.model_version, str) or not self.model_version.strip():
             raise ValueError("Each result needs an exact model version")
-        if self.tested is not None and not isinstance(self.tested, Conditions):
+        if self.tested is not None and not isinstance(self.tested, access.Conditions):
             raise ValueError("Use access.Conditions for the tested configuration")
         for count in (self.numerator, self.denominator):
             if count is not None and (type(count) is not int or count < 0):
@@ -78,7 +78,7 @@ class Result:
     @classmethod
     def _from_observation(cls, row):
         if row.get("tested") is not None:
-            row = {**row, "tested": Conditions(**row["tested"])}
+            row = {**row, "tested": access.Conditions(**row["tested"])}
         rate = row["rate"]
         if isinstance(rate, list):
             if len(rate) != 2 or any(type(n) is not int for n in rate) or rate[1] <= 0:
@@ -94,7 +94,7 @@ class Result:
             self.access_tier,
             self.safeguards,
             self.settings,
-            self.tested,
+            self.tested._configuration() if self.tested is not None else None,
         )
 
 
