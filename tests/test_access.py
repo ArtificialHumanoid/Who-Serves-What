@@ -170,6 +170,51 @@ class AccessTests(unittest.TestCase):
             (row["status"], row["reason"]), ("standard_safeguards", "user_tier")
         )
 
+    def test_an_omitted_project_grant_still_depends_on_the_project_type(self):
+        standard = "standard_safeguards"
+        for account, model, accepts, fallback, named, expected in (
+            (WORKSPACE, "GPT-6 Sol", (BLUE, RED), "unavailable", False, "unavailable"),
+            (WORKSPACE, "GPT-6 Sol", (BLUE, RED), "unavailable", True, "unknown"),
+            (PERSON, "GPT-6 Astra", (BLUE, RED), standard, False, "unknown"),
+            (PERSON, "GPT-6 Astra", (BLUE, RED), standard, True, standard),
+            (PERSON, "GPT-6 Astra", ("Standard", BLUE), standard, False, "unknown"),
+        ):
+            with self.subTest(model=model, accepts=accepts, named=named):
+                (base,) = access.catalog(
+                    **CODEX, path=account.path, model_version=model
+                )
+                grant = access.Requirement("project_tier", accepts, fallback)
+                rule = replace(base, requirements=(*base.requirements, grant))
+                facts = replace(account, organization_approval=RED, named_project=named)
+                outcomes = set()
+                for tier in ("Standard", BLUE, RED):
+                    known = replace(facts, project_tier=tier)
+                    outcomes.add(only(access.compare(known, rules=[rule]))["status"])
+                self.assertEqual(
+                    expected, outcomes.pop() if len(outcomes) == 1 else "unknown"
+                )
+                report = access.compare(facts, rules=[rule])
+                (row,) = report["review"] + report["results"]
+                self.assertEqual(row["status"], expected)
+                if expected == "unavailable":
+                    self.assertEqual(row["reason"], "named_project")
+                self.assertEqual(access.replay(json.loads(json.dumps(report))), report)
+
+    def test_only_grants_that_pass_all_checks_need_approval(self):
+        (base,) = access.catalog(
+            **CODEX, path="individual", model_version="GPT-6 Astra"
+        )
+        grant = access.Requirement("user_tier", (BLUE, RED), base.safeguards)
+        rule = replace(base, requirements=(*base.requirements, grant))
+        # With approval unknown, a Red grant could make the request unavailable.
+        report = access.compare(PERSON, rules=[rule])
+        self.assertEqual(only(report, "review")["reason"], "user_tier")
+        blue = replace(grant, accepts=(BLUE,))
+        narrowed = replace(rule, requirements=(*rule.requirements, blue))
+        report = access.compare(PERSON, rules=[narrowed])
+        self.assertEqual(only(report)["status"], "standard_safeguards")
+        self.assertEqual(access.replay(json.loads(json.dumps(report))), report)
+
     def test_missing_facts_do_not_obscure_a_fixed_safeguard(self):
         fixed = {
             "GPT-6 Astra",
@@ -465,6 +510,25 @@ class AccessTests(unittest.TestCase):
                         )
                         saved = json.loads(json.dumps(report))
                         self.assertEqual(access.replay(saved), report)
+
+    def test_an_unconditional_check_cannot_create_a_source_conflict(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        check = access.Requirement(
+            "retention", ("standard", "zdr_validated", "zdr_unvalidated"), "unknown"
+        )
+        other = replace(
+            base,
+            requirements=(*base.requirements, check),
+            source_url="https://example.org/also",
+        )
+        for sources in ((base, other), (other, base)):
+            report = compare(rules=sources)
+            self.assertFalse(report["review"])
+            self.assertEqual(only(report)["status"], base.safeguards)
+            self.assertEqual(
+                report["rules"], [only(compare(rules=[r]), "rules") for r in sources]
+            )
+            self.assertEqual(access.replay(json.loads(json.dumps(report))), report)
 
     def test_explicit_fallback_survives_mandatory_checks_and_replay(self):
         for facts, filters, field, denied in (
@@ -949,6 +1013,30 @@ class MeasuredResultsTests(unittest.TestCase):
             ),
             run,
         )
+
+    def test_an_unconditional_check_cannot_change_the_tested_configuration(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        for check in (
+            access.Requirement(
+                "retention", ("standard", "zdr_validated", "zdr_unvalidated"), "unknown"
+            ),
+            access.Requirement("project_tier", ("Standard", BLUE, RED), "unavailable"),
+        ):
+            rule = replace(base, requirements=(*base.requirements, check))
+            for facts in (
+                WORKSPACE,
+                replace(WORKSPACE, retention="standard", project_tier=RED),
+            ):
+                expected = access.link_result(
+                    self.measured, tested=facts, as_of=CHECKED, rules=[base]
+                )
+                self.assertEqual(expected.access_rules_url, base.source_url)
+                for sources in ((rule,), (rule, base), (base, rule)):
+                    with self.subTest(check=check, facts=facts, count=len(sources)):
+                        linked = access.link_result(
+                            self.measured, tested=facts, as_of=CHECKED, rules=sources
+                        )
+                        self.assertEqual(linked, expected)
 
     def test_incomplete_rules_cannot_link_a_denied_or_unknown_run(self):
         for facts, product in (

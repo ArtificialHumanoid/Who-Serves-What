@@ -98,8 +98,7 @@ class Conditions:
     def _grant_checks(self, path):
         """Return the evidence needed for a reported Daybreak grant."""
         _, field = _GRANTS[path]
-        grant = getattr(self, field)
-        return _daybreak_grants(path, grant) if grant in (_BLUE, _RED) else ()
+        return _daybreak_grants(path, getattr(self, field))
 
     def _comparison_fields(self, names):
         """Keep paired facts distinct even when a source names only one."""
@@ -203,10 +202,12 @@ class Rule:
         if self.provider == "OpenAI" and self.access_tier in (_BLUE, _RED):
             first += (_REQUEST_ENABLED,)
             grants = _daybreak_grants(self.path, self.access_tier)
-        # Only the first occurrence of a test can reach its fallback.
+        # A test accepting every value cannot fail or require study evidence.
+        # Only the first occurrence of any other test can reach its fallback.
         supplied = {}
         for check in self.requirements:
-            supplied.setdefault(check._predicate(), check)
+            if check.accepts != _DOMAINS[check.condition]:
+                supplied.setdefault(check._predicate(), check)
         checks = [supplied.pop(check._predicate(), check) for check in first]
         checks.extend(supplied.values())
         # Fill gaps in sign-in order while preserving explicit policy ordering.
@@ -240,6 +241,8 @@ def _unsupported_path(product, path, tier):
 @cache
 def _daybreak_grants(path, tier):
     """Return the minimum approvals and enablement for an active request."""
+    if tier not in (_BLUE, _RED):
+        return ()
     if path == "individual":
         return (Requirement("individual_approved", (True,), _STANDARD),)
     approved = (_RED,) if tier == _RED else (_BLUE, _RED)
@@ -398,21 +401,6 @@ def _check_policy(rule, checks):
     return None
 
 
-def _check_grants(checks, conditions):
-    """Check paired facts and supply missing evidence checks for claimed grants."""
-    # A check accepting every value cannot make a grant relevant.
-    active = {c._predicate(): c for c in checks if c.accepts != _DOMAINS[c.condition]}
-    fields = {c.condition for c in active.values()}
-    paths = _grant_paths(fields)
-    # Keep each explicit check in its original position with its own fallback.
-    for path in paths:
-        _, grant = _GRANTS[path]
-        if grant in fields:
-            for check in conditions._grant_checks(path):
-                active.setdefault(check._predicate(), check)
-    return active.values(), any(conditions._conflicting_grant(path) for path in paths)
-
-
 def _decide(evidence, conditions):
     if any(
         not _present(r.source_url)
@@ -432,9 +420,23 @@ def _decide(evidence, conditions):
     decision = _check_policy(evidence[0], checks)
     if decision is not None:
         return decision
-    checks, conflicting_grant = _check_grants(checks, conditions)
+    required = {check.condition for check in checks}
+    paths = _grant_paths(required)
+    return _apply_checks(
+        checks,
+        conditions,
+        (status, reason),
+        remaining={},
+        grants=[path for path in paths if _GRANTS[path][1] in required],
+        conflicting_grant=any(conditions._conflicting_grant(path) for path in paths),
+    )
+
+
+def _apply_checks(
+    checks, conditions, outcome, *, remaining, grants=(), conflicting_grant=False
+):
+    """Apply ordered checks, then verify the grants that could pass them."""
     missing = []
-    remaining = {}
     for check in checks:
         # Resolve earlier conditions in order, including request activation.
         if conflicting_grant and check.condition in _SIGN_IN_FIELDS:
@@ -445,21 +447,40 @@ def _decide(evidence, conditions):
             possible = remaining.get(check.condition, _DOMAINS[check.condition])
             passing = tuple(v for v in possible if v in check.accepts)
             if not passing:
-                status, reason = check.otherwise, check.condition
+                outcome = check.otherwise, check.condition
                 break
             if passing != possible:
                 missing.append(check)
                 remaining[check.condition] = passing
             continue
         if actual not in check.accepts:
-            status, reason = check.otherwise, check.condition
+            outcome = check.otherwise, check.condition
             break
+    else:
+        # Each grant has independent prerequisites. Work back from success
+        # so an earlier grant's fallback takes priority. Each tier inherits
+        # only the values that passed the explicit checks.
+        for path in reversed(grants):
+            _, field = _GRANTS[path]
+            tiers = remaining.get(field, (getattr(conditions, field),))
+            outcomes = [
+                _apply_checks(
+                    _daybreak_grants(path, tier),
+                    conditions,
+                    outcome,
+                    remaining={**remaining, field: (tier,)},
+                )
+                for tier in tiers
+            ]
+            outcome = outcomes[0]
+            if any(status != outcome[0] for status, _ in outcomes):
+                outcome = _UNKNOWN, field
     # A missing fact matters only if its fallback could change the outcome,
     # whether a later check failed or all the remaining checks passed.
     for pending in missing:
-        if pending.otherwise != status:
+        if pending.otherwise != outcome[0]:
             return _UNKNOWN, pending.condition
-    return status, reason
+    return outcome
 
 
 def compare(

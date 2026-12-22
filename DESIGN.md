@@ -399,6 +399,9 @@ validate a measurement.
 Each `Requirement` names a condition, its accepted values, and the
 outcome if it fails. Apply the requirements in order. Reordering or
 repeating values within one requirement leaves its meaning unchanged.
+If a check accepts every possible value, keep it in the source record
+and omit it when comparing rules, deciding access, and linking studies.
+For example, accepting all retention settings lets a study omit retention.
 
 Check model access first. For OpenAI's Blue and Red tiers, check
 request activation next. On an available general-purpose model,
@@ -411,8 +414,7 @@ For an active request, a user or project grant above the reported
 approval needs review. Check for that conflict at the first sign-in
 check. Earlier checks still apply in order. For example, if a custom
 rule checks retention before request activation, passing that check
-allows a disabled request to use its usual fallback. A check accepting
-every value cannot trigger a grant conflict.
+allows a disabled request to use its usual fallback.
 
 Check both sides of each grant and approval pair used by the rule.
 For example, a project rule can also require a Blue workspace user.
@@ -443,6 +445,13 @@ When successive checks use the same missing fact, only values that
 passed the earlier checks reach the next one. A check that accepts
 all remaining values cannot trigger its fallback. A check that
 rejects them all ends evaluation of that rule.
+
+For an unreported grant, check the prerequisites of each tier that
+could pass the rule. Suppose a workspace rule also requires a Blue
+or Red project grant and otherwise returns `unavailable`. Standard
+fails the tier check. Blue and Red both require a named project.
+On a default project, all three possibilities give `unavailable`,
+even when the project tier is unknown.
 
 For an individual who can use GPT-6 Astra, standard safeguards apply
 whether Blue is on or off. The comparison can establish this outcome
