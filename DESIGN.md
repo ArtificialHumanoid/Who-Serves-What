@@ -480,17 +480,23 @@ its documented maximum. A rank within that maximum needs confirmation.
 
 ### Cost and performance
 
-Every quote and measurement records the adapter rank and target names
-from its source. The request and each record require a positive rank and
-at least one target. Empty collections and exhausted iterators raise
-`ValueError`. Target names are case-sensitive. Sorting the distinct
-names makes order and repetition immaterial.
+Two revisions can have different weights at the same rank and target
+the same layers. The request, each quote, and each measurement therefore
+require a nonblank `adapter_version`. The caller assigns one identifier
+to the same weights across hosts. The comparison matches it exactly,
+including case, and leaves serving conditions in `settings`. It does
+not load the weights or verify the identifier against them.
 
-An eligible host may have measured a different adapter configuration.
-For example, a rank-4 latency measurement cannot establish rank-16
-latency even if the host accepts both. Keep the original evidence on
-the unranked row with reason `different_adapter`. A matching quote for
-the same host can still establish cost.
+The request and each record also require a positive rank and at least
+one target. Empty collections and exhausted iterators raise `ValueError`.
+Target names are case-sensitive. Sorting the distinct names makes order
+and repetition immaterial.
+
+The result records the requested `adapter_version` and preserves each
+source's version in `evidence`. A mismatch in version, rank, or target
+set leaves that metric unranked with reason `different_adapter`. For
+example, a host can rank on a v2 quote while its v1 latency measurement
+remains unranked.
 
 For a quote in the selected currency and settings, compute the cost of
 one request as

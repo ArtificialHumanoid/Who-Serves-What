@@ -11,10 +11,12 @@ from who_serves_what import providers
 from who_serves_what.providers import Measurement, Price, Workload
 
 MODEL = "Lab/Alpha-1"
+ADAPTER_VERSION = "Lab/Summary@v1"
 SETTINGS = "US East, warm adapter, uncached input"
 LOAD = Workload(900, 100, settings=SETTINGS)
 SOURCE = {"source_date": "2026-10-04", "source_url": "https://example.org/prices"}
 QUOTE = Price(
+    adapter_version=ADAPTER_VERSION,
     rank=16,
     targets=("Attention",),
     input_rate="1.00",
@@ -26,6 +28,7 @@ QUOTE = Price(
     **SOURCE,
 )
 TTFT = Measurement(
+    adapter_version=ADAPTER_VERSION,
     rank=16,
     targets=("Attention",),
     value=80,
@@ -64,6 +67,7 @@ def report(host, **changes):
 def compare(*hosts, **changes):
     options = {
         "model_version": MODEL,
+        "adapter_version": ADAPTER_VERSION,
         "reports": {host: report(host) for host in hosts},
         "rank": 16,
         "targets": ["Attention"],
@@ -82,6 +86,20 @@ def reasons(rows):
 
 
 class ProviderTests(unittest.TestCase):
+    def test_request_and_evidence_require_a_nonblank_adapter_version(self):
+        for version in (None, "", "  ", 1):
+            with (
+                self.subTest(version=version),
+                self.assertRaisesRegex(ValueError, "adapter version"),
+            ):
+                compare("A", adapter_version=version)
+            for record in (QUOTE, TTFT):
+                with (
+                    self.subTest(version=version, record=type(record).__name__),
+                    self.assertRaisesRegex(ValueError, "adapter version"),
+                ):
+                    replace(record, adapter_version=version)
+
     def test_target_order_and_repetition_do_not_change_the_adapter(self):
         targets = ["Experts", "Attention", "Experts"]
         quote = replace(QUOTE, targets=iter(targets))
@@ -155,6 +173,8 @@ class ProviderTests(unittest.TestCase):
         supported = {"Attention": "supported", "Experts": "supported"}
         reports = {host: report(host, targets=supported) for host in ("A", "B")}
         for change in (
+            {"adapter_version": "Lab/Summary@v2"},
+            {"adapter_version": "Lab/summary@v1"},
             {"rank": 4},
             {"targets": ["Experts"]},
             {"targets": ["Attention", "Experts"]},
@@ -168,14 +188,21 @@ class ProviderTests(unittest.TestCase):
                     **change,
                 )
                 self.assertEqual(len(result["eligible"]), 2)
+                version = change.get("adapter_version", ADAPTER_VERSION)
+                self.assertEqual(result["adapter_version"], version)
                 for metric, winner in (
                     ("cost", "B"),
                     ("latency", "A"),
                     ("throughput", "B"),
                 ):
                     self.assertEqual(order(result[metric]), [(winner, 1)])
+                    (ranked,) = result[metric]["ranked"]
+                    self.assertEqual(ranked["evidence"]["adapter_version"], version)
                     (other,) = result[metric]["unranked"]
                     self.assertEqual(other["reason"], "different_adapter")
+                    self.assertEqual(
+                        other["evidence"]["adapter_version"], ADAPTER_VERSION
+                    )
                     self.assertEqual(other["evidence"]["rank"], 16)
                     self.assertEqual(other["evidence"]["targets"], ["Attention"])
                     self.assertIsNone(other["score"])

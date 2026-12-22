@@ -19,8 +19,10 @@ def _present(value):
     return isinstance(value, str) and bool(value.strip())
 
 
-def _validate_adapter(rank, targets):
-    """Check the rank and freeze the nonempty target set in a stable order."""
+def _validate_adapter(adapter_version, rank, targets):
+    """Check the version and rank and freeze the targets in a stable order."""
+    if not _present(adapter_version):
+        raise ValueError("Specify an exact adapter version")
     if type(rank) is not int or rank < 1:
         raise ValueError("Use a positive integer for the adapter rank")
     names = (targets,) if isinstance(targets, str) else tuple(targets)
@@ -64,15 +66,16 @@ class Workload:
 
 @dataclass(frozen=True, kw_only=True)
 class _Evidence:
-    """Record which adapter configuration a source describes."""
+    """Record which adapter version and configuration a source describes."""
 
+    adapter_version: str
     rank: int
     targets: Iterable[str]
     source_url: str | None
     source_date: str | None
 
     def __post_init__(self):
-        targets = _validate_adapter(self.rank, self.targets)
+        targets = _validate_adapter(self.adapter_version, self.rank, self.targets)
         object.__setattr__(self, "targets", targets)
 
     def _observation(self):
@@ -247,7 +250,7 @@ def _board(offers, workload, adapter, records, unit, *, statistic=None, higher=F
             raise TypeError(f"Expected {expected.__name__} for {key}")
         else:
             row["evidence"] = record._observation()
-            if (record.rank, record.targets) != adapter:
+            if (record.adapter_version, record.rank, record.targets) != adapter:
                 reason = "different_adapter"
             elif not _present(record.source_date) or not _present(record.source_url):
                 reason = "missing_source"
@@ -280,6 +283,7 @@ def compare(
     *,
     reports,
     deployment,
+    adapter_version,
     rank,
     targets,
     workload,
@@ -298,8 +302,9 @@ def compare(
     time to first token (Measurement in ms), and generation throughput
     (Measurement in tokens/s) by (host, base_id, deployment).
 
-    Supply the LoRA rank and at least one target on both the request and
-    each record. Target order and duplicate names do not affect matching.
+    Supply the exact adapter_version, LoRA rank, and at least one target on
+    both the request and each record. Use the same identifier for the same
+    weights across hosts. Target order and duplicates do not affect matching.
 
     The JSON-compatible result separates incompatible and unresolved offers
     from the ranked and unranked rows for each metric.
@@ -308,7 +313,7 @@ def compare(
         raise ValueError(
             "Specify an exact version and serverless or dedicated deployment"
         )
-    targets = _validate_adapter(rank, targets)
+    targets = _validate_adapter(adapter_version, rank, targets)
     if not isinstance(workload, Workload):
         raise TypeError("Supply a Workload")
     if not all(
@@ -317,10 +322,12 @@ def compare(
         raise ValueError("Specify the currency and statistics to compare")
 
     groups = _select(reports, model_version, base_ids or {}, deployment, rank, targets)
-    board = partial(_board, groups["eligible"], workload, (rank, targets))
+    adapter = (adapter_version, rank, targets)
+    board = partial(_board, groups["eligible"], workload, adapter)
     return {
         "model_version": model_version,
         "deployment": deployment,
+        "adapter_version": adapter_version,
         "rank": rank,
         "targets": list(targets),
         "workload": asdict(workload),

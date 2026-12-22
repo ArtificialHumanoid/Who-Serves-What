@@ -488,7 +488,11 @@ from dataclasses import replace
 from who_serves_what import providers
 
 model = "Lab/Alpha-1"
-adapter = {"rank": 16, "targets": ("Attention",)}
+adapter = {
+    "adapter_version": "Lab/Summary@v2",
+    "rank": 16,
+    "targets": ("Attention",),
+}
 north = ("North", model, "serverless")
 south = ("South", model, "serverless")
 reports = {}
@@ -551,19 +555,24 @@ South generates more output tokens per second (100). Both timings stay
   `base_ids={"Fireworks": "accounts/fireworks/models/qwen3p8-27b"}` for
   `Qwen/Qwen3.8-27B`. Key each price or measurement by
   `(host, base_id, deployment)` with the host's ID.
-- Give `compare`, `Price`, and `Measurement` the LoRA `rank` and `targets`
-  that apply to each. Supply at least one target. Use a tuple or list
-  when reusing targets across calls. A different rank or target set
-  leaves that metric `unranked` with reason `different_adapter`.
+- Give `compare`, `Price`, and `Measurement` an `adapter_version` that
+  identifies the exact weights across hosts, such as `Lab/Summary@v2`.
+  Use a distinct identifier for each revision. A timing for
+  `Lab/Summary@v1` stays `unranked` for v2 even if both adapters have
+  the same LoRA rank and targets.
+- Supply the `rank` and at least one name in `targets` for the request
+  and each record. Use a tuple or list when reusing targets across calls.
+  A different version, rank, or target set leaves the affected metric
+  `unranked` with reason `different_adapter`.
 - Check `eligible`, `excluded`, and `review` before comparing scores. An
   out-of-range rank or a blocked or ignored required target excludes an
   offer. Unknown rank limits, missing target support, and unresolved
   collector findings require review. See the returned `reason` and
   check `report_metadata` for each collector's sources and check time.
 - Specify input and output token counts for one request. Use the same
-  `settings` string for comparable conditions such as the region, adapter version,
-  and cache state. Performance measurements must also match both token
-  counts and `concurrency` (default 1).
+  `settings` string for comparable conditions such as region and cache
+  state. Performance measurements must also match both token counts and
+  `concurrency` (default 1).
 - Supply a `Price` for the applicable billing tier. Include per-token
   adapter surcharges in the rates. Give any additional per-request charge
   in `adapter_charge`, using zero for a confirmed absence of a fee and
