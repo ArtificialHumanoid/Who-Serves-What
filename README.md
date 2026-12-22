@@ -449,9 +449,11 @@ separate rows even if both recorded three refusals in ten attempts.
 The bundled project rules ignore individual approval. If a custom
 rule checks another condition, such as retention for a workspace,
 `access.link_result` records its name in `result.additional_conditions`.
-The leaderboard then separates runs with different retention settings.
-The board's `observations` keep all supplied facts and the extra field
-names for `rates.Evaluation.from_board`.
+The leaderboard then compares retention across all otherwise matching
+measurements, even if only one source names it. A measurement and its
+linked copy share a row. Different retention settings keep separate
+rows. The board's `observations` keep each source's facts and extra
+field names for `rates.Evaluation.from_board`.
 
 ## Find hosts for your adapter
 

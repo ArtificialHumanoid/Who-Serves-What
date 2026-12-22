@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import date
+from functools import cache
 
 from . import rates
 
@@ -81,10 +82,9 @@ class Conditions:
             raise ValueError("Unknown additional condition")
         return tuple(sorted(set(names).difference(self._path_fields()))) or None
 
-    def _configuration(self, additional=()):
-        """Include any facts the study's rule requires beyond the usual path."""
-        names = (*self._path_fields(), *additional)
-        return self.path, tuple((name, getattr(self, name)) for name in names)
+    def _configuration(self):
+        """Identify the settings shared by every rule for this sign-in path."""
+        return self.path, tuple(getattr(self, name) for name in self._path_fields())
 
     def _conflicting_grant(self, authority):
         approval = getattr(self, authority)
@@ -167,6 +167,22 @@ class Rule:
         ]
         return row
 
+    def _effective_requirements(self):
+        """Supply mandatory checks without changing the source observation."""
+        if not self.requirements:
+            return ()
+        first = (_MODEL_ACCESS,)
+        grants = ()
+        if self.provider == "OpenAI" and self.access_tier in (_BLUE, _RED):
+            first += (_REQUEST_ENABLED,)
+            grants = _daybreak_grants(self.path, self.access_tier)
+        checks = list(dict.fromkeys((*first, *self.requirements)))
+        # Fill gaps in sign-in order while preserving explicit policy ordering.
+        for index, grant in enumerate(grants, start=len(first)):
+            if grant not in checks:
+                checks.insert(index, grant)
+        return tuple(checks)
+
     @classmethod
     def _from_observation(cls, row):
         checks = tuple(Requirement(**r) for r in row["requirements"])
@@ -181,36 +197,46 @@ _MODEL_ACCESS = Requirement("model_access", (True,), _UNAVAILABLE)
 _REQUEST_ENABLED = Requirement("request_enabled", (True,), _STANDARD)
 
 
+def _unsupported_path(product, path, tier):
+    if product == "Responses API" and path != "project":
+        return "project_required"
+    if path == "individual" and tier == _RED:
+        return "individual_blue_only"
+    return None
+
+
+@cache
+def _daybreak_grants(path, tier):
+    """Return the minimum approvals and enablement for an active request."""
+    if path == "individual":
+        return (Requirement("individual_approved", (True,), _STANDARD),)
+    approved = (_RED,) if tier == _RED else (_BLUE, _RED)
+    authority = _AUTHORITIES[path]
+    fallback = _STANDARD if path == "workspace" and tier == _BLUE else _UNAVAILABLE
+    checks = [Requirement(authority, approved, fallback)]
+    if path == "project":
+        checks.append(Requirement("named_project", (True,), _UNAVAILABLE))
+    checks.append(Requirement(_GRANTS[authority], approved, fallback))
+    return tuple(checks)
+
+
 def _daybreak(product, path, tier, needs_red, check_retention):
     """Translate a general-purpose model's access table into ordered checks."""
-    if product == "Responses API" and path != "project":
-        return (), _UNAVAILABLE, "project_required"
-    if path == "individual" and tier == _RED:
-        return (), _UNAVAILABLE, "individual_blue_only"
+    exclusion = _unsupported_path(product, path, tier)
+    if exclusion:
+        return (), _UNAVAILABLE, exclusion
 
     checks = [_MODEL_ACCESS]
     if tier == "Standard":
         return checks, _STANDARD, "standard_tier"
-    checks.append(_REQUEST_ENABLED)
-    if path == "individual":
-        checks.append(Requirement("individual_approved", (True,), _STANDARD))
-        if needs_red:
+    checks.extend((_REQUEST_ENABLED, *_daybreak_grants(path, tier)))
+    # Blue can be active while this model still has standard safeguards.
+    if needs_red and tier == _BLUE:
+        if path == "individual":
             return checks, _STANDARD, "red_approval_required"
-    else:
-        approved = (_RED,) if tier == _RED else (_BLUE, _RED)
-        authority = _AUTHORITIES[path]
-        fallback = _STANDARD if path == "workspace" and tier == _BLUE else _UNAVAILABLE
-        checks.append(Requirement(authority, approved, fallback))
-        if path == "project":
-            checks.append(Requirement("named_project", (True,), _UNAVAILABLE))
-        checks.append(Requirement(_GRANTS[authority], approved, fallback))
-        # Blue can be active while this model still has standard safeguards.
-        if needs_red and tier == _BLUE:
-            checks.append(Requirement(authority, (_RED,), _STANDARD))
-        if path == "project" and check_retention:
-            checks.append(
-                Requirement("retention", ("standard", "zdr_validated"), _UNKNOWN)
-            )
+        checks.append(Requirement(_AUTHORITIES[path], (_RED,), _STANDARD))
+    if path == "project" and check_retention:
+        checks.append(Requirement("retention", ("standard", "zdr_validated"), _UNKNOWN))
     return checks, _REDUCED, "requirements_met"
 
 
@@ -323,17 +349,18 @@ def _decide(evidence, conditions):
         for r in evidence
     ):
         return _UNKNOWN, "missing_evidence"
-    if len({(r.program, r.safeguards, r.requirements, r.reason) for r in evidence}) > 1:
+    policies = {
+        (r.program, r.safeguards, r._effective_requirements(), r.reason)
+        for r in evidence
+    }
+    if len(policies) > 1:
         return _UNKNOWN, "conflicting_rules"
     rule = evidence[0]
-    checks = rule.requirements
-    if checks:
-        # Only an unconditional denial can skip the access checks.
-        required = (_MODEL_ACCESS,)
-        if rule.provider == "OpenAI" and rule.access_tier in (_BLUE, _RED):
-            required += (_REQUEST_ENABLED,)
-        checks = dict.fromkeys((*required, *checks))
-    status, reason = rule.safeguards, rule.reason
+    if rule.provider == "OpenAI" and rule.access_tier in _TIERS:
+        exclusion = _unsupported_path(rule.product, rule.path, rule.access_tier)
+        if exclusion:
+            return _UNAVAILABLE, exclusion
+    _, status, checks, reason = policies.pop()
     missing = []
     remaining = {}
     for check in checks:
@@ -424,9 +451,7 @@ def replay(report):
 
 
 def _matches_daybreak_tier(tier, tested):
-    """Verify the tested tier even when the request used standard safeguards."""
-    if tested.request_enabled is None:
-        return False
+    """Check the tested tier after verifying all required facts are present."""
     authority = _AUTHORITIES.get(tested.path)
     if authority and tested._conflicting_grant(authority):
         return False
@@ -440,12 +465,7 @@ def _matches_daybreak_tier(tier, tested):
         return tested.request_enabled is False
     if authority is None:
         return tier == _BLUE and tested.individual_approved is True
-    if tested.path == "project" and not tested.named_project:
-        return False
-    return (
-        getattr(tested, authority) is not None
-        and getattr(tested, _GRANTS[authority]) == tier
-    )
+    return getattr(tested, _GRANTS[authority]) == tier
 
 
 def link_result(
@@ -480,7 +500,7 @@ def link_result(
     if not evidence:
         return result
     status, _ = _decide(evidence, tested)
-    required = {check.condition for check in evidence[0].requirements}
+    required = {check.condition for check in evidence[0]._effective_requirements()}
     required.update(result.additional_conditions or ())
     if (
         status not in (_STANDARD, _REDUCED)

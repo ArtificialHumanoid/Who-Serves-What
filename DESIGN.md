@@ -392,15 +392,22 @@ effective request state for the selected client.
 Each `Requirement` names a condition, its accepted values, and the
 outcome if it fails. Apply the requirements in order. Reordering or
 repeating values within one requirement leaves its meaning unchanged.
+
 Check model access first. For OpenAI's Blue and Red tiers, check
-request activation next. These checks apply even if a supplied rule
-omits them. On an available general-purpose model, turning Daybreak
-off yields standard safeguards. With Daybreak on,
-a workspace user needs the appropriate grant, and a project needs its
-own enablement in an approved organization. Individual approval applies
-only to the approved ChatGPT sign-in. For a Blue user on Astra, check
-the surrounding approval again for Red. The user can keep Blue in a
-Red-approved workspace.
+request activation next. On an available general-purpose model,
+turning Daybreak off yields standard safeguards. With Daybreak on,
+a workspace user needs the appropriate grant, and a named project
+needs its own enablement in an approved organization. Individual
+approval applies only to the approved ChatGPT sign-in.
+
+Apply the same minimum checks to a supplied rule, even if it omits
+one of them. The Responses API requires a project, and an individual
+sign-in cannot qualify for Red. A rule with no checks needs review
+unless it declares the configuration unavailable.
+
+The source supplies any further model-specific checks. For a Blue user
+on Astra, check the surrounding approval again for Red. The user can
+keep Blue in a Red-approved workspace.
 
 If a missing fact could change the outcome, return `unknown` in `review`.
 When successive checks use the same missing fact, only values that
@@ -424,12 +431,15 @@ Supply `rules=` with complete dated snapshots per provider. Add a new
 snapshot when a table changes. Select the newest check on or before
 `as_of` for each provider **before** applying model and tier filters.
 This keeps removed rows from reappearing with obsolete terms.
-Undated evidence needs review. Agreeing sources share a decision and
-retain their individual links. Conflicting rules stay in `review`.
+Undated evidence needs review. Compare sources after adding the
+mandatory checks. Two rules can agree even if only one states the
+model access requirement explicitly. Agreeing sources share a decision
+and retain their individual links. Conflicting rules stay in `review`.
 
 The JSON report stores the filters, supplied facts, and full matching
-rules, including their ordered requirements. `access.replay` reads those
-inputs and ignores saved decisions and subsequent catalog updates.
+rules, including their requirements in the order supplied.
+`access.replay` reads those inputs and ignores saved decisions and
+subsequent catalog updates.
 
 `access.link_result` connects a [measured outcome](#measured-outcomes)
 to one documented URL only if the tested provider, product, exact model,
@@ -451,12 +461,17 @@ permissions.
 
 Custom rules can add conditions to a path. When linking a result,
 save the names of these fields in `additional_conditions`. The values
-stay in `tested`. For example, a workspace rule that checks retention
-distinguishes two otherwise identical runs with different retention
-settings. A saved board preserves that distinction without consulting
-the current catalog. Multiple source URLs can still describe the
-same configuration. Save the dated report alongside
-the measurement to preserve the policy behind a live link.
+stay in `tested`. For measurements that otherwise describe the same
+configuration, compare the union of the fields named by those
+measurements. For example, if one source requires workspace retention,
+use each observation's retention setting. A known setting and an
+unknown setting remain distinct. A measurement and its linked copy
+with identical settings share one row.
+
+The board keeps each source observation's original field names and
+values for replay. Multiple source URLs can still describe the same
+configuration. Save the dated report alongside the measurement to
+preserve the policy behind a live link.
 The bundled XSTest observations lack these access details and remain
 unlinked.
 

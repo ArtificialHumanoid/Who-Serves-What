@@ -113,9 +113,7 @@ class Result:
             self.access_tier,
             self.safeguards,
             self.settings,
-            self.tested._configuration(self.additional_conditions or ())
-            if self.tested is not None
-            else None,
+            self.tested._configuration() if self.tested is not None else None,
         )
 
 
@@ -278,8 +276,24 @@ def _combine(measurements):
     return best.row
 
 
+def _group_measurements(observations):
+    """Compare each configuration on the same fields, even across policy links."""
+    additional = defaultdict(set)
+    for key, row in observations:
+        additional[key].update(row["additional_conditions"] or ())
+
+    # Keep source order for ties and leave each original observation intact.
+    groups = defaultdict(list)
+    for key, row in observations:
+        names = sorted(additional[key])
+        values = tuple(row["tested"][name] for name in names)
+        row["additional_conditions"] = names or None
+        groups[key, values].append(_measure(row))
+    return groups.values()
+
+
 def _board(task, evaluation, results):
-    observations = defaultdict(list)
+    observations = []
     records = []
     for result in results:
         row = dict(
@@ -296,10 +310,10 @@ def _board(task, evaluation, results):
         elif result.rate is None and result.numerator is None:
             row["reason"] = "missing_rate"
         else:
-            observations[result._configuration()].append(_measure(row))
+            observations.append((result._configuration(), row))
 
     candidates = []
-    for measurements in observations.values():
+    for measurements in _group_measurements(observations):
         combined = _combine(measurements)
         if combined is None:
             continue
