@@ -434,14 +434,20 @@ according to the project's Private Safety Processing status.
 
 ### Link a tested configuration
 
-If a study documents the tested conditions, use
-`access.link_result(result, tested=conditions, as_of=study_date)` on its
-`rates.Result` before building the leaderboard. Supply the test date and
-the study's own conditions. Use `standard_safeguards` or `reduced_refusals`
+If a study documents the tested conditions, replace its `rates.Result`
+before building the leaderboard. Use
+`result = access.link_result(result, tested=conditions, as_of=study_date)`
+with the test date and the study's own conditions.
+Use `standard_safeguards` or `reduced_refusals`
 for `safeguards` when the study establishes that status. The helper
 returns a copy with the policy URL and the study's `access.Conditions`
 in `result.tested`. It preserves counts and rates. Incomplete, conflicting,
 and already linked results stay unchanged.
+
+If the original already has the same `tested` conditions, it and the
+linked copy share a row. If the original lacks `tested`, keeping both
+counts the run twice and can change other ranks. The leaderboard
+cannot tell whether a run with unknown conditions is the same run.
 
 To require a setting from the study, name it in `additional_conditions`
 on the `rates.Result` with its `tested` conditions. For example,
@@ -449,7 +455,9 @@ on the `rates.Result` with its `tested` conditions. For example,
 unlinked until the study reports retention, even if the model's rule
 leaves that setting optional. A second measurement of the same
 configuration cannot supply a policy link for the combined row while
-that evidence is missing. The rate and rank are unaffected.
+that evidence is missing. The rate and rank are unaffected. If the
+counts conflict, each separate unranked row keeps the links supported
+by its own reports.
 
 The leaderboard groups runs by the conditions for the sign-in path used.
 A Codex run with an individual sign-in and one with a project key keep
@@ -466,8 +474,8 @@ leaderboard compares both that approval and the user tier. This keeps
 the policy link with the grant it supports.
 
 Even a source with a missing rate can identify retention
-as relevant. Its own row stays unranked. A measurement and its linked
-copy share a row. Different retention settings keep separate rows.
+as relevant. Its own row stays unranked. Different retention settings
+keep separate rows.
 The board's `observations` keep each source's facts, field declarations,
 and policy link for `rates.Evaluation.from_board`.
 

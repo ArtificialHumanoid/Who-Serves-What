@@ -220,12 +220,12 @@ class Rule:
 
     def _ordered_requirements(self):
         """Order the source checks and supply the selected path's minimum checks."""
-        # A test accepting every value cannot fail or require study evidence.
-        # Only the first occurrence of any other test can reach its fallback.
-        supplied = {}
-        for check in self.requirements:
-            if check.accepts != _DOMAINS[check.condition]:
-                supplied.setdefault(check._predicate(), check)
+        # A check that cannot fail must not displace a mandatory check.
+        # Match the original predicate before narrowing its accepted values.
+        supplied = {
+            check._predicate(): check
+            for check, _ in _reachable_checks(self.requirements)
+        }
         if not supplied:
             return ()
 
@@ -303,27 +303,37 @@ def _grant_prerequisites(remaining):
 
 
 def _reachable_checks(ordered):
-    """Restrict each check to values that passed all earlier checks."""
+    """Yield each test that can fail and the values that can still pass it."""
     remaining = {}
-    checks = []
     for check in ordered:
         possible, passing = check._narrow(remaining)
         if passing == possible:
             continue
+        yield check, passing
+        if not passing:
+            break
+        remaining[check.condition] = passing
+
+
+def _narrow_checks(ordered):
+    """Restrict each check to values that passed all earlier checks."""
+    checks = []
+    fallback = None
+    for check, passing in _reachable_checks(ordered):
         if not passing:
             # The earlier check already identifies this field. No later
             # check or grant prerequisite can affect the outcome.
-            return checks, remaining, (check.otherwise, check.condition)
-        remaining[check.condition] = passing
+            fallback = check.otherwise, check.condition
+            break
         if passing != check.accepts:
             check = replace(check, accepts=passing)
         checks.append(check)
-    return checks, remaining, None
+    return checks, {check.condition: check.accepts for check in checks}, fallback
 
 
 def _effective_requirements(ordered):
     """Complete shared prerequisites and keep the source's own study fields."""
-    checks, remaining, fallback = _reachable_checks(ordered)
+    checks, remaining, fallback = _narrow_checks(ordered)
     required = remaining.keys()
     if fallback is not None:
         return tuple(checks), required, fallback
@@ -345,7 +355,7 @@ def _effective_requirements(ordered):
         ):
             index -= 1
     # Inferred prerequisites can also narrow a previous source check.
-    checks, reachable, fallback = _reachable_checks(checks)
+    checks, reachable, fallback = _narrow_checks(checks)
     return tuple(checks), required & reachable.keys(), fallback
 
 
@@ -479,11 +489,13 @@ def _check_policy(rule, checks):
     # Model access is the first check of every conditional rule.
     if checks and checks[0].otherwise == _STANDARD:
         return _UNKNOWN, "conflicting_rules"
-    if rule.provider != "OpenAI" or rule.access_tier not in _TIERS:
+    if rule.provider != "OpenAI":
         return None
     exclusion = _unsupported_path(rule.product, rule.path, rule.access_tier)
     if exclusion:
         return _UNAVAILABLE, exclusion
+    if rule.access_tier not in _TIERS:
+        return None
     if rule.access_tier == "Standard" and rule.safeguards == _REDUCED:
         return _UNKNOWN, "conflicting_rules"
     if checks and rule.product in ("Codex", "Responses API"):

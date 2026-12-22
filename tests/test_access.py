@@ -381,6 +381,8 @@ class AccessTests(unittest.TestCase):
         for facts, product, tier, reason in (
             (PERSON, "Responses API", BLUE, "project_required"),
             (WORKSPACE, "Responses API", BLUE, "project_required"),
+            (PERSON, "Responses API", "Other tier", "project_required"),
+            (WORKSPACE, "Responses API", "Other tier", "project_required"),
             (PERSON, "Codex", RED, "individual_blue_only"),
         ):
             with self.subTest(path=facts.path, product=product, tier=tier):
@@ -756,6 +758,34 @@ class AccessTests(unittest.TestCase):
             report = access.compare(facts, rules=[rule])
             self.assertFalse(report["results"])
             self.assertEqual(only(report, "review")["reason"], "conflicting_rules")
+
+    def test_an_unreachable_grant_cannot_replace_the_minimum_check(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        *prefix, minimum = base.requirements
+        strict = replace(minimum, accepts=(RED,))
+        first = access.Requirement("retention", ("standard",), "standard_safeguards")
+        stop = access.Requirement("retention", ("zdr_validated",), "unavailable")
+        for suffix in (
+            (strict,),
+            (replace(strict, otherwise="unavailable"),),
+            (first, stop),
+        ):
+            implicit = replace(base, requirements=(*prefix, *suffix))
+            padded = replace(implicit, requirements=(*implicit.requirements, minimum))
+            for tier in (None, "Standard", BLUE, RED):
+                facts = replace(
+                    WORKSPACE,
+                    workspace_approval=RED,
+                    user_tier=tier,
+                    retention="standard",
+                )
+                with self.subTest(tier=tier, suffix=suffix):
+                    self.assert_equivalent_rules(facts, implicit, padded)
+                    if tier == "Standard":
+                        self.assertEqual(
+                            only(access.compare(facts, rules=[padded]))["status"],
+                            "standard_safeguards",
+                        )
 
     def test_source_agreement_uses_only_values_that_can_reach_each_check(self):
         for facts, filters in ((WORKSPACE, CODEX), (PROJECT, API)):
@@ -1222,6 +1252,36 @@ class MeasuredResultsTests(unittest.TestCase):
             run,
         )
 
+    def test_redundant_minimum_check_cannot_prevent_a_link(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        *prefix, minimum = base.requirements
+        strict = replace(minimum, accepts=(RED,))
+        implicit = replace(base, requirements=(*prefix, strict))
+        padded = replace(implicit, requirements=(*implicit.requirements, minimum))
+        run = replace(self.measured, safeguards="standard_safeguards")
+        for rules in permutations((implicit, padded)):
+            linked = access.link_result(
+                run, tested=WORKSPACE, as_of=CHECKED, rules=rules
+            )
+            self.assertEqual(linked.access_rules_url, base.source_url)
+
+    def test_use_the_linked_result_in_place_of_an_observation_without_facts(self):
+        original = self.measured
+        linked = access.link_result(original, tested=WORKSPACE, as_of=CHECKED)
+        other = replace(original, settings="Other", numerator=9)
+        known = replace(original, tested=WORKSPACE)
+        for rows, positions in (
+            ((linked, other), [1, 2]),
+            ((known, linked, other), [1, 2]),
+            ((original, linked, other), [1, 1, 3]),
+        ):
+            study = replace(self.study, results=rows)
+            (board,) = rates.leaderboards(evaluations=[study])
+            self.assertEqual([r["position"] for r in board["ranked"]], positions)
+            self.assertEqual(
+                rates.Evaluation.from_board(json.loads(json.dumps(board))), study
+            )
+
     def test_an_unconditional_check_cannot_change_the_tested_configuration(self):
         (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
         for check in (
@@ -1654,6 +1714,29 @@ class MeasuredResultsTests(unittest.TestCase):
                     rates.Evaluation.from_board(json.loads(json.dumps(board))),
                     evaluation,
                 )
+
+    def test_conflicting_reports_keep_only_their_own_supported_links(self):
+        linked = access.link_result(self.measured, tested=WORKSPACE, as_of=CHECKED)
+        self.assertTrue(linked.access_rules_url)
+        missing = replace(
+            self.measured,
+            tested=WORKSPACE,
+            additional_conditions=("retention",),
+            numerator=6,
+        )
+        copy = replace(linked, numerator=6)
+        for rows in permutations((linked, missing, copy)):
+            study = replace(self.study, results=rows)
+            (board,) = rates.leaderboards(evaluations=[study])
+            self.assertFalse(board["ranked"])
+            self.assertEqual(len(board["unranked"]), 2)
+            for row in board["unranked"]:
+                self.assertEqual(row["reason"], "ambiguous_rate")
+                expected = linked.access_rules_url if row["numerator"] == 3 else None
+                self.assertEqual(row["access_rules_url"], expected)
+            restored = rates.Evaluation.from_board(json.loads(json.dumps(board)))
+            self.assertEqual(restored, study)
+            self.assertEqual(rates.leaderboards(evaluations=[restored]), [board])
 
     def test_linked_rules_can_add_conditions_to_the_sign_in_path(self):
         (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")

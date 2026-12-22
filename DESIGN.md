@@ -430,11 +430,15 @@ evidence and goes to `review`.
 Neither case can supply a policy link for a measurement.
 
 Apply the same minimum checks to every conditional rule, even if it
-omits one of them. The Responses API requires a project, and an
-individual sign-in cannot qualify for Red.
+omits one of them. OpenAI's Responses API requires a project even
+when a caller supplies a custom tier. An individual sign-in cannot
+qualify for Red.
 
-Match a required check by its condition and accepted values. If the
-source supplies that check, keep its explicit outcome on failure.
+First exclude source checks that can never fail or follow an unavoidable
+fallback. Otherwise, a redundant Blue-or-Red check after a Red-only
+check could displace the minimum Blue check. Match each remaining
+check by its condition and original accepted values. If the source
+supplies a required check, keep its explicit outcome on failure.
 For example, a source can leave the outcome of a failed user tier
 check unknown. Only the first occurrence of an identical test can
 fail. A more permissive test still needs the minimum check. A rule
@@ -571,13 +575,18 @@ use each observation's retention setting. A source can identify
 retention as relevant even when it omits the rate. Its row remains
 unranked and contributes no count or rate to the comparison.
 A known setting and an unknown setting remain distinct. A measurement
-and its linked copy with identical settings share one row.
+and its linked copy with identical settings share one row. When linking
+supplies the first record of the tested conditions, replace the original
+measurement to avoid counting it twice.
 
-Before carrying policy links onto a combined row, check each
-observation's study requirements for that configuration. If evidence
-is missing or contradicts a required grant, leave the combined row
-unlinked. Keep its count bounds and rank, and retain the original
-links in the source observations.
+Check the study requirements of the observations combined into each
+row. If evidence is missing or contradicts a required grant, leave the
+row unlinked. Keep its count bounds and rank, and retain the original
+links in the source observations. Conflicting counts produce separate
+unranked rows. A missing requirement for a report of six events cannot
+remove a valid link from a separate report of three. A source without
+a rate identifies no particular count, so its requirements apply to
+the entire configuration.
 
 The board keeps each source observation's original field names and
 values for replay. Multiple source URLs can still describe the same

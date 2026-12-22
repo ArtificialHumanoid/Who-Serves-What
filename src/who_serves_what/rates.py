@@ -253,23 +253,29 @@ class _Measurement:
     row: dict
     low: int
     high: int
+    linkable: bool
     width: Fraction = Fraction(0)
 
 
-def _measure(row):
+def _measure(row, linkable):
     """Bound whole counts exactly, keeping reported precision separate from the value."""
     total = row["denominator"]
     if row["numerator"] is not None:
         count = row["numerator"]
-        return _Measurement(row, count, count)
+        return _Measurement(row, count, count, linkable)
 
     lower, upper = _bounds(row["rate"])
     low = max(0, ceil(lower * total / 100))
     high = min(total, floor(upper * total / 100))
-    return _Measurement(row, low, high, upper - lower)
+    return _Measurement(row, low, high, linkable, upper - lower)
 
 
 def _attach_links(row, measurements):
+    # Conflicting counts produce separate rows. Each row needs evidence
+    # only from the reports that contributed to it.
+    if not all(m.linkable for m in measurements):
+        row["access_rules_url"] = None
+        return
     urls = (m.row["access_rules_url"] for m in measurements)
     links = list(dict.fromkeys(url for url in urls if url))
     if links:
@@ -324,21 +330,20 @@ def _group_measurements(observations):
         names = sorted(additional[key])
         values = tuple(row["tested"][name] for name in names)
         configuration = key, values
-        if result.additional_conditions and not result.tested._supports_link(
+        linkable = not result.additional_conditions or result.tested._supports_link(
             result._study_requirements()
-        ):
-            incomplete.add(configuration)
+        )
         if "reason" in row:
+            # A report without a rate applies to the entire configuration.
+            if not linkable:
+                incomplete.add(configuration)
             continue
         row["additional_conditions"] = names or None
         row["policy_added_conditions"] = None
-        groups[configuration].append(_measure(row))
-    # A URL from one observation cannot validate a combined measurement
-    # that lacks a setting required by another observation.
-    for configuration in incomplete:
-        for measurement in groups.get(configuration, ()):
-            measurement.row["access_rules_url"] = None
-    return groups.values()
+        groups[configuration].append((row, linkable))
+    for configuration, group in groups.items():
+        complete = configuration not in incomplete
+        yield [_measure(row, complete and linkable) for row, linkable in group]
 
 
 def _board(task, evaluation, results):
