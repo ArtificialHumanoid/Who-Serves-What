@@ -151,6 +151,16 @@ class Requirement:
     def _predicate(self):
         return self.condition, self.accepts
 
+    def _passing(self, remaining):
+        """Restrict this condition to values that can pass the next check."""
+        values = remaining.get(self.condition, _DOMAINS[self.condition])
+        return tuple(value for value in values if value in self.accepts)
+
+    def _can_fail(self, remaining):
+        return self._passing(remaining) != remaining.get(
+            self.condition, _DOMAINS[self.condition]
+        )
+
 
 @dataclass(frozen=True, kw_only=True)
 class Rule:
@@ -195,26 +205,27 @@ class Rule:
 
     def _effective_requirements(self):
         """Supply mandatory checks without changing the source observation."""
-        if not self.requirements:
-            return ()
-        first = (_MODEL_ACCESS,)
-        grants = ()
-        if self.provider == "OpenAI" and self.access_tier in (_BLUE, _RED):
-            first += (_REQUEST_ENABLED,)
-            grants = _daybreak_grants(self.path, self.access_tier)
         # A test accepting every value cannot fail or require study evidence.
         # Only the first occurrence of any other test can reach its fallback.
         supplied = {}
         for check in self.requirements:
             if check.accepts != _DOMAINS[check.condition]:
                 supplied.setdefault(check._predicate(), check)
+        if not supplied:
+            return ()
+
+        first = (_MODEL_ACCESS,)
+        grants = ()
+        if self.provider == "OpenAI" and self.access_tier in (_BLUE, _RED):
+            first += (_REQUEST_ENABLED,)
+            grants = _daybreak_grants(self.path, self.access_tier)
         checks = [supplied.pop(check._predicate(), check) for check in first]
         checks.extend(supplied.values())
         # Fill gaps in sign-in order while preserving explicit policy ordering.
         for index, grant in enumerate(grants, start=len(first)):
             if grant._predicate() not in supplied:
                 checks.insert(index, grant)
-        return tuple(checks)
+        return _with_grant_prerequisites(checks)
 
     @classmethod
     def _from_observation(cls, row):
@@ -252,6 +263,50 @@ def _daybreak_grants(path, tier):
     if path == "project":
         checks.append(Requirement("named_project", (True,), _UNAVAILABLE))
     checks.append(Requirement(grant, approved, fallback))
+    return tuple(checks)
+
+
+def _grant_prerequisites(remaining):
+    """Yield the minimum checks shared by every tier that can still pass."""
+    deferred = set()
+    for path, (_, field) in _GRANTS.items():
+        tiers = remaining.get(field, ())
+        prerequisites = defaultdict(list)
+        for tier in tiers:
+            for check in _daybreak_grants(path, tier):
+                if check.condition != field:
+                    prerequisites[check.condition].append(check)
+        for checks in prerequisites.values():
+            fallbacks = deferred.union(c.otherwise for c in checks)
+            if len(checks) == len(tiers) and len(fallbacks) == 1:
+                # Tiers are ordered from least to most restrictive.
+                yield checks[0]
+            else:
+                # Leave tier-specific tests in their branches. A later check
+                # with a different fallback cannot run ahead of them.
+                deferred.update(c.otherwise for c in checks if c._can_fail(remaining))
+
+
+def _with_grant_prerequisites(checks):
+    """Complete a partially stated sequence without reordering explicit checks."""
+    remaining = {}
+    for check in checks:
+        remaining[check.condition] = check._passing(remaining)
+
+    # Fill gaps in a partially stated sequence, such as a named project
+    # without its organization approval. A different fallback makes the
+    # order significant, so keep those checks after the explicit tests.
+    shared = tuple(_grant_prerequisites(remaining))
+    missing = {check for check in shared if check._can_fail(remaining)}
+    index = len(checks)
+    for check in reversed(shared):
+        if check in missing:
+            checks.insert(index, check)
+            missing.remove(check)
+        elif checks[index - 1] == check and all(
+            other.otherwise == check.otherwise for other in missing
+        ):
+            index -= 1
     return tuple(checks)
 
 
@@ -401,28 +456,34 @@ def _check_policy(rule, checks):
     return None
 
 
+@dataclass(frozen=True)
+class _Decision:
+    status: str
+    reason: str
+    required: frozenset[str] = frozenset()
+
+
 def _decide(evidence, conditions):
-    if any(
-        not _present(r.source_url)
-        or r.checked_on is None
-        or r.safeguards is None
-        or (not r.requirements and r.safeguards != _UNAVAILABLE)
-        for r in evidence
-    ):
-        return _UNKNOWN, "missing_evidence"
-    policies = {
-        (r.program, r.safeguards, r._effective_requirements(), r.reason)
-        for r in evidence
-    }
+    policies = set()
+    for rule in evidence:
+        checks = rule._effective_requirements()
+        if (
+            not _present(rule.source_url)
+            or rule.checked_on is None
+            or rule.safeguards is None
+            or (not checks and rule.safeguards != _UNAVAILABLE)
+        ):
+            return _Decision(_UNKNOWN, "missing_evidence")
+        policies.add((rule.program, rule.safeguards, checks, rule.reason))
     if len(policies) > 1:
-        return _UNKNOWN, "conflicting_rules"
+        return _Decision(_UNKNOWN, "conflicting_rules")
     _, status, checks, reason = policies.pop()
     decision = _check_policy(evidence[0], checks)
     if decision is not None:
-        return decision
-    required = {check.condition for check in checks}
+        return _Decision(*decision)
+    required = frozenset(check.condition for check in checks)
     paths = _grant_paths(required)
-    return _apply_checks(
+    outcome = _apply_checks(
         checks,
         conditions,
         (status, reason),
@@ -430,6 +491,7 @@ def _decide(evidence, conditions):
         grants=[path for path in paths if _GRANTS[path][1] in required],
         conflicting_grant=any(conditions._conflicting_grant(path) for path in paths),
     )
+    return _Decision(*outcome, required)
 
 
 def _apply_checks(
@@ -445,7 +507,7 @@ def _apply_checks(
         if actual is None:
             # Only values that passed all earlier checks can reach this one.
             possible = remaining.get(check.condition, _DOMAINS[check.condition])
-            passing = tuple(v for v in possible if v in check.accepts)
+            passing = check._passing(remaining)
             if not passing:
                 outcome = check.otherwise, check.condition
                 break
@@ -513,17 +575,17 @@ def compare(
             dict(filters, path=conditions.path, status=_UNKNOWN, reason="missing_rule")
         )
     for evidence in groups.values():
-        status, reason = _decide(evidence, conditions)
+        decision = _decide(evidence, conditions)
         first = evidence[0]
         row = {
             key: getattr(first, key)
             for key in ("provider", "model_version", "product", "access_tier", "path")
         }
-        row.update(status=status, reason=reason)
+        row.update(status=decision.status, reason=decision.reason)
         for key in ("checked_on", "source_url", "program"):
             values = {getattr(r, key) for r in evidence}
             row[key] = values.pop() if len(values) == 1 else None
-        (review if status == _UNKNOWN else results).append(row)
+        (review if decision.status == _UNKNOWN else results).append(row)
     return {
         "filters": filters,
         "conditions": asdict(conditions),
@@ -583,12 +645,11 @@ def link_result(
     )
     if not evidence:
         return result
-    status, _ = _decide(evidence, tested)
-    required = {check.condition for check in evidence[0]._effective_requirements()}
-    required.update(result.additional_conditions or ())
+    decision = _decide(evidence, tested)
+    required = decision.required.union(result.additional_conditions or ())
     if (
-        status not in (_STANDARD, _REDUCED)
-        or status != result.safeguards
+        decision.status not in (_STANDARD, _REDUCED)
+        or decision.status != result.safeguards
         or len({r.source_url for r in evidence}) != 1
         or any(getattr(tested, name) is None for name in required)
         or (

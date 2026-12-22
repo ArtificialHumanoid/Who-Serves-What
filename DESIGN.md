@@ -423,10 +423,15 @@ field the rule checks first. If the rule requires a grant on another
 path, verify its approval and, for a project grant, its named project.
 An approval check alone does not require the study to report a grant.
 
-Apply the same minimum checks to a supplied rule, even if it omits
-one of them. The Responses API requires a project, and an individual
-sign-in cannot qualify for Red. A rule with no checks needs review
-unless it declares the configuration unavailable.
+Apply the minimum checks only if a source supplies at least one
+requirement that can fail. Otherwise, an explicit denial stays
+`unavailable` even when Daybreak is off. Any other claim lacks
+evidence and goes to `review`.
+Neither case can supply a policy link for a measurement.
+
+Apply the same minimum checks to every conditional rule, even if it
+omits one of them. The Responses API requires a project, and an
+individual sign-in cannot qualify for Red.
 
 Match a required check by its condition and accepted values. If the
 source supplies that check, keep its explicit outcome on failure.
@@ -469,10 +474,24 @@ Supply `rules=` with complete dated snapshots per provider. Add a new
 snapshot when a table changes. Select the newest check on or before
 `as_of` for each provider **before** applying model and tier filters.
 This keeps removed rows from reappearing with obsolete terms.
-Undated evidence needs review. Compare sources after adding the
-mandatory checks. Two rules can agree even if only one states the
-model access requirement explicitly. Agreeing sources share a decision
-and retain their individual links. Conflicting rules stay in `review`.
+Undated evidence needs review.
+
+Compare sources using the same ordered requirements used to decide
+access and link measurements. Include prerequisites shared by all
+qualifying grants. For example, if two workspace rules require a
+Blue or Red project grant, they can agree even when only one states
+that the project must be named. If Standard also qualifies, the
+named project applies only to the Daybreak grants. An unconditional
+requirement for a named project would then change the rule.
+
+Keep tier-specific fallbacks in order. A missing workspace approval
+can leave the outcome uncertain even when a later project check would
+deny access. When several checks explain the same result, the completed
+order determines the reason. For example, the inferred project checks
+consider organization approval before project type.
+
+Agreeing sources share a decision and retain their individual links.
+Conflicting rules stay in `review`.
 
 The JSON report stores the filters, supplied facts, and full matching
 rules, including their requirements in the order supplied.
