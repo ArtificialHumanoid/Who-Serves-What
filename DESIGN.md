@@ -408,9 +408,18 @@ needs its own enablement in an approved organization. Individual
 approval applies only to the approved ChatGPT sign-in.
 
 For an active request, a user or project grant above the reported
-approval needs review. Check for that conflict before applying any
-sign-in fallback. For example, a Blue user in a Standard workspace
-needs review even if a Red rule checks the user's tier first.
+approval needs review. Check for that conflict at the first sign-in
+check. Earlier checks still apply in order. For example, if a custom
+rule checks retention before request activation, passing that check
+allows a disabled request to use its usual fallback. A check accepting
+every value cannot trigger a grant conflict.
+
+Check both sides of each grant and approval pair used by the rule.
+For example, a project rule can also require a Blue workspace user.
+A Blue grant in a Standard workspace needs review regardless of which
+field the rule checks first. If the rule requires a grant on another
+path, verify its approval and, for a project grant, its named project.
+An approval check alone does not require the study to report a grant.
 
 Apply the same minimum checks to a supplied rule, even if it omits
 one of them. The Responses API requires a project, and an individual
@@ -480,10 +489,17 @@ and retention. The bundled project rules ignore personal and workspace
 permissions.
 
 Custom rules can add conditions to a path. When linking a result,
-save the names of these fields in `additional_conditions`. The values
-stay in `tested`. For measurements that otherwise describe the same
-configuration, compare the union of the fields named by those
-measurements. For example, if one source requires workspace retention,
+save the names of these fields and their dependencies in
+`additional_conditions`. The values stay in `tested`. For example,
+if a project rule checks workspace approval, compare both that approval
+and the user tier. Otherwise, a policy link could appear beside a
+contradictory grant.
+
+For measurements that otherwise describe the same configuration,
+collect the fields across all observations and include their dependencies
+before grouping. One source might name only the organization approval
+while another reports a project grant that requires a named project.
+If one source requires workspace retention,
 use each observation's retention setting. A source can identify
 retention as relevant even when it omits the rate. Its row remains
 unranked and contributes no count or rate to the comparison.

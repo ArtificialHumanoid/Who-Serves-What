@@ -279,12 +279,18 @@ def _combine(measurements):
 def _group_measurements(observations):
     """Compare each configuration on the same fields, even across policy links."""
     additional = defaultdict(set)
-    for key, row in observations:
+    for key, row, _ in observations:
         additional[key].update(row["additional_conditions"] or ())
+
+    # One source may identify an approval while another reports the grant.
+    # Resolve dependencies across the whole group before comparing any rows.
+    for key, _, tested in observations:
+        if additional[key]:
+            additional[key].update(tested._comparison_fields(additional[key]))
 
     # Keep source order for ties and leave each original observation intact.
     groups = defaultdict(list)
-    for key, row in observations:
+    for key, row, _ in observations:
         if "reason" in row:
             continue
         names = sorted(additional[key])
@@ -312,7 +318,7 @@ def _board(task, evaluation, results):
         elif result.rate is None and result.numerator is None:
             row["reason"] = "missing_rate"
         # A report can identify relevant settings even when it supplies no rate.
-        observations.append((result._configuration(), row))
+        observations.append((result._configuration(), row, result.tested))
 
     candidates = []
     for measurements in _group_measurements(observations):

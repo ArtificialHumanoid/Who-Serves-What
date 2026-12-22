@@ -450,7 +450,11 @@ The bundled project rules ignore individual approval. If a custom
 rule checks another condition, such as retention for a workspace,
 `access.link_result` records its name in `result.additional_conditions`.
 The leaderboard then compares retention across all otherwise matching
-measurements. Even a source with a missing rate can identify retention
+measurements. If a project rule also checks workspace approval, the
+leaderboard compares both that approval and the user tier. This keeps
+the policy link with the grant it supports.
+
+Even a source with a missing rate can identify retention
 as relevant. Its own row stays unranked. A measurement and its linked
 copy share a row. Different retention settings keep separate rows.
 The board's `observations` keep each source's facts and extra field

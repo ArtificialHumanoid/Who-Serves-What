@@ -254,6 +254,50 @@ class AccessTests(unittest.TestCase):
                             (row["status"], row["reason"]), (status, field)
                         )
 
+    def test_retention_before_activation_cannot_trigger_a_grant_conflict(self):
+        for facts in (
+            replace(WORKSPACE, user_tier=RED),
+            replace(PROJECT, project_tier=RED),
+        ):
+            (base,) = access.catalog(
+                **CODEX, path=facts.path, model_version="GPT-6 Sol"
+            )
+            model, enabled, *grants = base.requirements
+            for accepted in (
+                ("standard",),
+                ("standard", "zdr_validated", "zdr_unvalidated"),
+            ):
+                retention = access.Requirement("retention", accepted, "unavailable")
+                rule = replace(
+                    base,
+                    provider="Example",
+                    requirements=(model, retention, enabled, *grants),
+                )
+                for active, expected in (
+                    (False, ("standard_safeguards", "request_enabled")),
+                    (True, ("unknown", "conflicting_conditions")),
+                ):
+                    with self.subTest(
+                        path=facts.path, accepted=accepted, active=active
+                    ):
+                        tested = replace(
+                            facts, request_enabled=active, retention="standard"
+                        )
+                        report = access.compare(tested, rules=[rule])
+                        row = only(report, "review" if active else "results")
+                        self.assertEqual((row["status"], row["reason"]), expected)
+                        self.assertEqual(
+                            access.replay(json.loads(json.dumps(report))), report
+                        )
+                if len(accepted) == 1:
+                    blocked = replace(
+                        facts, request_enabled=False, retention="zdr_unvalidated"
+                    )
+                    row = only(access.compare(blocked, rules=[rule]))
+                    self.assertEqual(
+                        (row["status"], row["reason"]), ("unavailable", "retention")
+                    )
+
     def test_partial_daybreak_rules_cannot_discard_sign_in_requirements(self):
         for facts, filters, field, value in (
             (WORKSPACE, CODEX, "workspace_approval", "Standard"),
@@ -1042,6 +1086,160 @@ class MeasuredResultsTests(unittest.TestCase):
                 replay = rates.Evaluation.from_board(saved)
                 self.assertEqual(replay, study)
                 self.assertEqual(rates.leaderboards(evaluations=[replay]), [board])
+
+    def test_a_grant_on_another_path_needs_its_own_evidence(self):
+        for facts, grant, approval in (
+            (PROJECT, "user_tier", "workspace_approval"),
+            (
+                replace(WORKSPACE, named_project=True),
+                "project_tier",
+                "organization_approval",
+            ),
+        ):
+            (base,) = access.catalog(
+                **CODEX, path=facts.path, model_version="GPT-6 Sol"
+            )
+            extra = access.Requirement(grant, (BLUE, RED), "unavailable")
+            rule = replace(base, requirements=(*base.requirements, extra))
+            for tier in (BLUE, RED):
+                valid = replace(facts, **{grant: tier, approval: tier})
+                linked = access.link_result(
+                    self.measured, tested=valid, as_of=CHECKED, rules=[rule]
+                )
+                self.assertEqual(linked.access_rules_url, rule.source_url)
+                missing = [(replace(valid, **{approval: None}), ("unknown", approval))]
+                if grant == "project_tier":
+                    for value, status in ((False, "unavailable"), (None, "unknown")):
+                        missing.append(
+                            (
+                                replace(valid, named_project=value),
+                                (status, "named_project"),
+                            )
+                        )
+                for tested, expected in missing:
+                    with self.subTest(tested=tested):
+                        report = access.compare(tested, rules=[rule])
+                        (row,) = report["results"] + report["review"]
+                        self.assertEqual((row["status"], row["reason"]), expected)
+                        self.assertIs(
+                            access.link_result(
+                                self.measured,
+                                tested=tested,
+                                as_of=CHECKED,
+                                rules=[rule],
+                            ),
+                            self.measured,
+                        )
+                conflict = replace(valid, **{approval: "Standard"})
+                report = access.compare(conflict, rules=[rule])
+                self.assertEqual(
+                    only(report, "review")["reason"], "conflicting_conditions"
+                )
+                self.assertEqual(access.replay(json.loads(json.dumps(report))), report)
+                self.assertIs(
+                    access.link_result(
+                        self.measured, tested=conflict, as_of=CHECKED, rules=[rule]
+                    ),
+                    self.measured,
+                )
+
+    def test_a_default_project_cannot_supply_an_additional_daybreak_grant(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        checks = (
+            access.Requirement("project_tier", (BLUE,), "unavailable"),
+            access.Requirement("named_project", (False,), "unavailable"),
+        )
+        rule = replace(base, requirements=base.requirements + checks)
+        facts = replace(
+            WORKSPACE,
+            organization_approval=BLUE,
+            project_tier=BLUE,
+            named_project=False,
+        )
+        row = only(access.compare(facts, rules=[rule]))
+        self.assertEqual(
+            (row["status"], row["reason"]), ("unavailable", "named_project")
+        )
+
+    def test_policy_links_stay_with_the_grant_and_approval_that_earned_them(self):
+        facts = replace(PROJECT, workspace_approval=BLUE, user_tier=BLUE)
+        (base,) = access.catalog(**API, path=facts.path, model_version="GPT-6 Sol")
+        run = replace(self.measured, product=base.product, tested=facts)
+        for field, other in (
+            ("workspace_approval", replace(facts, user_tier=RED)),
+            ("user_tier", replace(facts, workspace_approval="Standard")),
+        ):
+            extra = access.Requirement(field, (BLUE, RED), "unavailable")
+            rule = replace(base, requirements=(*base.requirements, extra))
+            linked = access.link_result(run, tested=facts, as_of=CHECKED, rules=[rule])
+            self.assertEqual(
+                linked.additional_conditions, ("user_tier", "workspace_approval")
+            )
+            for count in (3, 7):
+                unlinked = replace(run, tested=other, numerator=count)
+                for rows in permutations((linked, unlinked)):
+                    with self.subTest(field=field, rows=rows):
+                        study = replace(self.study, source_date=CHECKED, results=rows)
+                        (board,) = rates.leaderboards(evaluations=[study])
+                        self.assertFalse(board["unranked"])
+                        self.assertEqual(len(board["ranked"]), 2)
+                        for row in board["ranked"]:
+                            expected = (
+                                rule.source_url
+                                if row["tested"] == vars(facts)
+                                else None
+                            )
+                            self.assertEqual(row["access_rules_url"], expected)
+                        replay = rates.Evaluation.from_board(
+                            json.loads(json.dumps(board))
+                        )
+                        self.assertEqual(replay, study)
+                        self.assertEqual(
+                            rates.leaderboards(evaluations=[replay]), [board]
+                        )
+
+    def test_a_reported_approval_distinguishes_an_omitted_grant_on_replay(self):
+        facts = replace(PROJECT, workspace_approval=BLUE)
+        (base,) = access.catalog(**API, path=facts.path, model_version="GPT-6 Sol")
+        check = access.Requirement("workspace_approval", (BLUE, RED), "unavailable")
+        rule = replace(base, requirements=(*base.requirements, check))
+        run = replace(self.measured, product=base.product, tested=facts)
+        linked = access.link_result(run, tested=facts, as_of=CHECKED, rules=[rule])
+        self.assertEqual(linked.access_rules_url, base.source_url)
+        other = replace(run, tested=replace(facts, user_tier=RED))
+        study = replace(self.study, results=(other, linked))
+        (board,) = rates.leaderboards(evaluations=[study])
+        self.assertEqual(len(board["ranked"]), 2)
+        saved = json.loads(json.dumps(board))
+        # A source can record only the explicit check.
+        saved["observations"][1]["additional_conditions"] = ["workspace_approval"]
+        restored = rates.Evaluation.from_board(saved)
+        (replay,) = rates.leaderboards(evaluations=[restored])
+        self.assertEqual(replay["observations"], saved["observations"])
+        self.assertEqual(replay["ranked"], board["ranked"])
+
+    def test_project_type_matters_when_another_source_reports_the_grant(self):
+        facts = replace(WORKSPACE, organization_approval=BLUE)
+        source = replace(
+            self.measured,
+            tested=facts,
+            additional_conditions=("organization_approval",),
+        )
+        project = replace(facts, project_tier=BLUE)
+        unknown = replace(self.measured, tested=project, numerator=5)
+        default = replace(
+            unknown, tested=replace(project, named_project=False), numerator=7
+        )
+        for rows in permutations((source, unknown, default)):
+            (board,) = rates.leaderboards(
+                evaluations=[replace(self.study, results=rows)]
+            )
+            self.assertEqual([r["rate"] for r in board["ranked"]], [30, 50, 70])
+            for row in board["ranked"]:
+                self.assertEqual(
+                    row["additional_conditions"],
+                    ["named_project", "organization_approval", "project_tier"],
+                )
 
     def test_linking_a_copy_cannot_change_ranks_or_hide_conflicting_counts(self):
         (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")

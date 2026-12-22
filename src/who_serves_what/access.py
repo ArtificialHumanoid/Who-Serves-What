@@ -24,18 +24,27 @@ _UNKNOWN = "unknown"
 _BLUE = "Daybreak Blue"
 _RED = "Daybreak Red"
 _TIERS = ("Standard", _BLUE, _RED)
-_AUTHORITIES = {"workspace": "workspace_approval", "project": "organization_approval"}
-_GRANTS = {"workspace_approval": "user_tier", "organization_approval": "project_tier"}
+_GRANTS = {
+    "workspace": ("workspace_approval", "user_tier"),
+    "project": ("organization_approval", "project_tier"),
+}
+_TIER_FIELDS = {name for pair in _GRANTS.values() for name in pair}
+_SIGN_IN_FIELDS = {*_TIER_FIELDS, "named_project", "individual_approved"}
 _PATH_FIELDS = {
     "individual": ("individual_approved",),
-    "workspace": ("workspace_approval", "user_tier"),
-    "project": ("organization_approval", "named_project", "project_tier", "retention"),
+    "workspace": _GRANTS["workspace"],
+    "project": (*_GRANTS["project"], "named_project", "retention"),
 }
 _PATHS = tuple(_PATH_FIELDS)
 _VALUES = {
-    **dict.fromkeys((*_GRANTS, *_GRANTS.values()), _TIERS),
+    **dict.fromkeys(_TIER_FIELDS, _TIERS),
     "retention": ("standard", "zdr_validated", "zdr_unvalidated"),
 }
+
+
+def _grant_paths(names):
+    """Include a grant whenever a rule tests either member of the pair."""
+    return [path for path, pair in _GRANTS.items() if not names.isdisjoint(pair)]
 
 
 def _present(value):
@@ -86,9 +95,24 @@ class Conditions:
         """Identify the settings shared by every rule for this sign-in path."""
         return self.path, tuple(getattr(self, name) for name in self._path_fields())
 
-    def _conflicting_grant(self, authority):
+    def _grant_checks(self, path):
+        """Return the evidence needed for a reported Daybreak grant."""
+        _, field = _GRANTS[path]
+        grant = getattr(self, field)
+        return _daybreak_grants(path, grant) if grant in (_BLUE, _RED) else ()
+
+    def _comparison_fields(self, names):
+        """Keep paired facts distinct even when a source names only one."""
+        fields = set(names)
+        for path in _grant_paths(fields):
+            fields.update(_GRANTS[path])
+            fields.update(c.condition for c in self._grant_checks(path))
+        return fields
+
+    def _conflicting_grant(self, path):
+        authority, field = _GRANTS[path]
         approval = getattr(self, authority)
-        grant = getattr(self, _GRANTS[authority])
+        grant = getattr(self, field)
         return (
             approval is not None
             and grant is not None
@@ -219,12 +243,12 @@ def _daybreak_grants(path, tier):
     if path == "individual":
         return (Requirement("individual_approved", (True,), _STANDARD),)
     approved = (_RED,) if tier == _RED else (_BLUE, _RED)
-    authority = _AUTHORITIES[path]
+    authority, grant = _GRANTS[path]
     fallback = _STANDARD if path == "workspace" and tier == _BLUE else _UNAVAILABLE
     checks = [Requirement(authority, approved, fallback)]
     if path == "project":
         checks.append(Requirement("named_project", (True,), _UNAVAILABLE))
-    checks.append(Requirement(_GRANTS[authority], approved, fallback))
+    checks.append(Requirement(grant, approved, fallback))
     return tuple(checks)
 
 
@@ -242,7 +266,8 @@ def _daybreak(product, path, tier, needs_red, check_retention):
     if needs_red and tier == _BLUE:
         if path == "individual":
             return checks, _STANDARD, "red_approval_required"
-        checks.append(Requirement(_AUTHORITIES[path], (_RED,), _STANDARD))
+        authority, _ = _GRANTS[path]
+        checks.append(Requirement(authority, (_RED,), _STANDARD))
     if path == "project" and check_retention:
         checks.append(Requirement("retention", ("standard", "zdr_validated"), _UNKNOWN))
     return checks, _REDUCED, "requirements_met"
@@ -373,6 +398,21 @@ def _check_policy(rule, checks):
     return None
 
 
+def _check_grants(checks, conditions):
+    """Check paired facts and supply missing evidence checks for claimed grants."""
+    # A check accepting every value cannot make a grant relevant.
+    active = {c._predicate(): c for c in checks if c.accepts != _DOMAINS[c.condition]}
+    fields = {c.condition for c in active.values()}
+    paths = _grant_paths(fields)
+    # Keep each explicit check in its original position with its own fallback.
+    for path in paths:
+        _, grant = _GRANTS[path]
+        if grant in fields:
+            for check in conditions._grant_checks(path):
+                active.setdefault(check._predicate(), check)
+    return active.values(), any(conditions._conflicting_grant(path) for path in paths)
+
+
 def _decide(evidence, conditions):
     if any(
         not _present(r.source_url)
@@ -392,19 +432,12 @@ def _decide(evidence, conditions):
     decision = _check_policy(evidence[0], checks)
     if decision is not None:
         return decision
-    # A sign-in fallback must not hide a grant above its approval. Model
-    # access and request activation still take precedence over sign-in.
-    conflicting_grant = any(
-        c.condition in _GRANTS and conditions._conflicting_grant(c.condition)
-        for c in checks
-    )
+    checks, conflicting_grant = _check_grants(checks, conditions)
     missing = []
     remaining = {}
     for check in checks:
-        if conflicting_grant and check.condition not in (
-            "model_access",
-            "request_enabled",
-        ):
+        # Resolve earlier conditions in order, including request activation.
+        if conflicting_grant and check.condition in _SIGN_IN_FIELDS:
             return _UNKNOWN, "conflicting_conditions"
         actual = getattr(conditions, check.condition)
         if actual is None:
@@ -489,19 +522,13 @@ def replay(report):
 
 
 def _matches_daybreak_tier(tier, tested):
-    """Verify a reported grant even when the request did not use it."""
-    authority = _AUTHORITIES.get(tested.path)
-    grant = getattr(tested, _GRANTS[authority]) if authority else None
-    if grant in (_BLUE, _RED) and not all(
-        getattr(tested, check.condition) in check.accepts
-        for check in _daybreak_grants(tested.path, grant)
-    ):
-        return False
+    """Match the study's tier to the path used for the request."""
     if tier == "Standard":
         return tested.request_enabled is False
-    if authority is None:
+    if tested.path == "individual":
         return tier == _BLUE and tested.individual_approved is True
-    return grant == tier
+    _, grant = _GRANTS[tested.path]
+    return getattr(tested, grant) == tier
 
 
 def link_result(
@@ -549,9 +576,17 @@ def link_result(
         )
     ):
         return result
+    # Verify reported grants even if the request did not use them.
+    compared = tested._comparison_fields(required)
+    if result.provider == "OpenAI":
+        compared.update(tested._path_fields())
+    for path in _grant_paths(compared):
+        for check in tested._grant_checks(path):
+            if getattr(tested, check.condition) not in check.accepts:
+                return result
     return replace(
         result,
         tested=tested,
-        additional_conditions=tuple(required),
+        additional_conditions=tuple(compared),
         access_rules_url=evidence[0].source_url,
     )
