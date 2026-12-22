@@ -105,6 +105,17 @@ class Conditions:
         _, field = _GRANTS[path]
         return _daybreak_grants(path, getattr(self, field))
 
+    def _supports_link(self, required, *, check_path=False):
+        """Require the named facts and verify any relevant grant, even if unused."""
+        if any(getattr(self, name) is None for name in required):
+            return False
+        fields = required.union(self._path_fields()) if check_path else required
+        return all(
+            getattr(self, check.condition) in check.accepts
+            for path in _grant_paths(fields)
+            for check in self._grant_checks(path)
+        )
+
     def _comparison_fields(self, names):
         """Keep paired facts distinct even when a source names only one."""
         fields = set(names)
@@ -334,8 +345,8 @@ def _effective_requirements(ordered):
         ):
             index -= 1
     # Inferred prerequisites can also narrow a previous source check.
-    checks, _, fallback = _reachable_checks(checks)
-    return tuple(checks), required, fallback
+    checks, reachable, fallback = _reachable_checks(checks)
+    return tuple(checks), required & reachable.keys(), fallback
 
 
 def _daybreak(product, path, tier, needs_red, check_retention):
@@ -687,34 +698,27 @@ def link_result(
     if not evidence:
         return result
     decision = _decide(evidence, tested)
-    study_fields = set(result.additional_conditions or ())
+    study_fields = result._study_requirements()
     required = decision.required.union(study_fields)
     if (
         decision.status not in (_STANDARD, _REDUCED)
         or decision.status != result.safeguards
         or len({r.source_url for r in evidence}) != 1
-        or any(getattr(tested, name) is None for name in required)
+        or not tested._supports_link(required, check_path=result.provider == "OpenAI")
         or (
             result.provider == "OpenAI"
             and not _matches_daybreak_tier(result.access_tier, tested)
         )
     ):
         return result
-    # Verify reported grants even if the request did not use them.
+    # A study can independently require a field the policy also checks.
+    # Only the fields added here are for comparison alone.
     compared = tested._comparison_fields(required)
-    if result.provider == "OpenAI":
-        compared.update(tested._path_fields())
-    for path in _grant_paths(compared):
-        for check in tested._grant_checks(path):
-            if getattr(tested, check.condition) not in check.accepts:
-                return result
-    # Keep any requirement the study adds to the policy, including an
-    # otherwise optional setting on the selected path.
-    extra = tested._additional_fields(compared)
-    extra.update(study_fields.difference(decision.required))
+    added = tested._additional_fields(compared) - study_fields
     return replace(
         result,
         tested=tested,
-        additional_conditions=tuple(extra),
+        additional_conditions=tuple(study_fields | added),
+        policy_added_conditions=tuple(added) or None,
         access_rules_url=evidence[0].source_url,
     )

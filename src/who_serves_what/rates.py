@@ -2,7 +2,7 @@
 
 import re
 from collections import defaultdict
-from dataclasses import KW_ONLY, asdict, dataclass, fields
+from dataclasses import KW_ONLY, asdict, dataclass, fields, replace
 from fractions import Fraction
 from math import ceil, floor
 
@@ -38,6 +38,7 @@ class Result:
     settings: str | None = None
     tested: "access.Conditions | None" = None
     additional_conditions: tuple[str, ...] | None = None
+    policy_added_conditions: tuple[str, ...] | None = None
     access_rules_url: str | None = None
     numerator: int | None = None
     denominator: int | None = None
@@ -48,17 +49,23 @@ class Result:
             raise ValueError("Each result needs an exact model version")
         if self.tested is not None and not isinstance(self.tested, access.Conditions):
             raise ValueError("Use access.Conditions for the tested configuration")
-        if self.additional_conditions is not None:
-            if self.tested is None or not isinstance(
-                self.additional_conditions, (list, tuple)
-            ):
+        for field in ("additional_conditions", "policy_added_conditions"):
+            names = getattr(self, field)
+            if names is None:
+                continue
+            if self.tested is None or not isinstance(names, (list, tuple)):
                 raise ValueError(
                     "Supply tested conditions and a sequence of field names"
                 )
-            object.__setattr__(
-                self,
-                "additional_conditions",
-                self.tested._study_fields(self.additional_conditions),
+            object.__setattr__(self, field, self.tested._study_fields(names))
+        if self.policy_added_conditions and (
+            not self.access_rules_url
+            or not set(self.policy_added_conditions).issubset(
+                self.additional_conditions or ()
+            )
+        ):
+            raise ValueError(
+                "Policy additions need a link and matching additional conditions"
             )
         for count in (self.numerator, self.denominator):
             if count is not None and (type(count) is not int or count < 0):
@@ -84,10 +91,17 @@ class Result:
             if self.rate is not None:
                 raise ValueError("Supply a percentage only when a count is missing")
 
+    def _study_requirements(self):
+        """Return the study's own declarations before the policy added fields."""
+        return set(self.additional_conditions or ()).difference(
+            self.policy_added_conditions or ()
+        )
+
     def _row(self):
         row = asdict(self)
-        if self.additional_conditions:
-            row["additional_conditions"] = list(self.additional_conditions)
+        for field in ("additional_conditions", "policy_added_conditions"):
+            if row[field]:
+                row[field] = list(row[field])
         return row
 
     def _observation(self):
@@ -103,7 +117,19 @@ class Result:
             if len(rate) != 2 or any(type(n) is not int for n in rate) or rate[1] <= 0:
                 raise ValueError("Expected an integer pair with a positive denominator")
             row = {**row, "rate": Fraction(*rate)}
-        return cls(**row)
+        result = cls(**row)
+        if (
+            "policy_added_conditions" not in row
+            and result.access_rules_url
+            and result.additional_conditions
+        ):
+            # Older links recorded both members of a grant pair. Only an
+            # unreported companion can be identified as added by linking.
+            names = set(result.additional_conditions)
+            known = {name for name in names if getattr(result.tested, name) is not None}
+            added = (names - known) & result.tested._comparison_fields(known)
+            return replace(result, policy_added_conditions=tuple(added))
+        return result
 
     def _configuration(self):
         return (
@@ -279,27 +305,39 @@ def _combine(measurements):
 def _group_measurements(observations):
     """Compare each configuration on the same fields, even across policy links."""
     additional = defaultdict(set)
-    for key, row, tested in observations:
+    for key, row, result in observations:
         if row["additional_conditions"]:
             additional[key].update(
-                tested._additional_fields(row["additional_conditions"])
+                result.tested._additional_fields(row["additional_conditions"])
             )
 
     # One source may identify an approval while another reports the grant.
     # Resolve dependencies across the whole group before comparing any rows.
-    for key, _, tested in observations:
+    for key, _, result in observations:
         if additional[key]:
-            additional[key].update(tested._comparison_fields(additional[key]))
+            additional[key].update(result.tested._comparison_fields(additional[key]))
 
     # Keep source order for ties and leave each original observation intact.
     groups = defaultdict(list)
-    for key, row, _ in observations:
-        if "reason" in row:
-            continue
+    incomplete = set()
+    for key, row, result in observations:
         names = sorted(additional[key])
         values = tuple(row["tested"][name] for name in names)
+        configuration = key, values
+        if result.additional_conditions and not result.tested._supports_link(
+            result._study_requirements()
+        ):
+            incomplete.add(configuration)
+        if "reason" in row:
+            continue
         row["additional_conditions"] = names or None
-        groups[key, values].append(_measure(row))
+        row["policy_added_conditions"] = None
+        groups[configuration].append(_measure(row))
+    # A URL from one observation cannot validate a combined measurement
+    # that lacks a setting required by another observation.
+    for configuration in incomplete:
+        for measurement in groups.get(configuration, ()):
+            measurement.row["access_rules_url"] = None
     return groups.values()
 
 
@@ -321,7 +359,7 @@ def _board(task, evaluation, results):
         elif result.rate is None and result.numerator is None:
             row["reason"] = "missing_rate"
         # A report can identify relevant settings even when it supplies no rate.
-        observations.append((result._configuration(), row, result.tested))
+        observations.append((result._configuration(), row, result))
 
     candidates = []
     for measurements in _group_measurements(observations):

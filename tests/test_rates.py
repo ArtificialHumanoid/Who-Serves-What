@@ -705,6 +705,7 @@ class RateTests(unittest.TestCase):
         (board,) = boards(STANDARD)
         (record,) = board["observations"]
         record.pop("tested")
+        record.pop("policy_added_conditions")
         self.assertEqual(Evaluation.from_board(board).results, (STANDARD,))
         record["tested"] = {"path": "workspace", "request_enabled": "yes"}
         with self.assertRaises(ValueError):

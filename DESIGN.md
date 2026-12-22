@@ -460,6 +460,10 @@ Compare only the values that can reach each check. If no value can
 pass, use that check's fallback for every request that reaches it.
 Later checks and the rule's success outcome remain in the source
 record. They cannot change the decision or add study requirements.
+Check reachability again after adding shared grant prerequisites.
+For example, a rule that accepts only Blue approval cannot pass the
+approval check for a Red grant. A subsequent project type check then
+has no bearing on linking or grouping.
 
 For an unreported grant, check the prerequisites of each tier that
 could pass the rule. Suppose a workspace rule also requires a Blue
@@ -540,15 +544,23 @@ List fields required by a study in `additional_conditions` even when
 the sign-in path already groups by them. For example, a project study
 can require `retention` for a model whose access rule leaves it optional.
 If retention is unknown, keep the measurement unlinked. Preserve the
-study's declaration in the source observation for replay. The ranked
-row already compares retention as part of the project settings.
+study's declaration in the source observation for replay, even if
+the policy also requires it. The ranked row already compares retention
+as part of the project settings.
 
 Custom rules can add conditions to a path. When linking a result,
 save the names of these fields and their dependencies in
-`additional_conditions`. The values stay in `tested`. For example,
+`additional_conditions`. Record just the names added by linking in
+`policy_added_conditions`. Subtracting this subset recovers the study's
+own requirements. The values stay in `tested`. For example,
 if a project rule checks workspace approval, compare both that approval
-and the user tier. Otherwise, a policy link could appear beside a
-contradictory grant.
+and the user tier. The tier may be unknown if neither the rule nor
+the study requires it. A reported grant still needs supporting approval.
+
+Older observations lack `policy_added_conditions`. When replaying a
+linked observation, an unreported companion to a known approval or
+grant can be identified as a comparison field. The origin of reported
+fields is ambiguous, so keep them as study requirements.
 
 For measurements that otherwise describe the same configuration,
 collect the fields across all observations and include their dependencies
@@ -560,6 +572,12 @@ retention as relevant even when it omits the rate. Its row remains
 unranked and contributes no count or rate to the comparison.
 A known setting and an unknown setting remain distinct. A measurement
 and its linked copy with identical settings share one row.
+
+Before carrying policy links onto a combined row, check each
+observation's study requirements for that configuration. If evidence
+is missing or contradicts a required grant, leave the combined row
+unlinked. Keep its count bounds and rank, and retain the original
+links in the source observations.
 
 The board keeps each source observation's original field names and
 values for replay. Multiple source URLs can still describe the same

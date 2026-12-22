@@ -447,7 +447,9 @@ To require a setting from the study, name it in `additional_conditions`
 on the `rates.Result` with its `tested` conditions. For example,
 `additional_conditions=("retention",)` leaves a project measurement
 unlinked until the study reports retention, even if the model's rule
-leaves that setting optional.
+leaves that setting optional. A second measurement of the same
+configuration cannot supply a policy link for the combined row while
+that evidence is missing. The rate and rank are unaffected.
 
 The leaderboard groups runs by the conditions for the sign-in path used.
 A Codex run with an individual sign-in and one with a project key keep
@@ -455,6 +457,9 @@ separate rows even if both recorded three refusals in ten attempts.
 The bundled project rules ignore individual approval. If a custom
 rule checks another condition, such as retention for a workspace,
 `access.link_result` records its name in `result.additional_conditions`.
+The subset `result.policy_added_conditions` identifies fields that
+linking added. A field the study already required stays attributed to
+the study even when the policy also requires it.
 The leaderboard then compares retention across all otherwise matching
 measurements. If a project rule also checks workspace approval, the
 leaderboard compares both that approval and the user tier. This keeps
@@ -463,8 +468,8 @@ the policy link with the grant it supports.
 Even a source with a missing rate can identify retention
 as relevant. Its own row stays unranked. A measurement and its linked
 copy share a row. Different retention settings keep separate rows.
-The board's `observations` keep each source's facts and extra field
-names for `rates.Evaluation.from_board`.
+The board's `observations` keep each source's facts, field declarations,
+and policy link for `rates.Evaluation.from_board`.
 
 ## Find hosts for your adapter
 
