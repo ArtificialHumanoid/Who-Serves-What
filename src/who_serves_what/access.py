@@ -3,8 +3,10 @@
 from collections import defaultdict
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import date
+from typing import TYPE_CHECKING
 
-from .rates import Result
+if TYPE_CHECKING:
+    from .rates import Result
 
 __all__ = [
     "Conditions",
@@ -23,7 +25,8 @@ _UNKNOWN = "unknown"
 _BLUE = "Daybreak Blue"
 _RED = "Daybreak Red"
 _TIERS = ("Standard", _BLUE, _RED)
-_PATHS = ("individual", "workspace", "project")
+_AUTHORITIES = {"workspace": "workspace_approval", "project": "organization_approval"}
+_PATHS = ("individual", *_AUTHORITIES)
 _GRANTS = {"workspace_approval": "user_tier", "organization_approval": "project_tier"}
 _VALUES = {
     **dict.fromkeys((*_GRANTS, *_GRANTS.values()), _TIERS),
@@ -67,6 +70,15 @@ class Conditions:
             elif type(value) is not bool:
                 raise ValueError(f"Use True, False, or None for {key}")
 
+    def _conflicting_grant(self, authority):
+        approval = getattr(self, authority)
+        grant = getattr(self, _GRANTS[authority])
+        return (
+            approval is not None
+            and grant is not None
+            and _TIERS.index(grant) > _TIERS.index(approval)
+        )
+
 
 _CONDITIONS = {f.name for f in fields(Conditions)} - {"path"}
 
@@ -90,7 +102,8 @@ class Requirement:
             raise ValueError(f"Invalid values for {self.condition}")
         if self.otherwise not in (_STANDARD, _UNAVAILABLE, _UNKNOWN):
             raise ValueError("Specify the result of an unmet requirement")
-        object.__setattr__(self, "accepts", values)
+        # Membership is unordered. Use the field's domain order for stable replay.
+        object.__setattr__(self, "accepts", tuple(v for v in valid if v in values))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -163,12 +176,8 @@ def _daybreak(product, path, tier, needs_red, check_retention):
             return checks, _STANDARD, "red_approval_required"
     else:
         approved = (_RED,) if tier == _RED else (_BLUE, _RED)
-        if path == "workspace":
-            authority = "workspace_approval"
-            fallback = _UNAVAILABLE if tier == _RED else _STANDARD
-        else:
-            authority = "organization_approval"
-            fallback = _UNAVAILABLE
+        authority = _AUTHORITIES[path]
+        fallback = _STANDARD if path == "workspace" and tier == _BLUE else _UNAVAILABLE
         checks.append(Requirement(authority, approved, fallback))
         if path == "project":
             checks.append(Requirement("named_project", (True,), _UNAVAILABLE))
@@ -295,26 +304,26 @@ def _decide(evidence, conditions):
     if len({(r.program, r.safeguards, r.requirements, r.reason) for r in evidence}) > 1:
         return _UNKNOWN, "conflicting_rules"
     rule = evidence[0]
+    status, reason = rule.safeguards, rule.reason
     missing = []
     for check in rule.requirements:
         actual = getattr(conditions, check.condition)
         if actual is None:
             missing.append(check)
             continue
-        if check.condition in _GRANTS:
-            grant = getattr(conditions, _GRANTS[check.condition])
-            if grant is not None and _TIERS.index(grant) > _TIERS.index(actual):
-                return _UNKNOWN, "conflicting_conditions"
+        if check.condition in _GRANTS and conditions._conflicting_grant(
+            check.condition
+        ):
+            return _UNKNOWN, "conflicting_conditions"
         if actual not in check.accepts:
-            # An unknown earlier check only matters if failing it would change
-            # this outcome. A default project cannot qualify under either approval.
-            for pending in missing:
-                if pending.otherwise != check.otherwise:
-                    return _UNKNOWN, pending.condition
-            return check.otherwise, check.condition
-    if missing:
-        return _UNKNOWN, missing[0].condition
-    return rule.safeguards, rule.reason
+            status, reason = check.otherwise, check.condition
+            break
+    # A missing fact matters only if its fallback could change the outcome,
+    # whether a later check failed or all the remaining checks passed.
+    for pending in missing:
+        if pending.otherwise != status:
+            return _UNKNOWN, pending.condition
+    return status, reason
 
 
 def compare(
@@ -376,11 +385,30 @@ def replay(report):
     )
 
 
+def _matches_daybreak_tier(tier, tested):
+    """Verify the tested tier even when the request used standard safeguards."""
+    authority = _AUTHORITIES.get(tested.path)
+    if authority and tested._conflicting_grant(authority):
+        return False
+    if tier == "Standard":
+        return tested.request_enabled is False
+    if authority is None:
+        return tier == _BLUE and tested.individual_approved is True
+    if tested.path == "project" and not tested.named_project:
+        return False
+    return (
+        getattr(tested, authority) is not None
+        and getattr(tested, _GRANTS[authority]) == tier
+    )
+
+
 def link_result(
-    result: Result, *, tested: Conditions, as_of: str, rules=PUBLISHED
-) -> Result:
-    """Attach a policy URL only when the study documents the tested configuration."""
+    result: "Result", *, tested: Conditions, as_of: str, rules=PUBLISHED
+) -> "Result":
+    """Keep the study's tested conditions and policy URL on a matching measurement."""
     _check_date(as_of)
+    if result.tested is not None and result.tested != tested:
+        return result
     if result.access_rules_url or not all(
         _present(value)
         for value in (
@@ -392,8 +420,8 @@ def link_result(
         )
     ):
         return result
-    report = compare(
-        tested,
+    evidence = catalog(
+        path=tested.path,
         provider=result.provider,
         model_version=result.model_version,
         product=result.product,
@@ -401,17 +429,18 @@ def link_result(
         as_of=as_of,
         rules=rules,
     )
-    if not report["results"]:
+    if not evidence:
         return result
-    (row,) = report["results"]
+    status, _ = _decide(evidence, tested)
     if (
-        row["status"] != result.safeguards
-        or row["status"] == _UNAVAILABLE
-        or not row["source_url"]
-        or any(
-            getattr(tested, check["condition"]) is None
-            for check in report["rules"][0]["requirements"]
+        status not in (_STANDARD, _REDUCED)
+        or status != result.safeguards
+        or len({r.source_url for r in evidence}) != 1
+        or any(getattr(tested, r.condition) is None for r in evidence[0].requirements)
+        or (
+            result.provider == "OpenAI"
+            and not _matches_daybreak_tier(result.access_tier, tested)
         )
     ):
         return result
-    return replace(result, access_rules_url=row["source_url"])
+    return replace(result, tested=tested, access_rules_url=evidence[0].source_url)

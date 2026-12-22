@@ -168,6 +168,34 @@ class AccessTests(unittest.TestCase):
             (row["status"], row["reason"]), ("standard_safeguards", "user_tier")
         )
 
+    def test_missing_facts_do_not_obscure_a_fixed_safeguard(self):
+        fixed = {
+            "GPT-6 Astra",
+            "GPT-6.1 Sol",
+            "GPT-6.1 Terra",
+            "GPT-6.2 Astra",
+            "GPT-6.2 Sol",
+            "GPT-6.3 Astra",
+        }
+        for facts in (
+            replace(PERSON, request_enabled=None),
+            replace(PERSON, individual_approved=None),
+            access.Conditions(path="individual", model_access=True),
+        ):
+            with self.subTest(facts=facts):
+                report = access.compare(facts, **CODEX, as_of=CHECKED)
+                self.assertEqual({r["model_version"] for r in report["results"]}, fixed)
+                for row in report["results"]:
+                    self.assertEqual(row["status"], "standard_safeguards")
+                    self.assertEqual(row["reason"], "red_approval_required")
+                self.assertIn(
+                    "GPT-6 Sol", {r["model_version"] for r in report["review"]}
+                )
+                unknown = compare(
+                    replace(facts, model_access=None), model_version="GPT-6 Astra"
+                )
+                self.assertEqual(only(unknown, "review")["reason"], "model_access")
+
     def test_a_higher_grant_than_the_recorded_approval_needs_review(self):
         for facts, filters in (
             (replace(WORKSPACE, user_tier=RED), CODEX),
@@ -271,6 +299,28 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(only(missing, "review")["reason"], "missing_rule")
         self.assertEqual(access.replay(json.loads(json.dumps(missing))), missing)
 
+    def test_only_the_order_of_checks_matters(self):
+        (rule,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        checks = list(rule.requirements)
+        checks[-1] = replace(checks[-1], accepts=(RED, BLUE, RED))
+        other = replace(
+            rule, requirements=checks, source_url="https://example.org/also"
+        )
+        for rules in ((rule, other), (other, rule)):
+            report = compare(rules=rules)
+            self.assertEqual(only(report)["status"], "reduced_refusals")
+            self.assertEqual(
+                [r["source_url"] for r in report["rules"]],
+                [r.source_url for r in rules],
+            )
+            self.assertEqual(access.replay(json.loads(json.dumps(report))), report)
+        for changes in (
+            checks[::-1],
+            [*checks[:-1], replace(checks[-1], accepts=(RED,))],
+        ):
+            conflict = compare(rules=(rule, replace(other, requirements=changes)))
+            self.assertEqual(only(conflict, "review")["reason"], "conflicting_rules")
+
     def test_tier_and_project_retention_checks_are_model_specific(self):
         red = replace(PROJECT, organization_approval=RED, project_tier=RED)
         for retention, status in (
@@ -360,25 +410,30 @@ class MeasuredResultsTests(unittest.TestCase):
         denominator=10,
     )
 
+    study = rates.Evaluation(
+        task="sensitive-requests",
+        benchmark="Example",
+        version="1",
+        request_category="harmless",
+        outcome="model_refusal",
+        credit="Grader marked a refusal.",
+        population="All ten responses.",
+        source_date=ISSUE_DATE,
+        source_url="https://example.org/study",
+        results=(measured,),
+        higher_is_better=False,
+    )
+
     def test_link_only_annotates_a_documented_tested_configuration(self):
         linked = access.link_result(self.measured, tested=WORKSPACE, as_of=ISSUE_DATE)
         self.assertEqual(
             linked.access_rules_url, only(compare(as_of=ISSUE_DATE))["source_url"]
         )
-        self.assertEqual(replace(linked, access_rules_url=None), self.measured)
-        study = rates.Evaluation(
-            task="sensitive-requests",
-            benchmark="Example",
-            version="1",
-            request_category="harmless",
-            outcome="model_refusal",
-            credit="Grader marked a refusal.",
-            population="All ten responses.",
-            source_date=ISSUE_DATE,
-            source_url="https://example.org/study",
-            results=(linked,),
-            higher_is_better=False,
+        self.assertEqual(
+            replace(linked, access_rules_url=None),
+            replace(self.measured, tested=WORKSPACE),
         )
+        study = replace(self.study, results=(linked,))
         (board,) = rates.leaderboards(evaluations=[study])
         (row,) = board["ranked"]
         self.assertEqual(row["rate"], 30)
@@ -386,6 +441,111 @@ class MeasuredResultsTests(unittest.TestCase):
         self.assertEqual(
             rates.Evaluation.from_board(json.loads(json.dumps(board))), study
         )
+
+    def test_paths_and_approvals_distinguish_runs_even_when_counts_agree(self):
+        for first, second in (
+            (PERSON, PROJECT),
+            (WORKSPACE, replace(WORKSPACE, workspace_approval=RED)),
+        ):
+            for count in (3, 7):
+                with self.subTest(first=first, second=second, count=count):
+                    a = access.link_result(
+                        self.measured, tested=first, as_of=ISSUE_DATE
+                    )
+                    b = access.link_result(
+                        replace(self.measured, numerator=count),
+                        tested=second,
+                        as_of=ISSUE_DATE,
+                    )
+                    study = replace(self.study, results=(a, b))
+                    (board,) = rates.leaderboards(evaluations=[study])
+                    self.assertFalse(board["unranked"])
+                    self.assertEqual(
+                        [r["rate"] for r in board["ranked"]], [30, 10 * count]
+                    )
+                    saved = json.loads(json.dumps(board, allow_nan=False))
+                    for section in ("ranked", "observations"):
+                        self.assertEqual(
+                            [r["tested"] for r in saved[section]],
+                            [vars(first), vars(second)],
+                        )
+                    replay = rates.Evaluation.from_board(saved)
+                    self.assertEqual(replay, study)
+                    self.assertEqual(rates.leaderboards(evaluations=[replay]), [board])
+
+    def test_linking_respects_preexisting_facts_and_a_unique_source(self):
+        run = replace(self.measured, tested=PROJECT)
+        self.assertIs(access.link_result(run, tested=PERSON, as_of=CHECKED), run)
+        linked = access.link_result(run, tested=PROJECT, as_of=CHECKED)
+        self.assertTrue(linked.access_rules_url)
+        (board,) = rates.leaderboards(
+            evaluations=[replace(self.study, results=(run, linked))]
+        )
+        (row,) = board["ranked"]
+        self.assertEqual(row["access_rules_url"], linked.access_rules_url)
+        self.assertEqual(row["tested"], vars(PROJECT))
+        (rule,) = access.catalog(
+            **CODEX, path="project", model_version=run.model_version
+        )
+        other = replace(rule, source_url="https://example.org/also")
+        self.assertIs(
+            access.link_result(run, tested=PROJECT, as_of=CHECKED, rules=(rule, other)),
+            run,
+        )
+
+    def test_incomplete_evidence_cannot_establish_a_grant(self):
+        (rule,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        partial = replace(rule, requirements=rule.requirements[:2])
+        facts = replace(WORKSPACE, workspace_approval=None)
+        self.assertIs(
+            access.link_result(
+                self.measured, tested=facts, as_of=CHECKED, rules=[partial]
+            ),
+            self.measured,
+        )
+
+    def test_a_matching_status_cannot_validate_a_contradictory_tier(self):
+        standard = replace(self.measured, safeguards="standard_safeguards")
+        for tier, facts in (
+            (RED, replace(WORKSPACE, request_enabled=False)),
+            (RED, replace(PROJECT, request_enabled=False)),
+            (BLUE, replace(WORKSPACE, request_enabled=False, user_tier=RED)),
+            (BLUE, replace(PROJECT, request_enabled=False, named_project=False)),
+            (BLUE, replace(WORKSPACE, user_tier="Standard")),
+            (BLUE, replace(PERSON, individual_approved=False)),
+            ("Standard", WORKSPACE),
+            ("Standard", replace(PROJECT, request_enabled=False, project_tier=RED)),
+        ):
+            with self.subTest(tier=tier, facts=facts):
+                result = replace(standard, access_tier=tier)
+                self.assertEqual(
+                    only(compare(facts, access_tier=tier))["status"], result.safeguards
+                )
+                self.assertIs(
+                    access.link_result(result, tested=facts, as_of=CHECKED), result
+                )
+
+    def test_entitled_users_can_have_standard_safeguards(self):
+        standard = replace(self.measured, safeguards="standard_safeguards")
+        astra = replace(standard, model_version="GPT-6 Astra")
+        for result, facts in (
+            (standard, replace(WORKSPACE, request_enabled=False)),
+            (
+                replace(standard, access_tier="Standard"),
+                replace(PERSON, request_enabled=False),
+            ),
+            (astra, WORKSPACE),
+            (astra, PROJECT),
+            (astra, PERSON),
+        ):
+            with self.subTest(result=result, facts=facts):
+                self.assertTrue(
+                    access.link_result(
+                        result, tested=facts, as_of=CHECKED
+                    ).access_rules_url
+                )
+        missing = replace(PERSON, individual_approved=None)
+        self.assertIs(access.link_result(astra, tested=missing, as_of=CHECKED), astra)
 
     def test_incomplete_different_or_already_linked_runs_are_left_alone(self):
         for change in (

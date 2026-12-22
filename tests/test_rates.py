@@ -701,9 +701,19 @@ class RateTests(unittest.TestCase):
         (board,) = boards(STANDARD, REVIEWED, outcome="error", higher_is_better=False)
         self.assertEqual([r["rate"] for r in board["ranked"]], [60, 80])
 
+    def test_replay_accepts_older_observations_and_validates_tested_conditions(self):
+        (board,) = boards(STANDARD)
+        (record,) = board["observations"]
+        record.pop("tested")
+        self.assertEqual(Evaluation.from_board(board).results, (STANDARD,))
+        record["tested"] = {"path": "workspace", "request_enabled": "yes"}
+        with self.assertRaises(ValueError):
+            Evaluation.from_board(board)
+
     def test_invalid_measurements(self):
         for changes in (
             {"model_version": " "},
+            {"tested": {"path": "workspace"}},
             {"numerator": True},
             {"denominator": 2.5},
             {"numerator": -1},

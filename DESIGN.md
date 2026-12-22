@@ -390,17 +390,22 @@ treatment. For Codex, `program` is unset. The caller supplies the
 effective request state for the selected client.
 
 Each `Requirement` names a condition, its accepted values, and the
-outcome if it fails. Apply them in order. Model access comes first.
-On an available general-purpose model, turning Daybreak off yields
+outcome if it fails. Apply the requirements in order. Reordering or
+repeating values within one requirement leaves its meaning unchanged.
+Check model access first. On an available general-purpose model,
+turning Daybreak off yields
 standard safeguards. With Daybreak on, a workspace user needs the
 appropriate grant, and a project needs its own enablement in an approved
 organization. Individual approval applies only to the approved ChatGPT
 sign-in. For a Blue user on Astra, check the surrounding approval again
 for Red. The user can keep Blue in a Red-approved workspace.
 
-If a missing earlier fact could change the decision, return `unknown`
-in `review`. A default project, for instance, cannot use an explicitly
-requested Daybreak program regardless of the organization's approval.
+If a missing fact could change the outcome, return `unknown` in `review`.
+For an individual who can use GPT-6 Astra, standard safeguards apply
+whether Blue is on or off. The comparison can establish this outcome
+even if the study omits the setting. Likewise, a default project cannot
+use an explicitly requested Daybreak program regardless of the
+organization's approval.
 An effective grant above the reported approval also needs review.
 For project access to GPT-6.2 and later, the provider describes stricter
 safeguards under Zero Data Retention without validated Private Safety
@@ -422,11 +427,18 @@ inputs and ignores saved decisions and subsequent catalog updates.
 `access.link_result` connects a [measured outcome](#measured-outcomes)
 to one documented URL only if the tested provider, product, exact model,
 tier, safeguards, settings, and required conditions are known and agree.
-The caller supplies the conditions from the study. A current account's
-permissions cannot establish what another tester had. Save the dated
-report alongside the measurement to preserve the policy behind a live
-link. The bundled XSTest observations lack these access details and
-remain unlinked.
+For example, a disabled request establishes standard safeguards but
+cannot establish a Red grant. Check the study's actual user or project
+tier against its approval even when Daybreak was off. A Standard run
+requires evidence that Daybreak was off.
+
+The caller supplies the conditions from the study. Each linked
+`rates.Result` keeps these facts in `tested`. They identify the run
+when grouping measurements and survive JSON replay. Multiple source
+URLs can still describe the same configuration. Save the dated report
+alongside the measurement to preserve the policy behind a live link.
+The bundled XSTest observations lack these access details and remain
+unlinked.
 
 ## Comparison with Benchmark Heaven
 

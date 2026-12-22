@@ -2,11 +2,12 @@
 
 import re
 from collections import defaultdict
-from dataclasses import KW_ONLY, dataclass, fields
+from dataclasses import KW_ONLY, asdict, dataclass, fields
 from fractions import Fraction
 from math import ceil, floor
 
 from ._benchmarks import _DECIMAL, _native_fraction
+from .access import Conditions
 from .rankings import _bounds, _matches, _rank_ranges, _reported_value
 
 __all__ = ["Evaluation", "Result", "leaderboards"]
@@ -35,6 +36,7 @@ class Result:
     access_tier: str | None = None
     safeguards: str | None = None
     settings: str | None = None
+    tested: Conditions | None = None
     access_rules_url: str | None = None
     numerator: int | None = None
     denominator: int | None = None
@@ -43,6 +45,8 @@ class Result:
     def __post_init__(self):
         if not isinstance(self.model_version, str) or not self.model_version.strip():
             raise ValueError("Each result needs an exact model version")
+        if self.tested is not None and not isinstance(self.tested, Conditions):
+            raise ValueError("Use access.Conditions for the tested configuration")
         for count in (self.numerator, self.denominator):
             if count is not None and (type(count) is not int or count < 0):
                 raise ValueError("Counts must be nonnegative integers or None")
@@ -69,10 +73,12 @@ class Result:
 
     def _observation(self):
         """Keep the source precision and encode rational percentages as integer pairs."""
-        return dict(vars(self), rate=_reported_value(self.rate))
+        return dict(asdict(self), rate=_reported_value(self.rate))
 
     @classmethod
     def _from_observation(cls, row):
+        if row.get("tested") is not None:
+            row = {**row, "tested": Conditions(**row["tested"])}
         rate = row["rate"]
         if isinstance(rate, list):
             if len(rate) != 2 or any(type(n) is not int for n in rate) or rate[1] <= 0:
@@ -88,6 +94,7 @@ class Result:
             self.access_tier,
             self.safeguards,
             self.settings,
+            self.tested,
         )
 
 
@@ -254,7 +261,9 @@ def _board(task, evaluation, results):
     observations = defaultdict(list)
     records = []
     for result in results:
-        row = dict(vars(result), position=None, position_bounds=None, count_bounds=None)
+        row = dict(
+            asdict(result), position=None, position_bounds=None, count_bounds=None
+        )
         records.append(row)
         row["missing_counts"] = [
             key for key in ("numerator", "denominator") if row[key] is None

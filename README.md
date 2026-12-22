@@ -438,9 +438,15 @@ If a study documents the tested conditions, use
 `access.link_result(result, tested=conditions, as_of=study_date)` on its
 `rates.Result` before building the leaderboard. Supply the test date and
 the study's own conditions. Use `standard_safeguards` or `reduced_refusals`
-for `safeguards` when the study establishes that status. The helper adds
-an applicable policy URL to a copy and preserves the measurement.
-It leaves incomplete, conflicting, and already linked results alone.
+for `safeguards` when the study establishes that status. The helper
+returns a copy with the policy URL and the study's `access.Conditions`
+in `result.tested`. It preserves counts and rates. Incomplete, conflicting,
+and already linked results stay unchanged.
+
+The leaderboard keeps different tested conditions separate. For example,
+two Codex runs using an individual sign-in and a project key keep separate
+rows even if both recorded three refusals in ten attempts. Saving the
+board as JSON preserves those conditions for `rates.Evaluation.from_board`.
 
 ## Find hosts for your adapter
 
