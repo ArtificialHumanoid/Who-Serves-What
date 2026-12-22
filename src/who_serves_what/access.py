@@ -86,10 +86,15 @@ class Conditions:
     def _path_fields(self):
         return ("model_access", "request_enabled", *_PATH_FIELDS[self.path])
 
-    def _additional_fields(self, names):
+    @staticmethod
+    def _study_fields(names):
+        """Keep explicit study requirements even when the path groups by them."""
         if any(not isinstance(name, str) or name not in _DOMAINS for name in names):
             raise ValueError("Unknown additional condition")
-        return tuple(sorted(set(names).difference(self._path_fields()))) or None
+        return tuple(sorted(set(names))) or None
+
+    def _additional_fields(self, names):
+        return set(names).difference(self._path_fields())
 
     def _configuration(self):
         """Identify the settings shared by every rule for this sign-in path."""
@@ -286,23 +291,39 @@ def _grant_prerequisites(remaining):
                 deferred.update(c.otherwise for c in checks if c._can_fail(remaining))
 
 
-def _effective_requirements(ordered):
-    """Keep reachable fallbacks and complete the shared grant prerequisites."""
+def _reachable_checks(ordered):
+    """Restrict each check to values that passed all earlier checks."""
     remaining = {}
     checks = []
     for check in ordered:
-        # Once Red is required, a later Blue-or-Red check cannot fail.
         possible, passing = check._narrow(remaining)
         if passing == possible:
             continue
+        if not passing:
+            # The earlier check already identifies this field. No later
+            # check or grant prerequisite can affect the outcome.
+            return checks, remaining, (check.otherwise, check.condition)
         remaining[check.condition] = passing
+        if passing != check.accepts:
+            check = replace(check, accepts=passing)
         checks.append(check)
+    return checks, remaining, None
+
+
+def _effective_requirements(ordered):
+    """Complete shared prerequisites and keep the source's own study fields."""
+    checks, remaining, fallback = _reachable_checks(ordered)
+    required = remaining.keys()
+    if fallback is not None:
+        return tuple(checks), required, fallback
 
     # Fill gaps in a partially stated sequence, such as a named project
     # without its organization approval. A different fallback makes the
     # order significant, so keep those checks after the explicit tests.
     shared = tuple(_grant_prerequisites(remaining))
     missing = {check for check in shared if check._can_fail(remaining)}
+    if not missing:
+        return tuple(checks), required, None
     index = len(checks)
     for check in reversed(shared):
         if check in missing:
@@ -312,7 +333,9 @@ def _effective_requirements(ordered):
             other.otherwise == check.otherwise for other in missing
         ):
             index -= 1
-    return tuple(checks)
+    # Inferred prerequisites can also narrow a previous source check.
+    checks, _, fallback = _reachable_checks(checks)
+    return tuple(checks), required, fallback
 
 
 def _daybreak(product, path, tier, needs_red, check_retention):
@@ -482,23 +505,33 @@ def _decide(evidence, conditions):
             return _Decision(_UNKNOWN, "missing_evidence")
         # Keep each source's study requirements. Inferred prerequisites
         # depend on which grants the study actually reports.
-        required.update(check.condition for check in ordered)
-        checks = _effective_requirements(ordered)
-        policies.add((rule.program, rule.safeguards, checks, rule.reason))
+        checks, fields, fallback = _effective_requirements(ordered)
+        required.update(fields)
+        # An unavoidable fallback replaces the success outcome and prevents
+        # the final grant checks. Validate the source's program either way.
+        outcome = fallback or (rule.safeguards, rule.reason)
+        grants = (
+            ()
+            if fallback
+            else tuple(path for path, (_, grant) in _GRANTS.items() if grant in fields)
+        )
+        policies.add(
+            (rule.program, checks, outcome, grants, _check_policy(rule, checks))
+        )
     if len(policies) > 1:
         return _Decision(_UNKNOWN, "conflicting_rules")
-    _, status, checks, reason = policies.pop()
-    decision = _check_policy(evidence[0], checks)
+    _, checks, outcome, grants, decision = policies.pop()
     if decision is not None:
         return _Decision(*decision)
-    paths = _grant_paths(required)
     outcome = _apply_checks(
         checks,
         conditions,
-        (status, reason),
+        outcome,
         remaining={},
-        grants=[path for path in paths if _GRANTS[path][1] in required],
-        conflicting_grant=any(conditions._conflicting_grant(path) for path in paths),
+        grants=grants,
+        conflicting_grant=any(
+            conditions._conflicting_grant(path) for path in _grant_paths(required)
+        ),
     )
     return _Decision(*outcome, frozenset(required))
 
@@ -654,7 +687,8 @@ def link_result(
     if not evidence:
         return result
     decision = _decide(evidence, tested)
-    required = decision.required.union(result.additional_conditions or ())
+    study_fields = set(result.additional_conditions or ())
+    required = decision.required.union(study_fields)
     if (
         decision.status not in (_STANDARD, _REDUCED)
         or decision.status != result.safeguards
@@ -674,9 +708,13 @@ def link_result(
         for check in tested._grant_checks(path):
             if getattr(tested, check.condition) not in check.accepts:
                 return result
+    # Keep any requirement the study adds to the policy, including an
+    # otherwise optional setting on the selected path.
+    extra = tested._additional_fields(compared)
+    extra.update(study_fields.difference(decision.required))
     return replace(
         result,
         tested=tested,
-        additional_conditions=tuple(compared),
+        additional_conditions=tuple(extra),
         access_rules_url=evidence[0].source_url,
     )

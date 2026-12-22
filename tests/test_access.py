@@ -2,7 +2,7 @@
 
 import json
 import unittest
-from dataclasses import replace
+from dataclasses import asdict, replace
 from itertools import combinations, permutations
 from typing import get_type_hints
 from unittest.mock import patch
@@ -716,6 +716,18 @@ class AccessTests(unittest.TestCase):
             )
             self.assertEqual(access.replay(json.loads(json.dumps(report))), report)
 
+    def assert_equivalent_rules(self, facts, rule, other):
+        expected = access.compare(facts, rules=[rule])
+        for sources in ((other,), (rule, other), (other, rule)):
+            report = access.compare(facts, rules=sources)
+            for section in ("results", "review"):
+                self.assertEqual(report[section], expected[section])
+            self.assertEqual(
+                report["rules"],
+                json.loads(json.dumps([asdict(source) for source in sources])),
+            )
+            self.assertEqual(access.replay(json.loads(json.dumps(report))), report)
+
     def test_a_broader_check_cannot_disagree_after_a_stricter_one(self):
         (base,) = access.catalog(
             **dict(CODEX, access_tier=RED), path="workspace", model_version="GPT-6 Sol"
@@ -726,22 +738,8 @@ class AccessTests(unittest.TestCase):
             other = replace(base, requirements=(*base.requirements, wider))
             for value in (None, "Standard", BLUE, RED):
                 facts = replace(red, **{strict.condition: value})
-                expected = access.compare(facts, rules=[base])
-                for sources in ((base, other), (other, base)):
-                    with self.subTest(field=strict.condition, value=value):
-                        report = access.compare(facts, rules=sources)
-                        for section in ("results", "review"):
-                            self.assertEqual(report[section], expected[section])
-                        self.assertEqual(
-                            report["rules"],
-                            [
-                                only(access.compare(facts, rules=[r]), "rules")
-                                for r in sources
-                            ],
-                        )
-                        self.assertEqual(
-                            access.replay(json.loads(json.dumps(report))), report
-                        )
+                with self.subTest(field=strict.condition, value=value):
+                    self.assert_equivalent_rules(facts, base, other)
             # Before the strict check, the wider check can still fail.
             checks = list(base.requirements)
             checks.insert(checks.index(strict), wider)
@@ -758,6 +756,57 @@ class AccessTests(unittest.TestCase):
             report = access.compare(facts, rules=[rule])
             self.assertFalse(report["results"])
             self.assertEqual(only(report, "review")["reason"], "conflicting_rules")
+
+    def test_source_agreement_uses_only_values_that_can_reach_each_check(self):
+        for facts, filters in ((WORKSPACE, CODEX), (PROJECT, API)):
+            (rule,) = access.catalog(
+                **filters, path=facts.path, model_version="GPT-6 Astra"
+            )
+            *prefix, red = rule.requirements
+            wider = replace(red, accepts=("Standard", RED))
+            other = replace(rule, requirements=(*prefix, wider))
+            for value in (None, "Standard", BLUE, RED):
+                tested = replace(facts, **{red.condition: value})
+                with self.subTest(path=facts.path, value=value):
+                    self.assert_equivalent_rules(tested, rule, other)
+            # Blue still reaches this check, so its fallback matters.
+            different = replace(
+                rule, requirements=(*prefix, replace(wider, otherwise="unknown"))
+            )
+            conflict = access.compare(facts, rules=[rule, different])
+            self.assertEqual(only(conflict, "review")["reason"], "conflicting_rules")
+
+    def test_agreement_stops_at_an_unavoidable_fallback(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        first = access.Requirement("retention", ("standard",), "standard_safeguards")
+        stop = access.Requirement("retention", ("zdr_validated",), "unavailable")
+        rule = replace(base, requirements=(*base.requirements, first, stop))
+        extra = access.Requirement("project_tier", (RED,), "unknown")
+        other = replace(
+            rule,
+            requirements=(*rule.requirements, extra),
+            safeguards="standard_safeguards",
+            reason="different_unreachable_outcome",
+        )
+        for retention in (None, "standard", "zdr_validated", "zdr_unvalidated"):
+            facts = replace(
+                WORKSPACE,
+                retention=retention,
+                project_tier=RED,
+                organization_approval=BLUE,
+            )
+            with self.subTest(retention=retention):
+                self.assert_equivalent_rules(facts, rule, other)
+        different = replace(
+            rule,
+            requirements=(
+                *base.requirements,
+                first,
+                replace(stop, otherwise="unknown"),
+            ),
+        )
+        report = access.compare(WORKSPACE, rules=[rule, different])
+        self.assertEqual(only(report, "review")["reason"], "conflicting_rules")
 
     def test_only_the_order_of_checks_matters(self):
         (rule,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
@@ -1389,6 +1438,64 @@ class MeasuredResultsTests(unittest.TestCase):
             access.link_result(missing, tested=WORKSPACE, as_of=CHECKED), missing
         )
 
+    def test_a_study_can_require_a_field_already_used_for_grouping(self):
+        for path, fields in (
+            ("individual", ("individual_approved",)),
+            ("workspace", ("workspace_approval", "user_tier")),
+            (
+                "project",
+                ("organization_approval", "named_project", "project_tier", "retention"),
+            ),
+        ):
+            facts = access.Conditions(
+                path=path, model_access=True, request_enabled=False
+            )
+            run = replace(
+                self.measured,
+                tested=facts,
+                access_tier="Standard",
+                safeguards="standard_safeguards",
+            )
+            self.assertTrue(
+                access.link_result(run, tested=facts, as_of=CHECKED).access_rules_url
+            )
+            for field in fields:
+                with self.subTest(path=path, field=field):
+                    explicit = replace(run, additional_conditions=(field,))
+                    study = replace(self.study, results=(explicit,))
+                    (board,) = rates.leaderboards(evaluations=[study])
+                    restored = rates.Evaluation.from_board(
+                        json.loads(json.dumps(board))
+                    )
+                    self.assertEqual(restored, study)
+                    (saved,) = restored.results
+                    self.assertIs(
+                        access.link_result(saved, tested=facts, as_of=CHECKED), saved
+                    )
+                    self.assertEqual(saved.additional_conditions, (field,))
+
+    def test_a_project_study_can_require_retention_before_linking(self):
+        run = replace(
+            self.measured,
+            product="Responses API",
+            tested=PROJECT,
+            additional_conditions=("retention",),
+        )
+        self.assertIs(access.link_result(run, tested=PROJECT, as_of=CHECKED), run)
+        known = replace(PROJECT, retention="standard")
+        complete = replace(run, tested=known)
+        linked = access.link_result(complete, tested=known, as_of=CHECKED)
+        self.assertTrue(linked.access_rules_url)
+        self.assertEqual(linked.additional_conditions, ("retention",))
+        study = replace(self.study, results=(complete, linked))
+        (board,) = rates.leaderboards(evaluations=[study])
+        ranked = only(board, "ranked")
+        self.assertEqual(ranked["access_rules_url"], linked.access_rules_url)
+        self.assertIsNone(ranked["additional_conditions"])
+        self.assertEqual(
+            rates.Evaluation.from_board(json.loads(json.dumps(board))), study
+        )
+
     def test_linked_rules_can_add_conditions_to_the_sign_in_path(self):
         (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
         retention = access.Requirement(
@@ -1488,21 +1595,30 @@ class MeasuredResultsTests(unittest.TestCase):
 
     def test_a_default_project_cannot_supply_an_additional_daybreak_grant(self):
         (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
-        checks = (
-            access.Requirement("project_tier", (BLUE,), "unavailable"),
-            access.Requirement("named_project", (False,), "unavailable"),
-        )
-        rule = replace(base, requirements=base.requirements + checks)
-        facts = replace(
-            WORKSPACE,
-            organization_approval=BLUE,
-            project_tier=BLUE,
-            named_project=False,
-        )
-        row = only(access.compare(facts, rules=[rule]))
-        self.assertEqual(
-            (row["status"], row["reason"]), ("unavailable", "named_project")
-        )
+        default = access.Requirement("named_project", (False,), "unavailable")
+        for tiers in ((BLUE,), ("Standard", BLUE)):
+            grant = access.Requirement("project_tier", tiers, "unavailable")
+            rule = replace(base, requirements=(*base.requirements, grant, default))
+            for named in (False, True, None):
+                facts = replace(
+                    WORKSPACE,
+                    organization_approval=BLUE,
+                    project_tier=BLUE,
+                    named_project=named,
+                )
+                with self.subTest(tiers=tiers, named=named):
+                    row = only(access.compare(facts, rules=[rule]))
+                    self.assertEqual(
+                        (row["status"], row["reason"]), ("unavailable", "named_project")
+                    )
+            if "Standard" in tiers:
+                allowed = replace(
+                    WORKSPACE, project_tier="Standard", named_project=False
+                )
+                self.assertEqual(
+                    only(access.compare(allowed, rules=[rule]))["status"],
+                    base.safeguards,
+                )
 
     def test_policy_links_stay_with_the_grant_and_approval_that_earned_them(self):
         facts = replace(PROJECT, workspace_approval=BLUE, user_tier=BLUE)

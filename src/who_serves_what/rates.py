@@ -58,7 +58,7 @@ class Result:
             object.__setattr__(
                 self,
                 "additional_conditions",
-                self.tested._additional_fields(self.additional_conditions),
+                self.tested._study_fields(self.additional_conditions),
             )
         for count in (self.numerator, self.denominator):
             if count is not None and (type(count) is not int or count < 0):
@@ -279,8 +279,11 @@ def _combine(measurements):
 def _group_measurements(observations):
     """Compare each configuration on the same fields, even across policy links."""
     additional = defaultdict(set)
-    for key, row, _ in observations:
-        additional[key].update(row["additional_conditions"] or ())
+    for key, row, tested in observations:
+        if row["additional_conditions"]:
+            additional[key].update(
+                tested._additional_fields(row["additional_conditions"])
+            )
 
     # One source may identify an approval while another reports the grant.
     # Resolve dependencies across the whole group before comparing any rows.

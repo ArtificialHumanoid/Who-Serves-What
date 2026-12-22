@@ -453,7 +453,13 @@ all cannot trigger its fallback. For example, after a Red-only check,
 a Blue-or-Red check on the same field cannot fail. Keep both checks
 in the saved rule and ignore the second when comparing sources.
 In the reverse order, Standard fails the first check and Blue fails
-the second.
+the second. At that second check, accepting Standard or Red has the
+same effect as accepting Red alone. Standard has already failed.
+
+Compare only the values that can reach each check. If no value can
+pass, use that check's fallback for every request that reaches it.
+Later checks and the rule's success outcome remain in the source
+record. They cannot change the decision or add study requirements.
 
 For an unreported grant, check the prerequisites of each tier that
 could pass the rule. Suppose a workspace rule also requires a Blue
@@ -505,7 +511,7 @@ subsequent catalog updates.
 `access.link_result` connects a [measured outcome](#measured-outcomes)
 to one documented URL only if the tested provider, product, exact model,
 tier, safeguards, settings, and required conditions are known and agree.
-Require the fields checked explicitly by any agreeing source, the
+Require the fields in reachable checks from any agreeing source, the
 minimum checks for the selected path, and any additional settings
 the study identifies for comparison.
 
@@ -529,6 +535,13 @@ plus the approval and settings for that path. For instance, project
 access depends on organization approval, project type, project tier,
 and retention. The bundled project rules ignore personal and workspace
 permissions.
+
+List fields required by a study in `additional_conditions` even when
+the sign-in path already groups by them. For example, a project study
+can require `retention` for a model whose access rule leaves it optional.
+If retention is unknown, keep the measurement unlinked. Preserve the
+study's declaration in the source observation for replay. The ranked
+row already compares retention as part of the project settings.
 
 Custom rules can add conditions to a path. When linking a result,
 save the names of these fields and their dependencies in

@@ -443,6 +443,12 @@ returns a copy with the policy URL and the study's `access.Conditions`
 in `result.tested`. It preserves counts and rates. Incomplete, conflicting,
 and already linked results stay unchanged.
 
+To require a setting from the study, name it in `additional_conditions`
+on the `rates.Result` with its `tested` conditions. For example,
+`additional_conditions=("retention",)` leaves a project measurement
+unlinked until the study reports retention, even if the model's rule
+leaves that setting optional.
+
 The leaderboard groups runs by the conditions for the sign-in path used.
 A Codex run with an individual sign-in and one with a project key keep
 separate rows even if both recorded three refusals in ten attempts.
