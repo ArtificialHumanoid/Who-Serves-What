@@ -219,6 +219,41 @@ class AccessTests(unittest.TestCase):
             "unavailable",
         )
 
+    def test_reordering_sign_in_checks_cannot_hide_a_conflicting_grant(self):
+        for facts, product in (
+            (replace(WORKSPACE, workspace_approval="Standard"), "Codex"),
+            (replace(PROJECT, organization_approval="Standard"), "Responses API"),
+        ):
+            (base,) = access.catalog(
+                provider="OpenAI",
+                product=product,
+                path=facts.path,
+                model_version="GPT-6 Sol",
+                access_tier=RED,
+            )
+            for order in permutations(base.requirements[2:]):
+                rule = replace(base, requirements=base.requirements[:2] + order)
+                with self.subTest(order=[c.condition for c in order]):
+                    report = access.compare(facts, rules=[rule])
+                    self.assertFalse(report["results"])
+                    row = only(report, "review")
+                    self.assertEqual(
+                        (row["status"], row["reason"]),
+                        ("unknown", "conflicting_conditions"),
+                    )
+                    self.assertEqual(
+                        access.replay(json.loads(json.dumps(report))), report
+                    )
+                    for field, status in (
+                        ("model_access", "unavailable"),
+                        ("request_enabled", "standard_safeguards"),
+                    ):
+                        off = replace(facts, **{field: False})
+                        row = only(access.compare(off, rules=[rule]))
+                        self.assertEqual(
+                            (row["status"], row["reason"]), (status, field)
+                        )
+
     def test_partial_daybreak_rules_cannot_discard_sign_in_requirements(self):
         for facts, filters, field, value in (
             (WORKSPACE, CODEX, "workspace_approval", "Standard"),
@@ -1150,7 +1185,36 @@ class MeasuredResultsTests(unittest.TestCase):
                     access.link_result(result, tested=facts, as_of=CHECKED), result
                 )
 
-    def test_default_project_grants_conflict_even_when_daybreak_is_off(self):
+    def test_standard_runs_need_evidence_only_for_claimed_daybreak_grants(self):
+        for facts, product, grant, approval in (
+            (WORKSPACE, "Codex", "user_tier", "workspace_approval"),
+            (PROJECT, "Codex", "project_tier", "organization_approval"),
+            (PROJECT, "Responses API", "project_tier", "organization_approval"),
+        ):
+            run = replace(
+                self.measured,
+                product=product,
+                access_tier="Standard",
+                safeguards="standard_safeguards",
+            )
+            off = replace(facts, request_enabled=False, **{approval: None})
+            for tier in (None, "Standard", BLUE, RED):
+                with self.subTest(path=off.path, product=product, tier=tier):
+                    tested = replace(off, **{grant: tier})
+                    report = compare(tested, product=product, access_tier="Standard")
+                    self.assertEqual(only(report)["status"], run.safeguards)
+                    linked = access.link_result(run, tested=tested, as_of=CHECKED)
+                    if tier in (None, "Standard"):
+                        self.assertTrue(linked.access_rules_url)
+                        continue
+                    self.assertIs(linked, run)
+                    approved = replace(tested, **{approval: tier})
+                    linked = access.link_result(run, tested=approved, as_of=CHECKED)
+                    self.assertEqual(
+                        linked.access_rules_url, only(report)["source_url"]
+                    )
+
+    def test_project_grants_require_a_named_project_even_when_daybreak_is_off(self):
         for product in ("Codex", "Responses API"):
             run = replace(
                 self.measured,
@@ -1170,11 +1234,14 @@ class MeasuredResultsTests(unittest.TestCase):
             )
             for tier in (BLUE, RED):
                 with self.subTest(product=product, tier=tier):
-                    facts = replace(default, project_tier=tier)
-                    self.assertIs(
-                        access.link_result(run, tested=facts, as_of=CHECKED), run
-                    )
-                    named = replace(facts, named_project=True)
+                    for is_named in (False, None):
+                        facts = replace(
+                            default, project_tier=tier, named_project=is_named
+                        )
+                        self.assertIs(
+                            access.link_result(run, tested=facts, as_of=CHECKED), run
+                        )
+                    named = replace(default, project_tier=tier, named_project=True)
                     self.assertTrue(
                         access.link_result(
                             run, tested=named, as_of=CHECKED

@@ -407,6 +407,11 @@ a workspace user needs the appropriate grant, and a named project
 needs its own enablement in an approved organization. Individual
 approval applies only to the approved ChatGPT sign-in.
 
+For an active request, a user or project grant above the reported
+approval needs review. Check for that conflict before applying any
+sign-in fallback. For example, a Blue user in a Standard workspace
+needs review even if a Red rule checks the user's tier first.
+
 Apply the same minimum checks to a supplied rule, even if it omits
 one of them. The Responses API requires a project, and an individual
 sign-in cannot qualify for Red. A rule with no checks needs review
@@ -435,7 +440,7 @@ whether Blue is on or off. The comparison can establish this outcome
 even if the study omits the setting. Likewise, a default project cannot
 use an explicitly requested Daybreak program regardless of the
 organization's approval.
-An effective grant above the reported approval also needs review.
+
 For project access to GPT-6.2 and later, the provider describes stricter
 safeguards under Zero Data Retention without validated Private Safety
 Processing. Leave the precise status in review in that case.
@@ -459,12 +464,12 @@ subsequent catalog updates.
 `access.link_result` connects a [measured outcome](#measured-outcomes)
 to one documented URL only if the tested provider, product, exact model,
 tier, safeguards, settings, and required conditions are known and agree.
-For example, a disabled request establishes standard safeguards but
-cannot establish a Red grant. Check the study's actual user or project
-tier against its approval even when Daybreak was off. A Standard run
-requires evidence that Daybreak was off. A reported Blue or Red grant
-on a default project contradicts the [project rules][daybreak-admin]
-even for a Standard run. Leave the measurement unlinked in that case.
+A Standard run requires evidence that Daybreak was off. The study can
+omit the grant. If it reports a Blue or Red grant, verify that the
+workspace or organization approved at least that tier. A project grant
+also requires confirmation that the study used a [named project][daybreak-admin].
+Leave the measurement unlinked if that evidence is missing or contradicts
+the grant, even when the safeguards are known.
 
 The caller supplies the conditions from the study. Each linked
 `rates.Result` keeps all these facts in `tested` for JSON replay.

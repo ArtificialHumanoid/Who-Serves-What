@@ -392,9 +392,20 @@ def _decide(evidence, conditions):
     decision = _check_policy(evidence[0], checks)
     if decision is not None:
         return decision
+    # A sign-in fallback must not hide a grant above its approval. Model
+    # access and request activation still take precedence over sign-in.
+    conflicting_grant = any(
+        c.condition in _GRANTS and conditions._conflicting_grant(c.condition)
+        for c in checks
+    )
     missing = []
     remaining = {}
     for check in checks:
+        if conflicting_grant and check.condition not in (
+            "model_access",
+            "request_enabled",
+        ):
+            return _UNKNOWN, "conflicting_conditions"
         actual = getattr(conditions, check.condition)
         if actual is None:
             # Only values that passed all earlier checks can reach this one.
@@ -407,10 +418,6 @@ def _decide(evidence, conditions):
                 missing.append(check)
                 remaining[check.condition] = passing
             continue
-        if check.condition in _GRANTS and conditions._conflicting_grant(
-            check.condition
-        ):
-            return _UNKNOWN, "conflicting_conditions"
         if actual not in check.accepts:
             status, reason = check.otherwise, check.condition
             break
@@ -482,21 +489,19 @@ def replay(report):
 
 
 def _matches_daybreak_tier(tier, tested):
-    """Check the tested tier after verifying all required facts are present."""
+    """Verify a reported grant even when the request did not use it."""
     authority = _AUTHORITIES.get(tested.path)
-    if authority and tested._conflicting_grant(authority):
-        return False
-    if (
-        tested.path == "project"
-        and tested.named_project is False
-        and tested.project_tier in (_BLUE, _RED)
+    grant = getattr(tested, _GRANTS[authority]) if authority else None
+    if grant in (_BLUE, _RED) and not all(
+        getattr(tested, check.condition) in check.accepts
+        for check in _daybreak_grants(tested.path, grant)
     ):
         return False
     if tier == "Standard":
         return tested.request_enabled is False
     if authority is None:
         return tier == _BLUE and tested.individual_approved is True
-    return getattr(tested, _GRANTS[authority]) == tier
+    return grant == tier
 
 
 def link_result(
