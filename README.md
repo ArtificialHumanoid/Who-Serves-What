@@ -537,8 +537,11 @@ Install NumPy with `python -m pip install numpy` to include the tests for
 fractions built from fixed-width integers.
 
 [GitHub Actions](.github/workflows/tests.yml) runs the full suite with
-NumPy on pull requests and pushes to `Dev`. To reproduce the test run
-locally, use `python -W error -m unittest discover -s tests -v`.
+NumPy on pull requests and pushes to `Dev`. The Python 3.13 job first
+runs the suite in a clean environment without NumPy to check that the
+standard library is sufficient. Only the two fixed-width integer tests
+skip in that environment. To run the full suite locally, install NumPy
+and run `python -W error -m unittest discover -s tests -v`.
 
 ## License
 
