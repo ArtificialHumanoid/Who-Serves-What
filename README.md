@@ -4,6 +4,8 @@
 
 Who-Serves-What ranks models on a benchmark you choose and checks CoreWeave
 and Fireworks for supported bases, LoRA rank limits, and upload requirements.
+You can also [compare compatible hosts](#compare-hosts-for-a-workload)
+by cost, time to first token, and output speed for your workload.
 It offers a Python alternative to
 [Benchmark Heaven’s provider explorer](https://benchmarkheaven.com/provider-explorer)
 for choosing a host based on adapter compatibility.
@@ -471,6 +473,101 @@ depends on the base and on
 If a requested source is unavailable or its format cannot be interpreted,
 both collectors raise `who_serves_what.CollectionError`. A failed Fireworks
 API check never silently falls back to the guides alone.
+
+## Compare hosts for a workload
+
+Use `providers.compare` after choosing a model version. The comparison
+runs offline on [collector reports](#interpret-the-result), prices, and
+measurements you supply. For example, these two fictional hosts both
+accept a rank-16 adapter that modifies attention weights. North charges
+less for input and South charges less for output.
+
+```python
+from dataclasses import replace
+
+from who_serves_what import providers
+
+model = "Lab/Alpha-1"
+north = ("North", model, "serverless")
+south = ("South", model, "serverless")
+reports = {}
+for host, base, deployment in (north, south):
+    offer = {
+        "host": host, "base_id": base, "deployment": deployment,
+        "adapter_support": "external", "min_rank": 4, "max_rank": 32,
+        "targets": {"Attention": "supported"},
+    }
+    reports[host] = {"offerings": [offer], "review": []}
+
+short = providers.Workload(900, 100, settings="US East, warm, uncached")
+long = replace(short, input_tokens=100, output_tokens=900)
+quote = providers.Price(
+    input_rate="1.00", output_rate="5.00", per_tokens=1_000_000,
+    adapter_charge="0.0001", currency="USD", settings=short.settings,
+    source_url="https://example.org/quotes", source_date="2026-10-04",
+)
+timing = providers.Measurement(
+    value=80, unit="ms", statistic="p50", workload=short,
+    source_url="https://example.org/timings", source_date="2026-10-05",
+)
+speed = replace(timing, value=50, unit="tokens/s", statistic="mean")
+
+def compare(workload):
+    return providers.compare(
+        model, deployment="serverless", rank=16, targets=["Attention"],
+        reports=reports, workload=workload,
+        prices={north: quote, south: replace(quote, input_rate=3, output_rate=1)},
+        latency={north: timing, south: replace(timing, value=90)},
+        throughput={north: speed, south: replace(speed, value=100)},
+    )
+
+result = compare(short)
+for metric in ("cost", "latency", "throughput"):
+    board = result[metric]
+    for row in board["ranked"]:
+        print(metric, row["position"], row["host"], row["score"], board["unit"])
+
+assert result["cost"]["ranked"][0]["host"] == "North"
+assert compare(long)["cost"]["ranked"][0]["host"] == "South"
+```
+
+| Input tokens | Output tokens | North (USD) | South (USD) | Cheapest |
+| ---: | ---: | ---: | ---: | --- |
+| 900 | 100 | 0.0015 | 0.0029 | North |
+| 100 | 900 | 0.0047 | 0.0013 | South |
+
+For the short answer, North returns the first token sooner (80 ms).
+South generates more output tokens per second (100). Both timings stay
+`unranked` for the long answer because the workload changed.
+
+### Supply comparable evidence
+
+- Map each host name to its report, including hosts with only `review`
+  items. If a host uses a different ID for the exact release, pass
+  `base_ids={"Fireworks": "accounts/fireworks/models/qwen3p8-27b"}` for
+  `Qwen/Qwen3.8-27B`. Key each price or measurement by
+  `(host, base_id, deployment)` with the host's ID.
+- Check `eligible`, `excluded`, and `review` before comparing scores. An
+  out-of-range rank or a blocked or ignored required target excludes an
+  offer. Unknown rank limits, missing target support, and unresolved
+  collector findings require review. See the returned `reason` and
+  check `report_metadata` for each collector's sources and check time.
+- Specify input and output token counts for one request. Use the same
+  `settings` string for comparable conditions such as the region, adapter,
+  and cache state. Performance measurements must also match both token
+  counts and `concurrency` (default 1).
+- Supply a `Price` for the applicable billing tier. Include per-token
+  adapter surcharges in the rates. Give any additional per-request charge
+  in `adapter_charge`, using zero for a confirmed absence of a fee and
+  `None` for an unknown fee. The default `currency` is `"USD"`.
+- Supply time to first token in `"ms"` and output throughput in
+  `"tokens/s"`. Use `latency_statistic` and `throughput_statistic` to
+  select the statistics (defaults `"p50"` and `"mean"`).
+- Each board separates `ranked` and `unranked` offers. Check `evidence`
+  for the supplied terms or measurements, source URL, and date. An
+  incomplete quote can leave cost unknown while both speed measurements
+  still count. See [how the comparison works](DESIGN.md#provider-comparisons)
+  for the exact bill, precision rules, and exclusions.
 
 ## Supply another comparison
 

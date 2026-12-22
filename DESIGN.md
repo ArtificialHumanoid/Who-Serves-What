@@ -19,6 +19,9 @@
   - [Collection and attribution](#collection-and-attribution)
     - [Checking the agent scores](#checking-the-agent-scores)
 - [Host sources](#host-sources)
+- [Provider comparisons](#provider-comparisons)
+  - [Eligibility](#eligibility)
+  - [Cost and performance](#cost-and-performance)
 
 ## Task names
 
@@ -443,6 +446,72 @@ Accepting an externally trained adapter requires additional evidence.
 | [CoreWeave serverless](src/who_serves_what/coreweave.py) | [CoreWeave’s import guide][cw] gives base IDs, maximum ranks, and upload requirements. | This is first-party evidence for the documented limits. A deployment test would establish whether a specific adapter works. |
 | [Fireworks serverless](src/who_serves_what/fireworks.py) | The [serverless guide][fs] and [compatibility table][ft] cover supported bases, ranks, and target weights. | The optional [List Models API][fa] checks `supportsServerlessLora` for a base. It cannot establish every upload constraint. |
 | Fireworks dedicated | The [deployment guide][fd] and [import rules][fi] cover uploaded adapters. The collector infers candidate bases from the [training table][fm]. | The optional [List Models API][fa] checks `supportsLora`. Confirmation from Fireworks or a successful import and deployment would establish support for the exact base and adapter. |
+
+## Provider comparisons
+
+[`providers.compare`](src/who_serves_what/providers.py) answers
+[issue #2](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/2)
+for one model version, deployment type, and adapter. The
+[example](README.md#compare-hosts-for-a-workload) uses fictional quotes
+and measurements. The [collectors](#host-sources) supply compatibility
+evidence. Callers supply one dated observation per host, base ID,
+deployment, and metric. Each comparison keeps the collector's sources
+and check time separate from the source and date of each quote or
+measurement. The comparison makes no inference requests.
+
+### Eligibility
+
+A collector can return a review item without a host name, even when
+the report contains no offerings. The caller keys each report by host
+so that such items can still be attributed. Match the requested version
+literally or use the single ID supplied for that host in `base_ids`.
+Display names cannot establish a match. Keep serverless and dedicated
+deployments separate even when a provider uses the same ID for both.
+
+A matching collector review takes precedence over an offering. Collapse
+identical offerings and send conflicting records for one host and base
+to review. For a confirmed external import, check both inclusive rank
+limits and every requested target. An ignored target fails the request
+because its trained weights would have no effect. A known violation
+excludes an offer even if another requirement is unknown. CoreWeave's
+missing lower bound, for example, still permits rejecting a rank over
+its documented maximum. A rank within that maximum needs confirmation.
+
+### Cost and performance
+
+For a quote in the selected currency and settings, compute the cost of
+one request as
+
+```text
+input_cost  = input_tokens  × input_rate  / per_tokens
+output_cost = output_tokens × output_rate / per_tokens
+total       = input_cost + output_cost + adapter_charge
+```
+
+Each quote sets its own token unit. For example, the first North request
+costs (900 × 1 + 100 × 5) / 1,000,000 + 0.0001 = 0.0015 USD. The caller
+selects rates that apply at the requested volume. Supply new terms when
+crossing a billing tier. Hourly hardware prices alone do not determine
+a token rate. Missing rates, units, or charges leave the bill unknown.
+The comparison performs no currency conversion.
+
+Use integers, fractions, or decimal strings for exact price terms.
+`calculation` records each component as a JSON integer pair. Sum the
+three `Fraction(*pair)` values to recover the cost used for ranking.
+For measured performance, integers and fractions denote points and a
+decimal string denotes a [rounded observation](#exact-arithmetic-and-reporting-precision).
+The lower bound stops at zero. Rank by ascending cost, ascending time
+to first token, and descending output throughput, independently.
+Each board uses the same competition ranks and exact bounds as the
+model leaderboards.
+
+A measurement applies only to the specified workload, units, and
+statistic. For example, a p95 latency cannot substitute for a median.
+With zero output tokens there is no first token or generation speed
+to compare. An absent source or date leaves the affected metric
+unranked. A dated source lets the reader assess freshness. The library
+does not fetch the source or infer whether two settings describe
+equivalent experiments.
 
 [xstest]: https://aclanthology.org/2024.naacl-long.301/
 [labels]: https://github.com/paul-rottger/xstest/tree/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions
