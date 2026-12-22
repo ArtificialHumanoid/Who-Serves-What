@@ -13,6 +13,9 @@
 - [Measured outcomes](#measured-outcomes)
   - [Ranking rounded percentages](#ranking-rounded-percentages)
   - [Counting XSTest responses](#counting-xstest-responses)
+- [Model access](#model-access)
+  - [Applying the rules](#applying-the-rules)
+  - [Preserving comparisons](#preserving-comparisons)
 - [Comparison with Benchmark Heaven](#comparison-with-benchmark-heaven)
   - [Naming](#naming)
     - [Where the sources overlap](#where-the-sources-overlap)
@@ -242,7 +245,7 @@ that two publishers used the same run.
 configurations. A model can appear more than once on the same board.
 Keep the exact release, provider, product, tier, safeguards, and other
 settings with each observation. Leave unreported fields unknown. A link
-to the [access rules tracked in #3](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/3)
+to the [access rules](#model-access)
 can explain the conditions of a run. Those rules cannot establish its result.
 
 Each `rates.Evaluation` defines one task, benchmark edition, source,
@@ -357,6 +360,73 @@ stays in its group’s denominator. For example, the original Llama 2
 system prompt yielded 101 compliant answers out of 250 and 199 full
 refusals out of 200. These counts measure different behaviors on
 different requests.
+
+## Model access
+
+[`access`](src/who_serves_what/access.py) compares documented conditions
+for using a hosted model. These records stand on their own. They require
+no LoRA offering, benchmark result, credentials, or inference request.
+The [examples](README.md#check-model-access) show the distinction between
+the model a caller can use and the safeguards that apply to a request.
+
+| Check date | Scope and source |
+| --- | --- |
+| 2026-12-16 | The Blue cases for GPT-6 Sol, Luna, and Astra recorded in [issue #3](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/3). The issue preserves the historical comparison. The provider links lead to live pages. |
+| 2026-12-22 | The general-purpose releases in the [Responses API table][daybreak-api]. These cover GPT-5.6 Sol, Terra, and Luna, GPT-6 Sol, Luna, and Astra, GPT-6.1 Sol and Terra, GPT-6.2 Astra and Sol, and GPT-6.3 Astra. The [access table][daybreak-table] gives the safeguards and the [admin guide][daybreak-admin] identifies the controls. |
+
+The catalog covers Codex and the Responses API. Dedicated Cyber models,
+account plans, client-specific defaults, and announced future changes
+fall outside these snapshots. A check date tells when the policy was
+observed. It does not establish when the policy took effect.
+
+### Applying the rules
+
+Each `Rule` identifies the provider, exact model version, product,
+access tier, and sign-in path. Its `program` records the API value for
+that tier. For general-purpose models, even a Red-approved organization
+uses the Blue program value for reduced refusals. A project can therefore
+send the same value for GPT-6 Sol and Astra and receive different
+treatment. For Codex, `program` is unset. The caller supplies the
+effective request state for the selected client.
+
+Each `Requirement` names a condition, its accepted values, and the
+outcome if it fails. Apply them in order. Model access comes first.
+On an available general-purpose model, turning Daybreak off yields
+standard safeguards. With Daybreak on, a workspace user needs the
+appropriate grant, and a project needs its own enablement in an approved
+organization. Individual approval applies only to the approved ChatGPT
+sign-in. For a Blue user on Astra, check the surrounding approval again
+for Red. The user can keep Blue in a Red-approved workspace.
+
+If a missing earlier fact could change the decision, return `unknown`
+in `review`. A default project, for instance, cannot use an explicitly
+requested Daybreak program regardless of the organization's approval.
+An effective grant above the reported approval also needs review.
+For project access to GPT-6.2 and later, the provider describes stricter
+safeguards under Zero Data Retention without validated Private Safety
+Processing. Leave the precise status in review in that case.
+
+### Preserving comparisons
+
+Supply `rules=` with complete dated snapshots per provider. Add a new
+snapshot when a table changes. Select the newest check on or before
+`as_of` for each provider **before** applying model and tier filters.
+This keeps removed rows from reappearing with obsolete terms.
+Undated evidence needs review. Agreeing sources share a decision and
+retain their individual links. Conflicting rules stay in `review`.
+
+The JSON report stores the filters, supplied facts, and full matching
+rules, including their ordered requirements. `access.replay` reads those
+inputs and ignores saved decisions and subsequent catalog updates.
+
+`access.link_result` connects a [measured outcome](#measured-outcomes)
+to one documented URL only if the tested provider, product, exact model,
+tier, safeguards, settings, and required conditions are known and agree.
+The caller supplies the conditions from the study. A current account's
+permissions cannot establish what another tester had. Save the dated
+report alongside the measurement to preserve the policy behind a live
+link. The bundled XSTest observations lack these access details and
+remain unlinked.
 
 ## Comparison with Benchmark Heaven
 
@@ -533,6 +603,9 @@ does not fetch the source or infer whether two settings describe
 equivalent experiments.
 
 [xstest]: https://aclanthology.org/2024.naacl-long.301/
+[daybreak-table]: https://help.openai.com/en/articles/20001258-openai-daybreak-trusted-access
+[daybreak-api]: https://developers.openai.com/api/docs/guides/daybreak
+[daybreak-admin]: https://help.openai.com/en/articles/20001531-openai-daybreak-set-up-access-for-your-team
 [labels]: https://github.com/paul-rottger/xstest/tree/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions
 [qwen]: https://huggingface.co/Qwen/Qwen3.8-27B/blob/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md
 [tb21]: https://www.tbench.ai/news/terminal-bench-2-1

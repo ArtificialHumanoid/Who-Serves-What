@@ -6,6 +6,8 @@ Who-Serves-What ranks models on a benchmark you choose and checks CoreWeave
 and Fireworks for supported bases, LoRA rank limits, and upload requirements.
 You can also [compare compatible hosts](#compare-hosts-for-a-workload)
 by cost, time to first token, and output speed for your workload.
+For hosted models, [check access requirements](#check-model-access)
+by provider, product, model version, and tier.
 It offers a Python alternative to
 [Benchmark Heaven’s provider explorer](https://benchmarkheaven.com/provider-explorer)
 for choosing a host based on adapter compatibility.
@@ -301,8 +303,8 @@ an unreported numerator unset. For example, 67% and 68% for the same
 
 Keep `provider`, `product`, `access_tier`, `safeguards`, and other `settings`
 with the run they describe. Use `access_rules_url` for documented rules
-that apply to that configuration, as tracked in
-[#3](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/3).
+that apply to that configuration, or [link a tested configuration](#link-a-tested-configuration)
+to a dated policy.
 Agreeing measurements of one configuration with the same positive
 denominator share a row. If several distinct links apply,
 `access_rules_url` holds the first and
@@ -335,6 +337,110 @@ saved = json.loads(json.dumps(board))
 study = rates.Evaluation.from_board(saved)
 assert rates.leaderboards(evaluations=[study]) == [board]
 ```
+
+## Check model access
+
+Which models qualify for reduced refusals under Daybreak Blue alone?
+This offline example compares the three releases in the
+[December 16, 2026 report](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/3).
+It assumes the user can already select each model in Codex.
+
+```python
+from dataclasses import replace
+
+from who_serves_what import access
+
+workspace = access.Conditions(
+    path="workspace", model_access=True, request_enabled=True,
+    workspace_approval="Daybreak Blue", user_tier="Daybreak Blue",
+)
+query = {
+    "provider": "OpenAI", "product": "Codex",
+    "access_tier": "Daybreak Blue", "as_of": "2026-12-16",
+}
+report = access.compare(workspace, **query)
+for row in report["results"] + report["review"]:
+    print(row["model_version"], row["status"], row["reason"])
+
+assert {r["model_version"] for r in report["results"]
+        if r["status"] == "reduced_refusals"} == {"GPT-6 Sol", "GPT-6 Luna"}
+
+red_workspace = replace(workspace, workspace_approval="Daybreak Red")
+astra = access.compare(red_workspace, model_version="GPT-6 Astra", **query)
+assert astra["results"][0]["status"] == "reduced_refusals"
+```
+
+The user's tier stays Blue. [OpenAI's table](https://help.openai.com/en/articles/20001258-openai-daybreak-trusted-access)
+gives GPT-6 Astra standard safeguards in the first workspace. Changing the
+workspace approval to Red changes the outcome. Reduced refusals describe
+the documented safeguards for authorized internal defensive work. They
+predict no particular answer or refusal rate.
+
+### Supply the access conditions
+
+Use `access.catalog(**query)` to inspect rules without account information.
+Each filter is optional and matches exactly. Omit `as_of` for the latest
+bundled snapshot. Supply a date as `YYYY-MM-DD` to use the most recent
+check on or before that day. The [source register](DESIGN.md#model-access)
+lists the releases covered by each snapshot.
+
+Choose the path used for the request. `model_access` records whether the
+account or project can use the selected model. Set it to `True` across
+several models only if that assumption applies to each. `request_enabled`
+records whether Daybreak is on for this request. Leave unknown facts
+unset. A missing control alone cannot establish that Daybreak is off.
+
+| `path` | Product and sign-in | Additional facts |
+| --- | --- | --- |
+| `individual` | Codex with the individual's ChatGPT account | `individual_approved` records individual Blue approval. It grants no API entitlement. |
+| `workspace` | Codex with a managed ChatGPT account | `workspace_approval` and the effective `user_tier` for that user or role. |
+| `project` | Responses API or Codex with a project key | `organization_approval`, `named_project` (a non-default project), and the effective `project_tier` for that project. |
+
+Use `"Standard"`, `"Daybreak Blue"`, or `"Daybreak Red"` for the
+tier and workspace or organization approval fields. For example, check
+the [Responses API](https://developers.openai.com/api/docs/guides/daybreak)
+with a Blue-enabled project in a Blue-approved organization.
+
+```python
+from who_serves_what import access
+
+project = access.Conditions(
+    path="project", model_access=True, request_enabled=True,
+    organization_approval="Daybreak Blue", named_project=True,
+    project_tier="Daybreak Blue",
+)
+api = access.compare(
+    project, provider="OpenAI", product="Responses API",
+    model_version="GPT-6 Astra", access_tier="Daybreak Blue",
+)
+(row,) = api["results"]
+assert row["program"] == "daybreak_blue"
+assert row["status"] == "standard_safeguards"
+assert row["reason"] == "organization_approval"
+```
+
+For GPT-6.2 and later, project comparisons also check `retention` when
+it can affect the outcome. Use `"standard"` for ordinary retention.
+For Zero Data Retention, use `"zdr_validated"` or `"zdr_unvalidated"`
+according to the project's Private Safety Processing status.
+
+- `results` separates `standard_safeguards`, `reduced_refusals`, and
+  `unavailable`. Unavailable applies to the requested configuration.
+- `review` holds `unknown` cases. Check `reason` for a missing fact,
+  conflicting evidence, or a configuration outside the catalog.
+- `rules` preserves the requirements, documented outcomes, sources, and
+  check dates. Save the whole report as JSON and pass the decoded report
+  to `access.replay` to recompute it from those rules.
+
+### Link a tested configuration
+
+If a study documents the tested conditions, use
+`access.link_result(result, tested=conditions, as_of=study_date)` on its
+`rates.Result` before building the leaderboard. Supply the test date and
+the study's own conditions. Use `standard_safeguards` or `reduced_refusals`
+for `safeguards` when the study establishes that status. The helper adds
+an applicable policy URL to a copy and preserves the measurement.
+It leaves incomplete, conflicting, and already linked results alone.
 
 ## Find hosts for your adapter
 

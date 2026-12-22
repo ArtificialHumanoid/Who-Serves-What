@@ -1,0 +1,417 @@
+"""Compare documented access rules without inspecting an account or running a model."""
+
+from collections import defaultdict
+from dataclasses import asdict, dataclass, fields, replace
+from datetime import date
+
+from .rates import Result
+
+__all__ = [
+    "Conditions",
+    "Requirement",
+    "Rule",
+    "catalog",
+    "compare",
+    "link_result",
+    "replay",
+]
+
+_STANDARD = "standard_safeguards"
+_REDUCED = "reduced_refusals"
+_UNAVAILABLE = "unavailable"
+_UNKNOWN = "unknown"
+_BLUE = "Daybreak Blue"
+_RED = "Daybreak Red"
+_TIERS = ("Standard", _BLUE, _RED)
+_PATHS = ("individual", "workspace", "project")
+_GRANTS = {"workspace_approval": "user_tier", "organization_approval": "project_tier"}
+_VALUES = {
+    **dict.fromkeys((*_GRANTS, *_GRANTS.values()), _TIERS),
+    "retention": ("standard", "zdr_validated", "zdr_unvalidated"),
+}
+
+
+def _present(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _check_date(value):
+    if not _present(value) or date.fromisoformat(value).isoformat() != value:
+        raise ValueError("Use a check date in YYYY-MM-DD form")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Conditions:
+    """Describe the selected account or project and request. None means unknown."""
+
+    path: str
+    model_access: bool | None = None
+    request_enabled: bool | None = None
+    individual_approved: bool | None = None
+    workspace_approval: str | None = None
+    user_tier: str | None = None
+    organization_approval: str | None = None
+    named_project: bool | None = None
+    project_tier: str | None = None
+    retention: str | None = None
+
+    def __post_init__(self):
+        if self.path not in _PATHS:
+            raise ValueError("Choose individual, workspace, or project access")
+        for key, value in vars(self).items():
+            if key == "path" or value is None:
+                continue
+            if key in _VALUES:
+                if value not in _VALUES[key]:
+                    raise ValueError(f"Unknown {key}: {value!r}")
+            elif type(value) is not bool:
+                raise ValueError(f"Use True, False, or None for {key}")
+
+
+_CONDITIONS = {f.name for f in fields(Conditions)} - {"path"}
+
+
+@dataclass(frozen=True)
+class Requirement:
+    """Test a condition against the listed values, with an explicit fallback."""
+
+    condition: str
+    accepts: tuple[str | bool, ...]
+    otherwise: str
+
+    def __post_init__(self):
+        if self.condition not in _CONDITIONS:
+            raise ValueError(f"Unknown condition {self.condition!r}")
+        values = tuple(self.accepts)
+        valid = _VALUES.get(self.condition, (True, False))
+        if not values or any(
+            type(v) is not type(valid[0]) or v not in valid for v in values
+        ):
+            raise ValueError(f"Invalid values for {self.condition}")
+        if self.otherwise not in (_STANDARD, _UNAVAILABLE, _UNKNOWN):
+            raise ValueError("Specify the result of an unmet requirement")
+        object.__setattr__(self, "accepts", values)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Rule:
+    """Record the ordered requirements for one configuration in a dated snapshot."""
+
+    provider: str
+    model_version: str
+    product: str
+    access_tier: str
+    path: str
+    program: str | None
+    safeguards: str | None
+    requirements: tuple[Requirement, ...]
+    checked_on: str | None
+    source_url: str | None
+    references: tuple[str, ...] = ()
+    reason: str = "requirements_met"
+
+    def __post_init__(self):
+        for name in ("provider", "model_version", "product", "access_tier", "reason"):
+            if not _present(getattr(self, name)):
+                raise ValueError(f"Specify a nonempty {name}")
+        if self.path not in _PATHS or self.safeguards not in (
+            _STANDARD,
+            _REDUCED,
+            _UNAVAILABLE,
+            None,
+        ):
+            raise ValueError("Unknown access path or safeguards")
+        if self.checked_on is not None:
+            _check_date(self.checked_on)
+        object.__setattr__(self, "requirements", tuple(self.requirements))
+        object.__setattr__(self, "references", tuple(self.references))
+
+    def _observation(self):
+        row = vars(self).copy()
+        row["references"] = list(self.references)
+        row["requirements"] = [
+            dict(vars(r), accepts=list(r.accepts)) for r in self.requirements
+        ]
+        return row
+
+    @classmethod
+    def _from_observation(cls, row):
+        checks = tuple(Requirement(**r) for r in row["requirements"])
+        return cls(**{**row, "requirements": checks})
+
+
+_TABLE = "https://help.openai.com/en/articles/20001258-openai-daybreak-trusted-access"
+_API = "https://developers.openai.com/api/docs/guides/daybreak"
+_SETUP = "https://help.openai.com/en/articles/20001531-openai-daybreak-set-up-access-for-your-team"
+_ISSUE = "https://github.com/ArtificialHumanoid/Who-Serves-What/issues/3"
+
+
+def _daybreak(product, path, tier, needs_red, check_retention):
+    """Translate a general-purpose model's access table into ordered checks."""
+    if product == "Responses API" and path != "project":
+        return (), _UNAVAILABLE, "project_required"
+    if path == "individual" and tier == _RED:
+        return (), _UNAVAILABLE, "individual_blue_only"
+
+    checks = [Requirement("model_access", (True,), _UNAVAILABLE)]
+    if tier == "Standard":
+        return checks, _STANDARD, "standard_tier"
+    checks.append(Requirement("request_enabled", (True,), _STANDARD))
+    if path == "individual":
+        checks.append(Requirement("individual_approved", (True,), _STANDARD))
+        if needs_red:
+            return checks, _STANDARD, "red_approval_required"
+    else:
+        approved = (_RED,) if tier == _RED else (_BLUE, _RED)
+        if path == "workspace":
+            authority = "workspace_approval"
+            fallback = _UNAVAILABLE if tier == _RED else _STANDARD
+        else:
+            authority = "organization_approval"
+            fallback = _UNAVAILABLE
+        checks.append(Requirement(authority, approved, fallback))
+        if path == "project":
+            checks.append(Requirement("named_project", (True,), _UNAVAILABLE))
+        checks.append(Requirement(_GRANTS[authority], approved, fallback))
+        # Blue can be active while this model still has standard safeguards.
+        if needs_red and tier == _BLUE:
+            checks.append(Requirement(authority, (_RED,), _STANDARD))
+        if path == "project" and check_retention:
+            checks.append(
+                Requirement("retention", ("standard", "zdr_validated"), _UNKNOWN)
+            )
+    return checks, _REDUCED, "requirements_met"
+
+
+def _openai(checked_on, models, tiers, references):
+    for model, needs_red, check_retention in models:
+        for product in ("Codex", "Responses API"):
+            api = product == "Responses API"
+            source, other = (_API, _TABLE) if api else (_TABLE, _API)
+            for tier in tiers:
+                for path in _PATHS:
+                    checks, safeguards, reason = _daybreak(
+                        product, path, tier, needs_red, check_retention
+                    )
+                    yield Rule(
+                        provider="OpenAI",
+                        model_version=model,
+                        product=product,
+                        access_tier=tier,
+                        path=path,
+                        program=("standard" if tier == "Standard" else "daybreak_blue")
+                        if api
+                        else None,
+                        safeguards=safeguards,
+                        requirements=checks,
+                        reason=reason,
+                        checked_on=checked_on,
+                        source_url=source,
+                        references=(other, *references),
+                    )
+
+
+# Exact release, Red approval needed for reduced refusals, API retention check.
+_GPT6 = (
+    ("GPT-6 Sol", False, False),
+    ("GPT-6 Luna", False, False),
+    ("GPT-6 Astra", True, False),
+)
+PUBLISHED = (
+    *_openai("2026-12-16", _GPT6, (_BLUE,), (_ISSUE,)),
+    *_openai(
+        "2026-12-22",
+        (
+            *_GPT6,
+            ("GPT-5.6 Sol", False, False),
+            ("GPT-5.6 Terra", False, False),
+            ("GPT-5.6 Luna", False, False),
+            ("GPT-6.1 Sol", True, False),
+            ("GPT-6.1 Terra", True, False),
+            ("GPT-6.2 Astra", True, True),
+            ("GPT-6.2 Sol", True, True),
+            ("GPT-6.3 Astra", True, True),
+        ),
+        _TIERS,
+        (_SETUP,),
+    ),
+)
+
+
+def catalog(
+    *,
+    provider=None,
+    model_version=None,
+    product=None,
+    access_tier=None,
+    path=None,
+    as_of=None,
+    rules=PUBLISHED,
+):
+    """Select the last complete snapshot per provider on or before as_of."""
+    if as_of is not None:
+        _check_date(as_of)
+    eligible = []
+    latest = {}
+    for rule in rules:
+        if provider is not None and rule.provider != provider:
+            continue
+        if rule.checked_on is not None:
+            if as_of is not None and rule.checked_on > as_of:
+                continue
+            latest[rule.provider] = max(rule.checked_on, latest.get(rule.provider, ""))
+        eligible.append(rule)
+
+    # Select the snapshot before filtering releases. Otherwise a model removed
+    # from the latest table would appear to have its old terms indefinitely.
+    filters = {
+        "model_version": model_version,
+        "product": product,
+        "access_tier": access_tier,
+        "path": path,
+    }
+    return tuple(
+        dict.fromkeys(
+            rule
+            for rule in eligible
+            if rule.checked_on in (None, latest.get(rule.provider))
+            and all(
+                value is None or getattr(rule, key) == value
+                for key, value in filters.items()
+            )
+        )
+    )
+
+
+def _decide(evidence, conditions):
+    if any(
+        not _present(r.source_url)
+        or r.checked_on is None
+        or r.safeguards is None
+        or (not r.requirements and r.safeguards != _UNAVAILABLE)
+        for r in evidence
+    ):
+        return _UNKNOWN, "missing_evidence"
+    if len({(r.program, r.safeguards, r.requirements, r.reason) for r in evidence}) > 1:
+        return _UNKNOWN, "conflicting_rules"
+    rule = evidence[0]
+    missing = []
+    for check in rule.requirements:
+        actual = getattr(conditions, check.condition)
+        if actual is None:
+            missing.append(check)
+            continue
+        if check.condition in _GRANTS:
+            grant = getattr(conditions, _GRANTS[check.condition])
+            if grant is not None and _TIERS.index(grant) > _TIERS.index(actual):
+                return _UNKNOWN, "conflicting_conditions"
+        if actual not in check.accepts:
+            # An unknown earlier check only matters if failing it would change
+            # this outcome. A default project cannot qualify under either approval.
+            for pending in missing:
+                if pending.otherwise != check.otherwise:
+                    return _UNKNOWN, pending.condition
+            return check.otherwise, check.condition
+    if missing:
+        return _UNKNOWN, missing[0].condition
+    return rule.safeguards, rule.reason
+
+
+def compare(
+    conditions,
+    *,
+    provider=None,
+    model_version=None,
+    product=None,
+    access_tier=None,
+    as_of=None,
+    rules=PUBLISHED,
+):
+    """Apply dated policy to supplied facts. Return unknown cases in review."""
+    filters = {
+        "provider": provider,
+        "model_version": model_version,
+        "product": product,
+        "access_tier": access_tier,
+        "as_of": as_of,
+    }
+    selected = catalog(**filters, path=conditions.path, rules=rules)
+    groups = defaultdict(list)
+    for rule in selected:
+        groups[
+            rule.provider, rule.model_version, rule.product, rule.access_tier
+        ].append(rule)
+    results, review = [], []
+    if not groups:
+        review.append(
+            dict(filters, path=conditions.path, status=_UNKNOWN, reason="missing_rule")
+        )
+    for evidence in groups.values():
+        status, reason = _decide(evidence, conditions)
+        first = evidence[0]
+        row = {
+            key: getattr(first, key)
+            for key in ("provider", "model_version", "product", "access_tier", "path")
+        }
+        row.update(status=status, reason=reason)
+        for key in ("checked_on", "source_url", "program"):
+            values = {getattr(r, key) for r in evidence}
+            row[key] = values.pop() if len(values) == 1 else None
+        (review if status == _UNKNOWN else results).append(row)
+    return {
+        "filters": filters,
+        "conditions": asdict(conditions),
+        "rules": [r._observation() for r in selected],
+        "results": results,
+        "review": review,
+    }
+
+
+def replay(report):
+    """Recompute a saved comparison without consulting newer rules or derived rows."""
+    return compare(
+        Conditions(**report["conditions"]),
+        **report["filters"],
+        rules=(Rule._from_observation(r) for r in report["rules"]),
+    )
+
+
+def link_result(
+    result: Result, *, tested: Conditions, as_of: str, rules=PUBLISHED
+) -> Result:
+    """Attach a policy URL only when the study documents the tested configuration."""
+    _check_date(as_of)
+    if result.access_rules_url or not all(
+        _present(value)
+        for value in (
+            result.provider,
+            result.product,
+            result.access_tier,
+            result.settings,
+            result.safeguards,
+        )
+    ):
+        return result
+    report = compare(
+        tested,
+        provider=result.provider,
+        model_version=result.model_version,
+        product=result.product,
+        access_tier=result.access_tier,
+        as_of=as_of,
+        rules=rules,
+    )
+    if not report["results"]:
+        return result
+    (row,) = report["results"]
+    if (
+        row["status"] != result.safeguards
+        or row["status"] == _UNAVAILABLE
+        or not row["source_url"]
+        or any(
+            getattr(tested, check["condition"]) is None
+            for check in report["rules"][0]["requirements"]
+        )
+    ):
+        return result
+    return replace(result, access_rules_url=row["source_url"])
