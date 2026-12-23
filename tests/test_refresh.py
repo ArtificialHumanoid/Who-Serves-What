@@ -2482,6 +2482,15 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(
             (runs["recorded"], runs["confirmed"], runs["changed"]), (2, 1, 1)
         )
+        # A source that is held from its first run waits since that run.
+        twice = scores(aa.board([aa.FORGE, {**aa.FORGE, "id": "i9"}]))
+        snapshot = None
+        for day, longest in ((0, None), (1, 24.0), (3, 72.0)):
+            result = refresh.run(snapshot, sources=KEY, replay=twice, now=DAY[day])
+            snapshot = result["snapshot"]
+            entry = self.entries(snapshot)["artificial_analysis"]
+            self.assertEqual((entry["status"], entry["confirmed_at"]), ("held", None))
+            self.assertEqual(entry["runs"]["longest_gap_hours"], longest)
 
     def test_a_run_adds_to_the_record_of_the_sources_it_collects(self):
         snapshot = self.after((0, cw.GUIDE_TEXT))
