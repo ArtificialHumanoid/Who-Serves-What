@@ -617,27 +617,31 @@ refresh.save(result, "data")
   `refresh.save` stores those pages under `evidence/`.
 
 A change is accepted only after two checks. Every quoted row is read again
-in the captured page and has to state the value. A second read,
-`recheck_after` seconds later, has to show the same change. A source that
-fails a check, changes its format, or is unavailable keeps its last accepted
-data and dates, and the snapshot counts the failure. Store the result in
-either case.
+in the captured page, and one row has to state the base ID together with
+each checked value. A second read, `recheck_after` seconds later, has to
+show the same change. A source that fails a check, changes its format, or
+is unavailable keeps its last accepted data and dates, and the snapshot
+counts the failure. Store the result in either case.
 
 An unchanged rerun or a reordered table leaves the records, their dates, and
-the snapshot’s `revision` as they were. A withdrawn offer moves to
-`withdrawn` with the date and keeps its history if it returns.
+the snapshot’s `revision` as they were. The `checksum` covers the whole
+snapshot, including the time each source was last checked, so it identifies
+one run’s copy. A withdrawn offer moves to `withdrawn` with the date and
+keeps its history if it returns.
 
 Some changes wait for a maintainer: a new or retired benchmark edition, a
 row that changes its name or its identifier, and a source that loses most of
-its rows at once. The report lists each one under `review` with an `id`.
-Run again with `approved=[...]` to accept those items.
-[DESIGN.md](DESIGN.md#automated-refreshes) describes each rule.
+its rows at once. The report lists each one under `review` with an `id`,
+and the summary shows what the source proposes. Run again with
+`approved=[...]` to accept those items. The snapshot keeps an approval
+while its item still stands, and the report lists the approvals each run
+relied on. [DESIGN.md](DESIGN.md#automated-refreshes) describes each rule.
 
 ### Read the published snapshot
 
 The [refresh workflow](.github/workflows/refresh.yml) runs every day and on
 demand. It publishes the snapshot on the `snapshots` branch and reads it
-back to check that readers receive the same revision.
+back to check that readers receive the same copy.
 
 ```python
 from who_serves_what import rankings, refresh
@@ -650,18 +654,25 @@ board = rankings.leaderboard(
 )
 ```
 
-`refresh.published` raises `CollectionError` if the data differs from the
-revision the snapshot states. Pass `revision=` to require a particular one.
+`refresh.published` raises `CollectionError` if the snapshot fails its
+`revision` or its `checksum`. Pass `revision=` to require particular data,
+or `checksum=` to require one exact copy.
 `refresh.reports` returns one collector report per host for `leaderboards`
 and `providers.compare`. Each report’s `checked_at` is the last time the
 source confirmed its offerings, so compare it with today’s date.
 `snapshot["health"]` also shows whether the latest run failed or is waiting
 for review.
 
+The schedule is GitHub’s, and no other service watches it. A run can start
+late or not at all, and the dates in the snapshot are the only sign that a
+refresh was missed. [DESIGN.md](DESIGN.md#operating-the-workflow) covers
+the first publication, approvals, and repair.
+
 ### Replay a saved run
 
-`refresh.captured` returns the pages of a stored run. Pass them as `replay`
-to repeat that run offline from the snapshot it started with.
+`refresh.captured` returns what a stored run read, in order. A read that
+failed is included, so the replay fails at the same read. Pass the result
+as `replay` to repeat that run offline from the snapshot it started with.
 
 ```python
 before = refresh.load("data")
@@ -671,7 +682,7 @@ refresh.save(result, "data")
 again = refresh.run(
     before, replay=refresh.captured("data"), now=result["report"]["checked_at"]
 )
-assert again["snapshot"]["data"] == result["snapshot"]["data"]
+assert again["snapshot"] == result["snapshot"]
 ```
 
 ### Artificial Analysis scores
@@ -700,7 +711,8 @@ board = rankings.leaderboard(
 )
 ```
 
-Each score keeps the decimal text AA sent and the JSON pointer it came from.
+Each score keeps the decimal text AA sent, with the page and the JSON
+pointer it came from.
 The index is marked `derived` and keeps its formula and inputs.
 
 AA’s [Data Platform Terms](https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf)
@@ -772,7 +784,8 @@ terms or your permission to send those inputs.
 After installation, run `python -m unittest discover -s tests`. The tests
 use simulated responses and need neither a network connection nor a key.
 The refresh tests replay a corrected value, a reordered table, a withdrawn
-offer, a changed format, an unavailable source, and a publication mismatch.
+offer, a changed format, an unavailable source, a read that fails, and a
+publication that differs from the expected copy.
 Install NumPy with `python -m pip install numpy` to include the tests for
 fractions built from fixed-width integers.
 

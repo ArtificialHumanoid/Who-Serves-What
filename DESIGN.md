@@ -25,6 +25,7 @@
   - [Changes left to a maintainer](#changes-left-to-a-maintainer)
   - [Failures and stale sources](#failures-and-stale-sources)
   - [Publication](#publication)
+  - [Operating the workflow](#operating-the-workflow)
   - [Artificial Analysis scores](#artificial-analysis-scores)
   - [Benchmark Heaven’s daily refresh](#benchmark-heavens-daily-refresh)
   - [Work that remains](#work-that-remains)
@@ -502,10 +503,11 @@ from the run of December 23, 2026.
 }
 ```
 
-A documentation row is located by its line. An API score is located by a
-JSON pointer such as `/data/3/evaluations/1/score`, and its quote is the
-number as the source wrote it. A derived record also keeps its formula and
-its inputs, each with a pointer of its own.
+A documentation row is located by its line, counted in newlines as an
+editor counts them. An API score is located by its page and a JSON pointer
+such as `/data/3/evaluations/1/score`, and its quote is the number as the
+source wrote it. A derived record also keeps its formula and its inputs,
+each with a pointer of its own.
 
 `observed_at` is the time the current value was first accepted. A later
 run that finds the same value leaves the record, its evidence, and that
@@ -517,13 +519,18 @@ the time it was replaced or withdrawn. A row that disappears moves to
 
 The snapshot’s `revision` is the SHA-256 of its accepted data in canonical
 JSON. It excludes `health`, which changes on every run, so an unchanged
-rerun keeps its revision.
+rerun keeps its revision. The `checksum` is the SHA-256 of the rest of the
+snapshot, `health` included, so it identifies one run’s copy.
+`refresh.run`, `refresh.load`, and `refresh.published` refuse a snapshot
+that fails either hash or lacks the state of a source whose data it holds.
+Both hashes detect damage and stale copies. Neither is a signature.
 
 ### Accepting a change
 
-1. Collect the source and record every response.
+1. Collect the source and record every response, a failed read included.
 2. Read each quoted location again in the recorded response. The row or
-   number found there has to equal the quote and state the checked fields.
+   number found there has to equal the quote, and one quoted row has to
+   state every checked field.
 3. Compare identities with the accepted records to stage additions,
    corrections, and removals. Duplicate identities fail the source. So
    does an empty result where records existed.
@@ -535,9 +542,13 @@ rerun keeps its revision.
 6. Accept the staged changes. A row that only the second read shows waits
    for the next run.
 
-Step 2 uses none of the collector’s parsing. It splits the quoted row into
-cells and looks for the value among them, which catches a value taken
-from another row or page. It cannot tell which column a value came from.
+Step 2 uses none of the collector’s parsing. It splits each quoted row into
+cells and looks for the base ID and every checked value in one row, which
+catches a value taken from another base’s row or from another page. It
+cannot tell which column a value came from, or which table of the page a
+row belongs to. Both rest on the collector and its tests. A review item
+has no checked field. Its evidence is each row that names its base, and a
+base that only an API lists has none.
 
 | Source | Checked against the quoted row or number | Left to the collector’s tests |
 | --- | --- | --- |
@@ -551,66 +562,133 @@ from another row or page. It cannot tell which column a value came from.
 | Reason | Raised when |
 | --- | --- |
 | `new_edition`, `retired_edition` | A benchmark or index version appears or disappears |
-| `relabelled` | A row keeps its ID and changes its model release or agent setup |
-| `identity_changed` | A row disappears and a row with the same names appears under another ID |
+| `relabelled` | A row keeps its ID and changes its model release or agent setup, also when it returns after an absence |
+| `identity_changed` | A row with the names of a row that left, in this run or an earlier one, appears under another ID |
 | `mass_withdrawal` | More than half of a source’s records disappear in one run |
 | `derived_mismatch` | AA’s index differs from the mean of its components by more than rounding allows |
 | `unassigned_benchmark` | The collector has no task for a component benchmark |
 | `unidentified_model`, `ambiguous_labels` | A row has no model name, or two rows share their names |
 
 Each item’s `id` is a hash of its content. Passing the `id` in `approved`
-accepts that item alone, so an approval cannot carry over to another
-edition or another set of rows. Until then the source keeps its last
-accepted data.
+accepts that item alone. Until every item of a source is approved, the
+source keeps its last accepted data, and the summary lists what it
+proposes.
+
+- The first five reasons describe a change to the accepted data. Their
+  `id` also covers the accepted state that the change departs from, so the
+  same change at a later date needs a new approval.
+- The last four describe the source as it stands, and the `id` lasts while
+  the description does. A `derived_mismatch` names the row, its index, and
+  its components. `ambiguous_labels` names the rows that share the names.
+- An approved edition covers the edition and not the rows it brings. Those
+  are checked like any other addition, against the capture and a second
+  read. Scores of a new edition keep arriving, and an approval tied to
+  them would lapse before a maintainer could give it.
+
+The snapshot keeps an approval in `health` while its item is still raised,
+so an item that stands from day to day is approved once. The approval
+lapses when the item changes or is no longer raised. A run that cannot
+read the source leaves it in force. The report lists the approvals each
+run relied on.
 
 Once a maintainer approves a retired edition, its rows move to `frozen`
 with the date. `refresh.evaluations` still returns them, so a ranking for
-the earlier version stays reproducible. A harness version that changes on
-the same row counts as a correction. The earlier score stays in the
-history with the harness version that produced it.
+the earlier version stays reproducible. Rows that left the edition in
+earlier runs are dated as withdrawn and are not part of the frozen
+ranking, so an edition that AA retires row by row would freeze incomplete.
+A harness version that changes on the same row counts as a correction.
+The earlier score stays in the history with the harness version that
+produced it.
 
 ### Failures and stale sources
 
-Each source fails alone. A source that is unavailable, changes its format,
-fails the evidence check, or is contradicted by the second read keeps its
-last accepted data and dates. `health` records its status, its last
-confirmation, the time its failures began, and the number of consecutive
-unconfirmed runs. A source goes `stale` when no run has confirmed it for
-`stale_after`, which defaults to two days. `alerts` names every source
-that failed, is held, or is stale.
+A source that cannot be read or interpreted fails alone. One that is
+unavailable, changes its format, sends text or a number that cannot be
+stored, fails the evidence check, or is contradicted by the second read
+keeps its last accepted data and dates. `health` records its status, its
+last confirmation, the time its failures began, and the number of
+consecutive unconfirmed runs. A source goes `stale` when no run has
+confirmed it for `stale_after`, which defaults to two days. `alerts` names
+every source that failed, is held, or is stale.
+
+Any other error is a defect in this package. It ends the run before a
+snapshot is returned, so nothing is accepted. `refresh.run` also refuses a
+request before it reads anything: an unknown source, options that do not
+fit a collector, a key that cannot be sent, or a time that precedes the
+accepted snapshot. Times are stored in UTC.
 
 ### Publication
 
 `refresh.publication` returns the copy for a public address. It omits
-each source whose terms bar redistribution and names it under `withheld`.
-`refresh.published` reads a published copy, recomputes the revision from
-the data, and compares it with the expected revision.
+each source whose terms bar redistribution, with its data and its state,
+and names it under `withheld`. `refresh.published` reads a published copy
+and checks both hashes. Given `revision=`, it requires that data. Given
+`checksum=`, it requires that copy, which tells today’s snapshot from
+yesterday’s when no record changed.
 
 The workflow separates collection from publication.
 
 1. A read-only job fetches the last published snapshot, runs the refresh,
    writes the summary, and keeps the report and the staged snapshot as an
    artifact for 90 days.
-2. A job with write access commits `snapshot.json` to the `snapshots`
-   branch, where each commit is a dated snapshot. It stops if the branch
-   moved after the refresh began.
+2. A job with write access checks the copy to publish against the
+   revision and checksum that the first job reported. It commits the copy
+   as `snapshot.json` to the `snapshots` branch, where each commit is a
+   dated snapshot. It stops if the branch moved after the refresh began.
 3. The same job reads the file at the commit’s address and at the branch’s
-   address until both return the expected revision.
+   address until both return that copy. It waits up to 2 minutes for the
+   first and 15 minutes for the second.
 4. A last job fails the run if any source needs a maintainer.
 
 A pull request that changes the package or the workflow runs without
-publishing, as does a manual run with `dry_run`. A maintainer accepts held
-items by running the workflow with their ids in `approve`. Every other
-run publishes, including one that changed nothing, so readers can see
-when each source was last confirmed.
+publishing. So does a manual run with `dry_run` and a run from a branch
+other than `Dev`. Every other run publishes, including one that changed
+nothing, so readers can see when each source was last confirmed.
+Publishing runs take turns, because each has to start from the snapshot
+that the previous one published. When several wait, GitHub keeps the
+latest and cancels the others.
 
-`refresh.save` stores the pages a run read under their hashes. The
-workflow does not keep them, because both hosts’ terms restrict copying
-their content ([Fireworks][fw-terms], [CoreWeave][cw-aup]). A run reads
-the Markdown pages that each documentation site offers to automated
-readers. It reads six pages, and it reads a source’s pages once more when
-that source changed. The published snapshot quotes the one row behind
-each record and links to its page.
+`refresh.save` stores the pages a run read under their hashes. It replaces
+each file in one step and writes the snapshot last, so a write that fails
+leaves the earlier snapshot in place. The workflow does not keep the
+pages, because both hosts’ terms restrict copying their content
+([Fireworks][fw-terms], [CoreWeave][cw-aup]). A run reads the Markdown
+pages that each documentation site lists for automated readers
+([CoreWeave][cw-llms], [Fireworks][fw-llms]). It reads six pages, and it
+reads a source’s pages once more when that source changed. The published
+snapshot quotes the one row behind each record and links to its page.
+
+### Operating the workflow
+
+- **First publication.** The workflow does not create the `snapshots`
+  branch on its own, so a deleted branch is not replaced by one without
+  its history. To create the branch, run the workflow by hand with
+  `first_publication`.
+- **Approvals.** The run summary lists each held item with its `id` and
+  what the source proposes. Run the workflow by hand with those ids in
+  `approve`. An approval that the snapshot keeps needs no further input.
+- **Schedule.** GitHub [can delay or drop][gh-schedule] a scheduled run
+  under load. It disables the schedule of a public repository after 60
+  days without repository activity, and its documentation does not say
+  whether this workflow’s own commits count. Nothing outside GitHub
+  notices a run that never started. `health` dates the last confirmation
+  of each source, which lets a reader notice.
+- **Notification.** An alert is a failed run. GitHub [notifies][gh-notify]
+  whoever last changed the schedule in the workflow file, or whoever
+  started a manual run.
+- **Read-back.** The push comes before the read-back. If an address still
+  returns an earlier copy when the wait ends, the run fails although the
+  branch holds the new snapshot. The next run starts from that snapshot.
+- **Repair.** Each run starts from the published file. If that file fails
+  its hashes, every run fails until a maintainer commits the last valid
+  `snapshot.json` to the branch again. `git log -- snapshot.json` on
+  `snapshots` lists the candidates.
+- **Pull requests.** A pull request’s dry run reads the live pages and the
+  published snapshot without a token. It can fail when a source is
+  unavailable or when GitHub limits anonymous reads.
+- **Withheld sources.** The published copy is the next run’s accepted
+  state. A withheld source would start over in every scheduled run, so
+  the workflow collects none.
 
 ### Artificial Analysis scores
 
@@ -646,9 +724,9 @@ This table compares the design with Benchmark Heaven’s
 | Checking a value | Every numeric row is checked against the captured body. A producer model and a critic model from another family review each source’s adapter | Every quoted location is read again in the captured page, and a second read has to agree. No model takes part |
 | Reordered tables | Unique identities survive reordering. Duplicate or missing identities fail | The same, by record identity |
 | Withdrawn offers | Dated when still absent after a 60-second re-check | The same. Losing most of a source at once waits for a maintainer |
-| Version and method changes | Require review | Wait for a maintainer’s approval of that exact change |
+| Version and method changes | Require review | Wait for a maintainer’s approval, which names the edition and the accepted state it replaces |
 | Failures | The candidate is quarantined and the accepted observation keeps its date. A report tracks each source’s health. Notification follows the second consecutive failure | The source keeps its accepted data and dates. `health` tracks each source. The run fails on the first alert |
-| Publication | A pass is bound to the dataset’s hash and commit, and the deployment is checked against the expected dataset | The revision is the hash of the data. The workflow reads the published file back at two addresses |
+| Publication | A pass is bound to the dataset’s hash and commit, and the deployment is checked against the expected dataset | The revision is the hash of the data, and the checksum identifies the copy. The workflow reads the published file back at two addresses and requires both |
 
 Benchmark Heaven covers far more sources and has models review each
 source’s adapter. This project covers two catalogs with checks that need
@@ -659,7 +737,10 @@ no model, and its snapshot quotes the row behind every fact.
 - The [bundled evaluations](#score-sources) are still entered by hand.
   AA’s board needs a key and AA’s consent before any automated publication.
 - The collector for AA’s board has not run against the live API.
-- An alert is a failed workflow run. No issue or message is opened.
+- An alert is a failed workflow run. No issue or message is opened, and
+  nothing outside GitHub notices a schedule that stopped.
+- The evidence check does not establish which table of a page a quoted
+  row belongs to.
 - The workflow does not keep the pages it read. A reader can check a quote
   against the live page while that page still has the recorded hash.
 
@@ -785,3 +866,7 @@ equivalent experiments.
 [aa-api]: https://artificialanalysis.ai/data-api/docs
 [aa-data]: https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf
 [bh-daily]: https://github.com/fstandhartinger/model-market-comparison/blob/2f67d646309f7b4a2c2523c52e6e5fbc16bc4e6c/ops/daily/README.md
+[cw-llms]: https://docs.coreweave.com/llms.txt
+[fw-llms]: https://docs.fireworks.ai/llms.txt
+[gh-schedule]: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule
+[gh-notify]: https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs
