@@ -1309,6 +1309,11 @@ class MeasuredResultsTests(unittest.TestCase):
             (PROJECT, BLUE, {"access_tier": "Other tier", "program": None}),
             (red, RED, {"access_tier": "Other tier", "program": " "}),
             (WORKSPACE, BLUE, {"program": "daybreak_blue"}),
+            (
+                WORKSPACE,
+                BLUE,
+                {"access_tier": "Other tier", "program": "daybreak_blue"},
+            ),
         ):
             product = "Responses API" if facts.path == "project" else "Codex"
             (base,) = access.catalog(
@@ -1398,6 +1403,157 @@ class MeasuredResultsTests(unittest.TestCase):
                 self.assertIs(
                     access.link_result(run, tested=facts, as_of=CHECKED, rules=[other]),
                     run,
+                )
+
+    def test_linking_checks_the_reported_program_and_keeps_the_original(self):
+        run = replace(self.measured, product="Responses API", tested=PROJECT)
+        linked = access.link_result(run, tested=PROJECT, as_of=CHECKED)
+        self.assertEqual(linked.program, "daybreak_blue")
+        self.assertIsNone(run.program)
+        reported = replace(run, program=linked.program)
+        self.assertEqual(
+            access.link_result(reported, tested=PROJECT, as_of=CHECKED), linked
+        )
+        for original in (run, self.measured):
+            conflict = replace(original, program="standard")
+            self.assertIs(
+                access.link_result(conflict, tested=PROJECT, as_of=CHECKED), conflict
+            )
+        for rows in permutations((run, linked)):
+            study = replace(self.study, results=rows)
+            (board,) = rates.leaderboards(evaluations=[study])
+            ranked = only(board, "ranked")
+            self.assertEqual(ranked["program"], linked.program)
+            self.assertEqual(ranked["access_rules_url"], linked.access_rules_url)
+            self.assertEqual(
+                rates.Evaluation.from_board(json.loads(json.dumps(board))), study
+            )
+
+    def test_different_programs_keep_separate_measurements_and_links(self):
+        (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
+        first = replace(base, access_tier="Study tier", program="first")
+        run = replace(
+            self.measured, product=first.product, access_tier=first.access_tier
+        )
+        left = access.link_result(run, tested=PROJECT, as_of=CHECKED, rules=[first])
+        for url in (first.source_url, "https://example.org/second"):
+            second = replace(first, program="second", source_url=url)
+            self.assertIs(
+                access.link_result(
+                    run, tested=PROJECT, as_of=CHECKED, rules=[first, second]
+                ),
+                run,
+            )
+            for count in (run.numerator, 7):
+                right = access.link_result(
+                    replace(run, numerator=count),
+                    tested=PROJECT,
+                    as_of=CHECKED,
+                    rules=[second],
+                )
+                for rows in permutations((left, right)):
+                    with self.subTest(url=url, count=count, rows=rows):
+                        study = replace(self.study, results=rows)
+                        (board,) = rates.leaderboards(evaluations=[study])
+                        self.assertFalse(board["unranked"])
+                        self.assertEqual(len(board["ranked"]), 2)
+                        self.assertEqual(
+                            {
+                                r["program"]: (r["numerator"], r["access_rules_url"])
+                                for r in board["ranked"]
+                            },
+                            {"first": (3, first.source_url), "second": (count, url)},
+                        )
+                        self.assertFalse(
+                            any("access_rules_urls" in r for r in board["ranked"])
+                        )
+                        restored = rates.Evaluation.from_board(
+                            json.loads(json.dumps(board))
+                        )
+                        self.assertEqual(restored, study)
+                        self.assertEqual(
+                            rates.leaderboards(evaluations=[restored]), [board]
+                        )
+
+    def test_matching_a_program_uses_the_fields_relevant_to_the_study(self):
+        (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
+        run = replace(self.measured, product=base.product, tested=PROJECT)
+        other = replace(run, tested=replace(PROJECT, individual_approved=True))
+        linked = access.link_result(run, tested=PROJECT, as_of=CHECKED, rules=[base])
+        for rows in permutations((other, linked)):
+            (board,) = rates.leaderboards(
+                evaluations=[replace(self.study, results=rows)]
+            )
+            self.assertEqual(only(board, "ranked")["program"], base.program)
+
+        # When the study requires individual approval, its value distinguishes runs.
+        required = replace(other, additional_conditions=("individual_approved",))
+        for rows in permutations((required, linked)):
+            (board,) = rates.leaderboards(
+                evaluations=[replace(self.study, results=rows)]
+            )
+            self.assertEqual(
+                {
+                    r["tested"]["individual_approved"]: r["program"]
+                    for r in board["ranked"]
+                },
+                {None: base.program, True: None},
+            )
+
+    def test_an_unreported_program_cannot_join_two_different_programs(self):
+        (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
+        run = replace(
+            self.measured, product=base.product, access_tier="Custom", tested=PROJECT
+        )
+        first, second = (
+            access.link_result(
+                run,
+                tested=PROJECT,
+                as_of=CHECKED,
+                rules=[replace(base, access_tier=run.access_tier, program=name)],
+            )
+            for name in ("first", "second")
+        )
+        for rows in permutations((run, first, second)):
+            study = replace(self.study, results=rows)
+            (board,) = rates.leaderboards(evaluations=[study])
+            self.assertEqual(
+                {r["program"]: r["access_rules_url"] for r in board["ranked"]},
+                {
+                    None: None,
+                    "first": first.access_rules_url,
+                    "second": second.access_rules_url,
+                },
+            )
+            self.assertEqual(
+                rates.Evaluation.from_board(json.loads(json.dumps(board))), study
+            )
+
+    def test_a_linked_program_cannot_hide_other_reports_for_the_same_run(self):
+        run = replace(self.measured, product="Responses API", tested=PROJECT)
+        linked = access.link_result(run, tested=PROJECT, as_of=CHECKED)
+        for count in (None, run.numerator, 7):
+            evidence = replace(
+                run, numerator=count, additional_conditions=("retention",)
+            )
+            for rows in permutations((linked, evidence)):
+                study = replace(self.study, results=rows)
+                (board,) = rates.leaderboards(evaluations=[study])
+                if count == 7:
+                    self.assertFalse(board["ranked"])
+                    self.assertEqual(
+                        {
+                            r["numerator"]: r["access_rules_url"]
+                            for r in board["unranked"]
+                        },
+                        {3: linked.access_rules_url, 7: None},
+                    )
+                else:
+                    row = only(board, "ranked")
+                    self.assertEqual(row["program"], linked.program)
+                    self.assertIsNone(row["access_rules_url"])
+                self.assertEqual(
+                    rates.Evaluation.from_board(json.loads(json.dumps(board))), study
                 )
 
     def test_redundant_minimum_check_cannot_prevent_a_link(self):

@@ -444,10 +444,17 @@ returns a copy with the policy URL and the study's `access.Conditions`
 in `result.tested`. It preserves counts and rates. Incomplete, conflicting,
 and already linked results stay unchanged.
 
-If the original already has the same `tested` conditions, it and the
-linked copy share a row. If the original lacks `tested`, keeping both
-counts the run twice and can change other ranks. The leaderboard
-cannot tell whether a run with unknown conditions is the same run.
+For the OpenAI Responses API, set `program` on `rates.Result` if the
+study reports it. The value must agree with the rule. The linked copy
+records the rule's program. For OpenAI Codex, leave `program` unset
+even on custom tiers.
+
+The leaderboard keeps different programs on separate rows. An original
+with the same `tested` conditions and no program shares a row with its
+linked copy when the program is unambiguous. If the original lacks
+`tested`, keeping both counts the run twice and can change other ranks.
+The leaderboard cannot tell whether a run with unknown conditions is
+the same run.
 
 For a custom access tier, pass the dated policy in `rules=` and use
 the same tier name in the rule and the study. For example, a custom

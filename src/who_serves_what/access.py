@@ -503,14 +503,17 @@ def _check_policy(rule, checks):
         return _UNAVAILABLE, exclusion
     if rule.access_tier == "Standard" and rule.safeguards == _REDUCED:
         return _UNKNOWN, "conflicting_rules"
-    if checks and rule.product == "Responses API" and not _present(rule.program):
-        return _UNKNOWN, "missing_evidence"
-    if rule.access_tier not in _TIERS:
+    if not checks:
         return None
-    if checks and rule.product in ("Codex", "Responses API"):
-        program = _openai_program(rule.product, rule.access_tier)
-        if rule.program != program:
-            return _UNKNOWN, "conflicting_rules"
+    if rule.product == "Responses API":
+        if not _present(rule.program):
+            return _UNKNOWN, "missing_evidence"
+        if rule.access_tier not in _TIERS:
+            return None
+    elif rule.product != "Codex":
+        return None
+    if rule.program != _openai_program(rule.product, rule.access_tier):
+        return _UNKNOWN, "conflicting_rules"
     return None
 
 
@@ -716,11 +719,15 @@ def link_result(
     if not evidence:
         return result
     decision = _decide(evidence, tested)
+    # A definite decision requires all sources to agree on the program.
+    program = evidence[0].program
     study_fields = result._study_requirements()
     required = decision.required.union(study_fields)
     if (
         decision.status not in (_STANDARD, _REDUCED)
         or decision.status != result.safeguards
+        or (program is not None and not _present(program))
+        or (result.program is not None and result.program != program)
         or len({r.source_url for r in evidence}) != 1
         or not tested._supports_link(required, check_path=result.provider == "OpenAI")
         or (
@@ -736,6 +743,7 @@ def link_result(
     added = tested._additional_fields(compared) - study_fields
     return replace(
         result,
+        program=program,
         tested=tested,
         additional_conditions=tuple(study_fields | added),
         policy_added_conditions=tuple(added) or None,

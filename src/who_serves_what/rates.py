@@ -34,6 +34,7 @@ class Result:
     provider: str | None = None
     product: str | None = None
     access_tier: str | None = None
+    program: str | None = None
     safeguards: str | None = None
     settings: str | None = None
     tested: "access.Conditions | None" = None
@@ -47,6 +48,8 @@ class Result:
     def __post_init__(self):
         if not isinstance(self.model_version, str) or not self.model_version.strip():
             raise ValueError("Each result needs an exact model version")
+        if self.program is not None and not access._present(self.program):
+            raise ValueError("Supply a nonempty program or None")
         if self.tested is not None and not isinstance(self.tested, access.Conditions):
             raise ValueError("Use access.Conditions for the tested configuration")
         for field in ("additional_conditions", "policy_added_conditions"):
@@ -131,7 +134,7 @@ class Result:
             return replace(result, policy_added_conditions=tuple(added))
         return result
 
-    def _configuration(self):
+    def _settings(self):
         return (
             self.model_version,
             self.provider,
@@ -308,8 +311,8 @@ def _combine(measurements):
     return best.row
 
 
-def _group_measurements(observations):
-    """Compare each configuration on the same fields, even across policy links."""
+def _configurations(observations):
+    """Compare each group on the same fields, even across policy links."""
     additional = defaultdict(set)
     for key, row, result in observations:
         if row["additional_conditions"]:
@@ -323,13 +326,45 @@ def _group_measurements(observations):
         if additional[key]:
             additional[key].update(result.tested._comparison_fields(additional[key]))
 
-    # Keep source order for ties and leave each original observation intact.
-    groups = defaultdict(list)
-    incomplete = set()
     for key, row, result in observations:
         names = sorted(additional[key])
         values = tuple(row["tested"][name] for name in names)
-        configuration = key, values
+        yield (key, values), names, row, result
+
+
+def _by_program(observations):
+    """Match unlinked reports to a program only when the tested settings agree."""
+    programs = defaultdict(set)
+    linked = {}
+    comparable = list(_configurations(observations))
+    for config, _, _, result in comparable:
+        if result.program and result.tested is not None:
+            programs[config].add(result.program)
+            if result.access_rules_url:
+                linked[config] = result.program
+
+    # Never let a missing program join two programs or relabel an older link.
+    for config, _, row, result in comparable:
+        if (
+            result.program is None
+            and not result.access_rules_url
+            and config in linked
+            and len(programs[config]) == 1
+        ):
+            row["program"] = linked[config]
+        settings, _ = config
+        yield (settings, row["program"]), row, result
+
+
+def _group_measurements(observations):
+    # Once programs are distinct, only share fields within each program.
+    if any(result.program for _, _, result in observations):
+        observations = list(_by_program(observations))
+
+    # Keep source order for ties and leave each original observation intact.
+    groups = defaultdict(list)
+    incomplete = set()
+    for configuration, names, row, result in _configurations(observations):
         linkable = not result.additional_conditions or result.tested._supports_link(
             result._study_requirements()
         )
@@ -364,7 +399,7 @@ def _board(task, evaluation, results):
         elif result.rate is None and result.numerator is None:
             row["reason"] = "missing_rate"
         # A report can identify relevant settings even when it supplies no rate.
-        observations.append((result._configuration(), row, result))
+        observations.append((result._settings(), row, result))
 
     candidates = []
     for measurements in _group_measurements(observations):

@@ -243,7 +243,7 @@ that two publishers used the same run.
 
 [`rates.leaderboards`](src/who_serves_what/rates.py) compares tested
 configurations. A model can appear more than once on the same board.
-Keep the exact release, provider, product, tier, safeguards, and other
+Keep the exact release, provider, product, tier, program, safeguards, and other
 settings with each observation. Leave unreported fields unknown. A link
 to the [access rules](#model-access)
 can explain the conditions of a run. Those rules cannot establish its result.
@@ -386,8 +386,9 @@ access tier, and sign-in path. Its `program` records the API value for
 that tier. For general-purpose models, even a Red-approved organization
 uses the Blue program value for reduced refusals. A project can therefore
 send the same value for GPT-6 Sol and Astra and receive different
-treatment. For Codex, `program` is unset. The caller supplies the
-effective request state for the selected client.
+treatment. A conditional OpenAI Codex rule must leave `program` unset,
+including for a custom tier. The caller supplies the effective request
+state for the selected client.
 
 Every conditional OpenAI Responses API rule must name a program.
 Standard uses `standard`. Blue and Red use `daybreak_blue`. A custom
@@ -534,9 +535,14 @@ Require the fields in reachable checks from any agreeing source, the
 minimum checks for the selected path, and any additional settings
 the study identifies for comparison.
 
-Match the study's access tier to the rule by exact name. For OpenAI's
-Standard, Daybreak Blue, and Daybreak Red tiers, also verify the tier
-against the tested sign-in path. A custom tier can require a Blue
+Match the study's access tier to the rule by exact name. If the study
+reports a `program`, match that value too. A successful link records
+the policy's program on the copy of the result. The program identifies
+the tier's API setting. The study's `request_enabled` still determines
+whether the request used it.
+
+For OpenAI's Standard, Daybreak Blue, and Daybreak Red tiers, also
+verify the tier against the tested sign-in path. A custom tier can require a Blue
 grant without sharing its name. In that case use the rule's checks
 and verify the approval behind any reported grant.
 
@@ -583,6 +589,15 @@ linked observation, an unreported companion to a known approval or
 grant can be identified as a comparison field. The origin of reported
 fields is ambiguous, so keep them as study requirements.
 
+Different programs define separate configurations even when the same
+policy URL covers both. For an unlinked report without a program, first
+compare the tested settings, including any additional conditions.
+If the matching reports name a single program and a linked report
+confirms it, group the unlinked report with that program. Otherwise,
+keep it in a separate group. Preserve the original observations for
+replay. An older linked observation without a program keeps its link
+and its program stays unknown.
+
 For measurements that otherwise describe the same configuration,
 collect the fields across all observations and include their dependencies
 before grouping. One source might name only the organization approval
@@ -591,10 +606,9 @@ If one source requires workspace retention,
 use each observation's retention setting. A source can identify
 retention as relevant even when it omits the rate. Its row remains
 unranked and contributes no count or rate to the comparison.
-A known setting and an unknown setting remain distinct. A measurement
-and its linked copy with identical settings share one row. When linking
-supplies the first record of the tested conditions, replace the original
-measurement to avoid counting it twice.
+A known condition and an unknown condition remain distinct. When
+linking supplies the first record of the tested conditions, replace
+the original measurement to avoid counting it twice.
 
 Check the study requirements of the observations combined into each
 row. If evidence is missing or contradicts a required grant, leave the

@@ -8,7 +8,7 @@ from fractions import Fraction
 from importlib.util import find_spec
 from itertools import permutations
 
-from who_serves_what import rates
+from who_serves_what import access, rates
 from who_serves_what.rates import Evaluation, Result
 
 STANDARD = Result(
@@ -701,9 +701,50 @@ class RateTests(unittest.TestCase):
         (board,) = boards(STANDARD, REVIEWED, outcome="error", higher_is_better=False)
         self.assertEqual([r["rate"] for r in board["ranked"]], [60, 80])
 
+    def test_programs_share_links_and_grouping_fields_only_within_a_program(self):
+        facts = access.Conditions(path="project", model_access=True)
+        first = replace(STANDARD, program="first", tested=facts)
+        other = replace(
+            first,
+            tested=replace(facts, individual_approved=True),
+            access_rules_url="https://example.org/second-source",
+        )
+        second = replace(
+            other, program="second", additional_conditions=("individual_approved",)
+        )
+        for rows in permutations((first, other, second)):
+            (board,) = boards(*rows)
+            self.assertEqual(len(board["ranked"]), 2)
+            by_program = {r["program"]: r for r in board["ranked"]}
+            self.assertEqual(
+                by_program["first"]["access_rules_urls"],
+                [r.access_rules_url for r in rows if r.program == "first"],
+            )
+            self.assertIsNone(by_program["first"]["additional_conditions"])
+            self.assertEqual(
+                by_program["second"]["additional_conditions"], ["individual_approved"]
+            )
+
+    def test_programs_remain_distinct_without_matching_policy_evidence(self):
+        facts = access.Conditions(path="project", model_access=True)
+        bare = replace(STANDARD, tested=facts, access_rules_url=None)
+        known = replace(bare, program="first")
+        old = replace(bare, access_rules_url=STANDARD.access_rules_url)
+        current = replace(known, access_rules_url=STANDARD.access_rules_url)
+        for pair in ((bare, known), (old, current)):
+            for rows in permutations(pair):
+                (board,) = boards(*rows)
+                self.assertEqual(
+                    {r["program"] for r in board["ranked"]}, {None, "first"}
+                )
+                self.assertEqual(
+                    Evaluation.from_board(json.loads(json.dumps(board))).results, rows
+                )
+
     def test_replay_accepts_older_observations_and_validates_tested_conditions(self):
         (board,) = boards(STANDARD)
         (record,) = board["observations"]
+        record.pop("program")
         record.pop("tested")
         record.pop("policy_added_conditions")
         self.assertEqual(Evaluation.from_board(board).results, (STANDARD,))
@@ -714,6 +755,8 @@ class RateTests(unittest.TestCase):
     def test_invalid_measurements(self):
         for changes in (
             {"model_version": " "},
+            {"program": " "},
+            {"program": 1},
             {"tested": {"path": "workspace"}},
             {"numerator": True},
             {"denominator": 2.5},
