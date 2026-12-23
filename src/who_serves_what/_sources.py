@@ -34,10 +34,33 @@ def digest(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def page_lines(text):
+    """
+    Split a page into the lines that an editor numbers.
+
+    A line ends at a line feed, a carriage return, or the pair, as in Markdown.
+    `str.splitlines` also breaks at a form feed and at several separators,
+    which would let two table rows share one numbered line.
+    """
+    return re.split(r"\r\n|\r|\n", text)
+
+
+def _replayable(capture):
+    """Tell whether a saved capture names its address and holds text or an error."""
+    if not isinstance(capture, dict):
+        return False
+    body = capture.get("error" if "error" in capture else "text")
+    return isinstance(capture.get("url"), str) and isinstance(body, str)
+
+
 def saved_responses(captures):
     """Group saved captures by address so a replay can serve them in order."""
     saved = defaultdict(list)
     for capture in captures:
+        if not _replayable(capture):
+            raise ValueError(
+                "Each saved response needs a url and either text or an error"
+            )
         saved[capture["url"]].append(capture)
     return {address: cycle(responses) for address, responses in saved.items()}
 
@@ -124,7 +147,7 @@ def read(url, *, api_key=None, key_header="Authorization"):
 
 
 def section(text, title):
-    lines = text.splitlines()
+    lines = page_lines(text)
     starts = [i for i, line in enumerate(lines) if line.strip() == title]
     if len(starts) != 1:
         raise CollectionError(f"Expected one section named {title}")
@@ -141,7 +164,7 @@ def table(section, required):
     if len(blocks) != 1:
         raise CollectionError(f"Expected one {required[0]} table")
     rows = []
-    for line in blocks[0].strip().splitlines():
+    for line in page_lines(blocks[0].strip()):
         line = line.strip()
         if not line.startswith("|") or not line.endswith("|"):
             raise CollectionError(f"Incomplete {required[0]} table row")

@@ -134,7 +134,8 @@ def _api_bases(key):
     while True:
         try:
             page = json.loads(read(_API + "?" + urlencode(params), api_key=key))
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
+            # A number can be too long to convert and nesting too deep to follow.
             raise CollectionError("Invalid JSON from Fireworks List Models") from None
         models = page.get("models") if isinstance(page, dict) else None
         if not isinstance(models, list) or not models:
@@ -158,7 +159,13 @@ def _api_bases(key):
         token = page.get("nextPageToken", "")
         if token == "":
             break
-        if not isinstance(token, str) or token in tokens or len(tokens) >= 100:
+        if (
+            not isinstance(token, str)
+            # Half of a character pair cannot be sent back in a request.
+            or not token.isprintable()
+            or token in tokens
+            or len(tokens) >= 100
+        ):
             raise CollectionError("Invalid or repeated Fireworks pagination token")
         tokens.add(token)
         params["pageToken"] = token
@@ -168,6 +175,14 @@ def _api_bases(key):
                 f"No {deployment} LoRA flags in Fireworks List Models"
             )
     return flags
+
+
+def _usable(api_key=None):
+    """Reject a key that cannot be sent, before anything is read."""
+    if api_key is not None and (
+        not isinstance(api_key, str) or not re.fullmatch(r"[!-~]+", api_key)
+    ):
+        raise ValueError("Provide a nonempty API key without whitespace or omit it")
 
 
 def collect(*, api_key=None):
@@ -185,10 +200,7 @@ def collect(*, api_key=None):
     # Raises
     - `CollectionError` if a requested source fails or its format changes.
     """
-    if api_key is not None and (
-        not isinstance(api_key, str) or not re.fullmatch(r"[!-~]+", api_key)
-    ):
-        raise ValueError("Provide a nonempty API key without whitespace or omit it")
+    _usable(api_key)
     rows = [
         *_serverless(read(_GUIDE + ".md"), read(_MATRIX + ".md")),
         *_dedicated(

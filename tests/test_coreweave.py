@@ -144,6 +144,11 @@ class CoreWeaveTests(unittest.TestCase):
             ("metadata field", "unrelated field"),
             ("don't omit the version", "omit the version"),
             ("## Add a LoRA", "* Stored in the `other` storage region.\n## Add a LoRA"),
+            # A separator that Markdown keeps within a line does not start one.
+            (
+                "> [tab] Upload a LoRA you trained elsewhere",
+                "> Train here\u2028> [tab] Upload a LoRA you trained elsewhere",
+            ),
         ]:
             with self.subTest(old=old), self.assertRaises(CollectionError):
                 self.guide = GUIDE_TEXT.replace(old, replacement)

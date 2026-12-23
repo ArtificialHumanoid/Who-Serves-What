@@ -60,6 +60,14 @@ def route(offer):
     return offer["deployment"], offer["base_id"]
 
 
+def resealed(snapshot, **parts):
+    """Replace entries of a snapshot's data or health and seal it again."""
+    changed = {name: {**snapshot[name], **entries} for name, entries in parts.items()}
+    changed = {**snapshot, **changed}
+    changed["revision"] = refresh._revision(changed["data"])
+    return refresh._sealed(changed)
+
+
 def statuses(result):
     return {
         name: outcome["status"] for name, outcome in result["report"]["sources"].items()
@@ -492,6 +500,97 @@ class HostRefreshTests(unittest.TestCase):
         )
         self.assertNotEqual(recurred["id"], item["id"])
 
+    def test_an_approval_given_while_a_source_cannot_be_read_waits_for_it(self):
+        grown = cw.GUIDE_TEXT.replace(cw.SECOND, cw.SECOND + "\n" + NEW)
+        cut = cw.GUIDE_TEXT.replace(cw.SECOND + "\n", "")
+        accepted = self.run_hosts(saved=pages({cw.GUIDE: grown}))["snapshot"]
+        held = self.run_hosts(accepted, 1, pages({cw.GUIDE: cut}))
+        (item,) = held["report"]["review"]
+        mark, unknown = item["id"], "0" * 16
+        self.assertEqual(held["snapshot"]["health"]["coreweave"]["review"], [mark])
+        self.assertEqual(held["report"]["unmatched"], [])
+        unavailable = [page for page in pages() if page["url"] != cw.GUIDE + ".md"]
+
+        # The item cannot be raised again today, so it stands as it was left.
+        outage = self.run_hosts(held["snapshot"], 2, unavailable)
+        state = outage["snapshot"]["health"]["coreweave"]
+        self.assertEqual(
+            (state["status"], state["review"], state["approved"]),
+            ("failed", [mark], []),
+        )
+        (alert,) = outage["report"]["alerts"]
+        self.assertEqual(alert["review"], [mark])
+        self.assertIn(
+            f"- coreweave: failed. Last confirmed {DAY[0]}, 2 unconfirmed runs. "
+            f"Awaiting review since its last read: `{mark}`.",
+            refresh.summary(outage["report"]).splitlines(),
+        )
+
+        # An approval given meanwhile is kept. One that names nothing is reported.
+        approved = self.run_hosts(
+            held["snapshot"], 2, unavailable, approved=[mark, unknown]
+        )
+        outcome = approved["report"]["sources"]["coreweave"]
+        self.assertEqual((outcome["status"], outcome["approved"]), ("failed", [mark]))
+        self.assertEqual(approved["report"]["approved"], [mark])
+        self.assertEqual(approved["report"]["unmatched"], [unknown])
+        state = approved["snapshot"]["health"]["coreweave"]
+        self.assertEqual((state["review"], state["approved"]), ([], [mark]))
+        text = refresh.summary(approved["report"]).splitlines()
+        self.assertIn(f"- coreweave: `{mark}`", text)
+        self.assertEqual(
+            text[text.index("### Approvals that matched nothing") :][:3],
+            ["### Approvals that matched nothing", "", f"- `{unknown}`"],
+        )
+        self.assertNotIn("Awaiting review since its last read", "\n".join(text))
+
+        returned = self.run_hosts(approved["snapshot"], 3, pages({cw.GUIDE: cut}))
+        self.assertEqual(statuses(returned)["coreweave"], "updated")
+        self.assertEqual(
+            keys(returned["snapshot"]["data"]["coreweave"]["withdrawn"]),
+            ["New/Model", "test-org/Next_2B"],
+        )
+        # It lapses like any other approval if the source returns without the item.
+        restored = self.run_hosts(approved["snapshot"], 3, pages({cw.GUIDE: grown}))
+        state = restored["snapshot"]["health"]["coreweave"]
+        self.assertEqual((state["status"], state["approved"]), ("current", []))
+
+        # In a run that reads the source, an id that names nothing is reported too.
+        mistyped = self.run_hosts(
+            held["snapshot"], 2, pages({cw.GUIDE: cut}), approved=mark + ","
+        )
+        self.assertEqual(statuses(mistyped)["coreweave"], "held")
+        self.assertEqual(mistyped["report"]["unmatched"], [mark + ","])
+
+    def test_an_approval_names_its_source(self):
+        grown = cw.GUIDE_TEXT.replace(cw.SECOND, cw.SECOND + "\n" + NEW)
+        cut = cw.GUIDE_TEXT.replace(cw.SECOND + "\n", "")
+        names = ["coreweave", "twin"]
+        with patch.dict(refresh._SOURCES, {"twin": refresh._SOURCES["coreweave"]}):
+            accepted = self.run_hosts(saved=pages({cw.GUIDE: grown}), sources=names)
+            held = self.run_hosts(
+                accepted["snapshot"], 1, pages({cw.GUIDE: cut}), sources=names
+            )
+            first, second = held["report"]["review"]
+            self.assertEqual((first["source"], second["source"]), tuple(names))
+            # Two sources raise the same item against the same accepted state.
+            content = [
+                {k: v for k, v in item.items() if k not in ("id", "source")}
+                for item in (first, second)
+            ]
+            self.assertEqual(content[0], content[1])
+            self.assertNotEqual(first["id"], second["id"])
+            approved = self.run_hosts(
+                held["snapshot"],
+                2,
+                pages({cw.GUIDE: cut}),
+                sources=names,
+                approved=first["id"],
+            )
+            self.assertEqual(
+                statuses(approved), {"coreweave": "updated", "twin": "held"}
+            )
+
     def test_a_changed_format_or_unavailable_source_keeps_the_last_accepted_data(self):
         accepted = self.first()
         renamed = cw.GUIDE_TEXT.replace("Maximum LoRA Rank", "Training Rank")
@@ -691,12 +790,28 @@ class HostRefreshTests(unittest.TestCase):
             {"accepted": {**accepted, "note": "added"}},
             {"accepted": refresh._sealed({**accepted, "health": {}})},
             {"accepted": refresh._sealed({**accepted, "revision": "0" * 64})},
+            # A checksum that matches does not make these the format `run` writes.
+            {"accepted": refresh._sealed({**accepted, "format": 2})},
+            {"accepted": refresh._sealed({**accepted, "format": True})},
+            {"accepted": refresh._sealed({**accepted, "format": 1.0})},
+            {"accepted": resealed(accepted, health={"coreweave": {}})},
+            {"accepted": resealed(accepted, health={"coreweave": None})},
+            {
+                "accepted": resealed(
+                    accepted, health={"elsewhere": {"status": "current"}}
+                )
+            },
+            {"accepted": resealed(accepted, data={"coreweave": {}})},
+            {"accepted": resealed(accepted, data={"coreweave": ["accepted_at"]})},
+            {"accepted": accepted, "replay": [{"text": "no address"}]},
+            {"accepted": accepted, "replay": [{"url": cw.GUIDE + ".md"}]},
+            {"accepted": accepted, "replay": ["text"]},
             {"accepted": accepted, "now": "2026-12-19T06:00:00+00:00"},
             {"accepted": accepted, "sources": ["artificial_analysis"]},
             {"accepted": accepted, "sources": {"coreweave": {"rank": 8}}},
         ]:
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
-                refresh.run(replay=[], **arguments)
+                refresh.run(**{"replay": [], **arguments})
         with self.assertRaises(TypeError):
             refresh.run(accepted, replay=[], stale_after=2)
 
@@ -734,6 +849,15 @@ class HostRefreshTests(unittest.TestCase):
             path.write_text(text.replace('"max_rank": 12', '"max_rank": 13'), "utf-8")
             with self.assertRaises(ValueError):
                 refresh.load(root)
+            # A file can also be too deep to read, on any interpreter.
+            path.write_text("[" * 100000, "utf-8")
+            with self.assertRaises(ValueError):
+                refresh.load(root)
+            with (
+                patch.object(refresh.json, "loads", side_effect=RecursionError),
+                self.assertRaises(ValueError),
+            ):
+                refresh.load(root)
 
     def test_a_line_ending_survives_storage_so_the_hash_still_matches(self):
         windows = cw.GUIDE_TEXT.replace("\n", "\r\n")
@@ -759,15 +883,49 @@ class HostRefreshTests(unittest.TestCase):
         pause.assert_not_called()
         self.assertEqual(statuses(result)["coreweave"], "updated")
 
-    def test_a_line_number_counts_newlines_as_an_editor_does(self):
-        # Python splits lines at more separators than an editor counts.
-        page = "Notes\u2028one\x0ctwo\n" + cw.GUIDE_TEXT
-        number = page.split("\n").index(cw.FIRST) + 1
-        self.assertEqual(line(page, cw.FIRST), number + 2)
+    def test_a_line_is_the_one_an_editor_numbers_for_collector_and_evidence(self):
+        # Python also splits lines at a form feed and at separators that an
+        # editor and Markdown keep within one line.
+        page = "Notes\u2028one\x0ctwo\rthree\r\nfour\n" + cw.GUIDE_TEXT
+        within = cw.GUIDE_TEXT.split("\n").index(cw.FIRST) + 1
+        self.assertEqual(line(page, cw.FIRST), within + 5)
         result = self.run_hosts(saved=pages({cw.GUIDE: page}))
         first = result["snapshot"]["data"]["coreweave"]["records"][0]
-        self.assertEqual(first["evidence"][0]["location"], {"line": number})
+        self.assertEqual(first["evidence"][0]["location"], {"line": within + 3})
         self.assertEqual(first["evidence"][0]["quote"], cw.FIRST)
+        for ending in ("\r\n", "\r"):
+            with self.subTest(ending=ending):
+                converted = cw.GUIDE_TEXT.replace("\n", ending)
+                result = self.run_hosts(saved=pages({cw.GUIDE: converted}))
+                self.assertEqual(statuses(result)["coreweave"], "updated")
+                first = result["snapshot"]["data"]["coreweave"]["records"][0]
+                self.assertEqual(first["evidence"][0]["location"], {"line": within})
+                self.assertEqual(first["evidence"][0]["quote"], cw.FIRST)
+        # Two rows that only such a separator divides are one line. Read as
+        # two rows, one quotation would vouch for the values of both.
+        for mark in ("\u2028", "\x0c", "\x85"):
+            with self.subTest(mark=mark):
+                merged = cw.GUIDE_TEXT.replace(cw.FIRST + "\n", cw.FIRST + mark)
+                result = self.run_hosts(saved=pages({cw.GUIDE: merged}))
+                outcome = result["report"]["sources"]["coreweave"]
+                self.assertEqual(
+                    (outcome["status"], outcome["error"]),
+                    ("failed", "Invalid or duplicate Model ID (for API usage) row"),
+                )
+
+    def test_a_long_table_is_quoted_row_by_row(self):
+        rows = [f"| `Org/Base-{n}` | {n % 64 + 1} |" for n in range(2000)]
+        guide = cw.GUIDE_TEXT.replace(cw.FIRST + "\n" + cw.SECOND, "\n".join(rows))
+        result = self.run_hosts(saved=pages({cw.GUIDE: guide}), sources="coreweave")
+        records = result["snapshot"]["data"]["coreweave"]["records"]
+        self.assertEqual(len(records), 2000)
+        start = guide.split("\n").index(rows[0]) + 1
+        by_base = {record["key"][-1]: record["evidence"] for record in records}
+        for n in (0, 1, 999, 1999):
+            (entry,) = by_base[f"Org/Base-{n}"]
+            self.assertEqual(
+                (entry["location"], entry["quote"]), ({"line": start + n}, rows[n])
+            )
 
     def test_a_summary_quotes_whatever_a_page_controls(self):
         accepted = self.first()
@@ -801,11 +959,21 @@ class HostRefreshTests(unittest.TestCase):
             ("plain", "`plain`"),
             ("`edge`", "`` `edge` ``"),
             ("a ``` b ` c", "````a ``` b ` c````"),
-            ("two\nlines\t here", "`two lines here`"),
+            # Whatever a reader could not see or tell from a space is spelled out.
+            ("two\nlines\t here", "`two\\nlines\\t here`"),
+            ("Beta\u00a02", "`Beta\\u00a02`"),
+            ("a\u2028b\u202ec\U000e0001", "`a\\u2028b\\u202ec\\U000e0001`"),
+            ('say "hi" \\ there', '`say \\"hi\\" \\\\ there`'),
+            (" padded ", "`  padded  `"),
             ("", "` `"),
         ]:
             with self.subTest(text=text):
                 self.assertEqual(refresh._code(text), shown)
+        # A label that differs only by a no-break space shows the difference.
+        self.assertEqual(
+            refresh._shown({"from": "Beta 2", "to": "Beta\u00a02"}),
+            '`{"from": "Beta 2", "to": "Beta\\u00a02"}`',
+        )
 
     def test_a_write_that_fails_leaves_the_stored_snapshot_whole(self):
         corrected = cw.GUIDE_TEXT.replace(cw.FIRST, RAISED)
@@ -963,7 +1131,8 @@ class LiveRefreshTests(unittest.TestCase):
         self.assertEqual(len(self.requests), 2)
 
     def test_a_request_that_cannot_succeed_is_refused_before_any_read(self):
-        spaced = {"coreweave": None, "artificial_analysis": {"api_key": "two words"}}
+        spaced_key = {"api_key": "two words"}
+        spaced = {"coreweave": None, "artificial_analysis": spaced_key}
         for arguments, error in [
             ({"sources": {"coreweave": {"api_key": "unexpected"}}}, ValueError),
             ({"sources": ["coreweave", "artificial_analysis"]}, ValueError),
@@ -971,6 +1140,14 @@ class LiveRefreshTests(unittest.TestCase):
             ({"sources": ["coreweave", "elsewhere"]}, ValueError),
             ({"stale_after": 2}, TypeError),
             ({"now": "today"}, ValueError),
+            ({"sources": {"coreweave": None, "fireworks": spaced_key}}, ValueError),
+            ({"recheck_after": -1}, ValueError),
+            ({"recheck_after": float("nan")}, ValueError),
+            ({"recheck_after": float("inf")}, ValueError),
+            ({"recheck_after": "60"}, TypeError),
+            ({"recheck_after": True}, TypeError),
+            ({"now": "0001-01-01T00:00:00+23:59"}, ValueError),
+            ({"now": "9999-12-31T23:59:59-23:59"}, ValueError),
         ]:
             with self.subTest(arguments=arguments):
                 with self.assertRaises(error) as failure:
@@ -1059,6 +1236,13 @@ class PublicationTests(unittest.TestCase):
         self.assertIn('"max_rank": 12', original)
         self.assertIn('"failures": 0', original)
         document = json.loads(original)
+        # NaN is not JSON, so a copy that holds one is refused with its hash intact.
+        tainted = {k: v for k, v in document.items() if k != "checksum"}
+        tainted["note"] = float("nan")
+        canonical = json.dumps(
+            tainted, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
+        not_a_number = json.dumps({**tainted, "checksum": _sources.digest(canonical)})
         for body in [
             # The state of a source, an added part, and a missing checksum
             # each make a different copy, whatever the data says.
@@ -1078,6 +1262,9 @@ class PublicationTests(unittest.TestCase):
             "[" * 100000,
             "[" * 100000 + "]" * 100000,
             "<html>Not found</html>",
+            json.dumps(refresh._sealed({**document, "format": 2})),
+            json.dumps(refresh._sealed({**document, "format": True})),
+            not_a_number,
         ]:
             with self.subTest(body=body[:40]), self.assertRaises(CollectionError):
                 self.body = body
@@ -1560,7 +1747,7 @@ class ScoreRefreshTests(unittest.TestCase):
             (
                 # An escape for half of a character pair cannot be stored as UTF-8.
                 good.replace('"Beta 2 (High)"', '"Beta 2 \\ud83d (High)"'),
-                "The source sent text that cannot be stored",
+                "The source sent a value that cannot be stored",
             ),
             (
                 good.replace("66.16", "0." + "1" * 5000),
