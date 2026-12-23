@@ -91,7 +91,7 @@ class _Captures(list):
 
     def __init__(self):
         super().__init__()
-        self.rows = set()
+        self.rows = {}
 
 
 @contextmanager
@@ -108,8 +108,9 @@ def capturing(saved=None):
     - The list that receives one capture per read, with the address, the
       retrieval time, the SHA-256 of the body, its size, and its text. A read
       that fails leaves the address, the time, and the `error` instead, so a
-      replay fails at the same read. Its `rows` holds each line that `table`
-      read, which tells a row that a collector rejected from one it missed.
+      replay fails at the same read. Its `rows` maps each table row that
+      `table` read to its cells by heading, which tells a row that a collector
+      rejected from one it missed.
     """
     captures = _Captures()
     recording, replaying = _CAPTURES.set(captures), _SAVED.set(saved)
@@ -202,15 +203,10 @@ def table(section, required):
     blocks = [block for block in re.split(r"\n[ \t]*\n", section) if "|" in block]
     if len(blocks) != 1:
         raise CollectionError(f"Expected one {required[0]} table")
-    rows = []
-    captures = _CAPTURES.get()
-    for line in page_lines(blocks[0].strip()):
-        line = line.strip()
-        if not line.startswith("|") or not line.endswith("|"):
-            raise CollectionError(f"Incomplete {required[0]} table row")
-        if captures is not None:
-            captures.rows.add(line)
-        rows.append([cell.strip() for cell in line[1:-1].split("|")])
+    lines = [line.strip() for line in page_lines(blocks[0].strip())]
+    if not all(line.startswith("|") and line.endswith("|") for line in lines):
+        raise CollectionError(f"Incomplete {required[0]} table row")
+    rows = [[cell.strip() for cell in line[1:-1].split("|")] for line in lines]
     if len(rows) < 3:
         raise CollectionError("Missing or empty table")
     header, rule, *data = rows
@@ -224,10 +220,13 @@ def table(section, required):
     ):
         raise CollectionError(f"Invalid column headings for {required[0]}")
     indexed = {}
-    for row in data:
+    captures = _CAPTURES.get()
+    for line, row in zip(lines[2:], data):
         if len(row) != len(header) or not all(row) or row[0] in indexed:
             raise CollectionError(f"Invalid or duplicate {required[0]} row")
         indexed[row[0]] = dict(zip(header[1:], row[1:]))
+        if captures is not None:
+            captures.rows[line] = dict(zip(header, row))
     return indexed
 
 

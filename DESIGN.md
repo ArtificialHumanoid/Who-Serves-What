@@ -722,7 +722,7 @@ pages, because both hosts’ terms restrict copying their content
 pages that each documentation site lists for automated readers
 ([CoreWeave][cw-llms], [Fireworks][fw-llms]). It reads six pages, and it
 reads a source’s pages once more when that source changed. The published
-snapshot quotes only lines that name a base and links to their pages.
+snapshot quotes only the rows that name a base and links to their pages.
 
 ### Operating the workflow
 
@@ -755,12 +755,13 @@ snapshot quotes only lines that name a base and links to their pages.
   started a manual run, if that person has notifications for GitHub
   Actions turned on. After the workflow is disabled and enabled again, the
   notice goes to whoever enabled it.
-- **Time limits.** A read waits up to 20 seconds for each part of a
-  response, so a host that keeps sending slowly holds up the whole run. The
-  collecting step stops after 12 minutes, the read-back after 20, and each
-  step that uses Git after 2. A step that reaches its limit fails the run. If
-  GitHub cancels a job instead, for example because its runner stalled, the
-  run ends as cancelled, and a notice for failed runs only does not cover it.
+- **Time limits.** A read waits up to 20 seconds for each part of a response,
+  so a host that keeps sending slowly holds up the whole run. The collecting
+  step stops after 12 minutes, the read-back after 20, and the two steps that
+  read or write the `snapshots` branch after 2. A step that reaches its limit
+  fails the run. If GitHub cancels a job instead, for example because its
+  runner stalled, the run ends as cancelled, and a notice for failed runs only
+  does not cover it.
 - **Hand-over.** GitHub [does not always list a new artifact at
   once][gh-artifact], so the publishing job looks for it twice, a minute
   apart. If both fail, nothing is published. Run the failed job again. A

@@ -399,18 +399,18 @@ def _still_named(record, read):
 
     If the collector parsed a row for that base, the row explains why the offer
     is gone, and there is nothing to return. Otherwise the page may have a new
-    layout, so every other line counts, whether or not it belongs to a table.
+    layout, so every line counts, even a row that was parsed for another base.
     An ID that goes on, as in `Lab/Base-mini` or `Lab/Base.1`, is another base.
     """
     *group, base = record["key"]
     # Underscores can be emphasis. A dot can end a sentence or start ".md".
-    name = re.compile(rf"(?<![^\W_]|[.-]){re.escape(base)}(?![-_]*[^\W_]|\.\d)")
-    named = []
-    for line in filter(name.search, read.lines.get(tuple(group), ())):
-        if line.strip() not in read.parsed:
-            named.append(line)
-        elif base in _cells(line):
-            return []
+    pattern = rf"(?<![^\W_]|[.-]){re.escape(base)}(?![-_]*[^\W_]|\.\d)"
+    name = re.compile(pattern, re.ASCII)
+    named = [line for line in read.lines.get(tuple(group), ()) if name.search(line)]
+    for line in named:
+        for heading, cell in read.parsed.get(line.strip(), {}).items():
+            if heading.startswith("Model ID") and cell.strip("`") == base:
+                return []
     return named
 
 

@@ -456,6 +456,7 @@ class HostRefreshTests(unittest.TestCase):
             "| [`test-org/Next_2B`](https://example.org/next) | 24 |",
             "| [Next 2B](https://example.org/test-org/Next_2B.md) | 24 |",
             "| _test-org/Next_2B_ (preview) | 24 |\n| **test-org/Next_2B** | 24 |",
+            "| test-org/Next_2B² | 24 |",
             "test-org/Next_2B | 24",
             "<tr><td>test-org/Next_2B</td><td>24</td></tr>",
             "* `test-org/Next_2B`, up to rank 24",
@@ -489,32 +490,24 @@ class HostRefreshTests(unittest.TestCase):
                 )
                 self.assertEqual(keys(outcome["removed"]), ["test-org/Next_2B"])
 
-    def test_a_note_about_another_base_explains_no_absence(self):
+    def test_the_row_of_another_base_explains_no_absence(self):
         accepted = self.first()
         table = f"{HEADER}{cw.FIRST}\n{cw.SECOND}\n"
         self.assertIn(table, cw.GUIDE_TEXT)
-        noted = (
-            "| Model ID (for API usage) | Maximum LoRA Rank | Notes |\n| - | - | - |\n"
-            "| `Lab/Base-v2.1` | 12 | Replaces test-org/Next_2B |\n"
+        header = (
+            "| Model ID (for API usage) | Maximum LoRA Rank | Notes |\n| - | - | - |"
         )
         elsewhere = f"\n## Preview models\n\n{HEADER}{cw.SECOND}\n"
-        for rest, status, lines in [
-            ("", "updated", []),
-            (elsewhere, "held", [cw.SECOND]),
-        ]:
-            guide = cw.GUIDE_TEXT.replace(table, noted + rest)
-            with self.subTest(status=status):
-                result = self.run_hosts(accepted, 1, pages({cw.GUIDE: guide}))
-                outcome = result["report"]["sources"]["coreweave"]
-                self.assertEqual(outcome["status"], status)
-                self.assertEqual(keys(outcome["removed"]), ["test-org/Next_2B"])
-                found = [
-                    text
-                    for item in outcome["review"]
-                    for offer in item["named"]
-                    for text in offer["lines"]
-                ]
-                self.assertEqual(found, lines)
+        for cell in ["Replaces test-org/Next_2B", "`test-org/Next_2B`"]:
+            row = f"| `Lab/Base-v2.1` | 12 | {cell} |"
+            for rest, lines in [("", [row]), (elsewhere, [row, cw.SECOND])]:
+                guide = cw.GUIDE_TEXT.replace(table, f"{header}\n{row}\n{rest}")
+                with self.subTest(lines=lines):
+                    held = self.run_hosts(accepted, 1, pages({cw.GUIDE: guide}))
+                    self.assertEqual(statuses(held)["coreweave"], "held")
+                    (item,) = held["report"]["review"]
+                    (named,) = item["named"]
+                    self.assertEqual(named["lines"], lines)
 
     def test_an_approval_covers_only_the_lines_that_a_maintainer_saw(self):
         accepted = self.first()
@@ -593,22 +586,29 @@ class HostRefreshTests(unittest.TestCase):
     def test_a_row_that_the_collector_read_and_rejected_is_withdrawn(self):
         accepted = self.first()
         delta = f"| Delta | `{fw.BASE}delta` | Yes | LoRA | LoRA |"
+        # The guide to serverless adapters goes on offering this one.
+        alpha = f"| Alpha | `{fw.BASE}alpha` | — | LoRA, full-parameter | — |"
         # Another table of the page may go on naming the base.
         prices = (
-            f"## Next steps\n| Model | Price |\n| - | - |\n| `{fw.BASE}delta` | $2 |\n"
+            "## Next steps\n| Model | Price |\n| - | - |\n"
+            f"| `{fw.BASE}alpha` | $1 |\n| `{fw.BASE}delta` | $2 |\n"
         )
         training = fw.TRAINING_TEXT.replace("## Next steps\n", prices)
-        for modes, end in [("—", ""), ("full-parameter", ""), ("—", " ")]:
+        for base, row, old, new, end in [
+            ("delta", delta, "| Yes | LoRA |", "| Yes | — |", ""),
+            ("delta", delta, "| Yes | LoRA |", "| Yes | full-parameter |", ""),
+            ("delta", delta, "| Yes | LoRA |", "| Yes | — |", " "),
+            ("alpha", alpha, "LoRA, full-parameter", "full-parameter", ""),
+        ]:
             # The table still names this base, for training without an adapter.
-            other = delta.replace("| Yes | LoRA |", f"| Yes | {modes} |") + end
-            changed = {fw.TRAINING: training.replace(delta, other)}
-            with self.subTest(modes=modes, end=end):
+            changed = {fw.TRAINING: training.replace(row, row.replace(old, new) + end)}
+            with self.subTest(base=base, new=new, end=end):
                 result = self.run_hosts(accepted, 1, pages(changed))
                 self.assertEqual(statuses(result)["fireworks"], "updated")
                 source = result["snapshot"]["data"]["fireworks"]
                 self.assertEqual(
                     [gone["key"][2:] for gone in source["withdrawn"]],
-                    [["dedicated", fw.BASE + "delta"]],
+                    [["dedicated", fw.BASE + base]],
                 )
 
     def test_a_row_is_looked_for_on_the_pages_of_its_deployment_type(self):

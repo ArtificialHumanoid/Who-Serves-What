@@ -657,14 +657,15 @@ Some changes wait for a maintainer:
 - A benchmark edition is new or retired.
 - A benchmark row changes its name or its identifier.
 
-A base whose ID a host renames does not wait. It counts as one removal and
-one addition. The report lists each waiting change under `review` with an
-`id`, and the summary shows what the source proposes. Run again with
-`approved=[...]` to accept those items. The snapshot keeps an approval
-while its item still stands, also through a run that cannot read the
-source. The report lists the approvals each run relied on, and `unmatched`
-lists every id that names no item of the sources you chose.
-[DESIGN.md](DESIGN.md#automated-refreshes) describes each rule.
+A base whose ID a host renames counts as one removal and one addition. It
+waits only if the removal meets one of the first two rules, for example
+because an example on the page still uses the old ID. The report lists each
+waiting change under `review` with an `id`, and the summary shows what the
+source proposes. Run again with `approved=[...]` to accept those items. The
+snapshot keeps an approval while its item still stands, also through a run
+that cannot read the source. The report lists the approvals each run relied
+on, and `unmatched` lists every id that names no item of the sources you
+chose. [DESIGN.md](DESIGN.md#automated-refreshes) describes each rule.
 
 ### Read the published snapshot
 
