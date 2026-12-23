@@ -503,11 +503,13 @@ from the run of December 23, 2026.
 }
 ```
 
-A documentation row is located by its line, counted in newlines as an
-editor counts them. An API score is located by its page and a JSON pointer
-such as `/data/3/evaluations/1/score`, and its quote is the number as the
-source wrote it. A derived record also keeps its formula and its inputs,
-each with a pointer of its own.
+A documentation row is located by its line, as an editor numbers lines:
+a line ends at a line feed, a carriage return, or the pair. The collectors
+split a page the same way, so a row they read is a line that can be
+quoted. An API score is located by its page and a JSON pointer such as
+`/data/3/evaluations/1/score`, and its quote is the number as the source
+wrote it. A derived record also keeps its formula and its inputs, each
+with a pointer of its own.
 
 `observed_at` is the time the current value was first accepted. A later
 run that finds the same value leaves the record, its evidence, and that
@@ -542,13 +544,13 @@ Both hashes detect damage and stale copies. Neither is a signature.
 6. Accept the staged changes. A row that only the second read shows waits
    for the next run.
 
-Step 2 uses none of the collector’s parsing. It splits each quoted row into
-cells and looks for the base ID and every checked value in one row, which
-catches a value taken from another base’s row or from another page. It
-cannot tell which column a value came from, or which table of the page a
-row belongs to. Both rest on the collector and its tests. A review item
-has no checked field. Its evidence is each row that names its base, and a
-base that only an API lists has none.
+Step 2 shares only the splitting of a page into lines with the collector.
+It splits each quoted row into cells and looks for the base ID and every
+checked value in one row, which catches a value taken from another base’s
+row or from another page. It cannot tell which column a value came from,
+or which table of the page a row belongs to. Both rest on the collector
+and its tests. A review item has no checked field. Its evidence is each
+row that names its base, and a base that only an API lists has none.
 
 | Source | Checked against the quoted row or number | Left to the collector’s tests |
 | --- | --- | --- |
@@ -569,10 +571,10 @@ base that only an API lists has none.
 | `unassigned_benchmark` | The collector has no task for a component benchmark |
 | `unidentified_model`, `ambiguous_labels` | A row has no model name, or two rows share their names |
 
-Each item’s `id` is a hash of its content. Passing the `id` in `approved`
-accepts that item alone. Until every item of a source is approved, the
-source keeps its last accepted data, and the summary lists what it
-proposes.
+Each item’s `id` is a hash of its source and its content. Passing the
+`id` in `approved` accepts that item alone. Until every item of a source
+is approved, the source keeps its last accepted data, and the summary
+lists what it proposes.
 
 - The first five reasons describe a change to the accepted data. Their
   `id` also covers the accepted state that the change departs from, so the
@@ -588,8 +590,10 @@ proposes.
 The snapshot keeps an approval in `health` while its item is still raised,
 so an item that stands from day to day is approved once. The approval
 lapses when the item changes or is no longer raised. A run that cannot
-read the source leaves it in force. The report lists the approvals each
-run relied on.
+read the source leaves its held items and its approvals as they were, and
+keeps an approval given in that run for one of those items. The report
+lists the approvals each run relied on, and under `unmatched` every id
+that names no item.
 
 Once a maintainer approves a retired edition, its rows move to `frozen`
 with the date. `refresh.evaluations` still returns them, so a ranking for
@@ -614,8 +618,9 @@ every source that failed, is held, or is stale.
 Any other error is a defect in this package. It ends the run before a
 snapshot is returned, so nothing is accepted. `refresh.run` also refuses a
 request before it reads anything: an unknown source, options that do not
-fit a collector, a key that cannot be sent, or a time that precedes the
-accepted snapshot. Times are stored in UTC.
+fit a collector, a key that cannot be sent, a wait below zero, a saved
+response without an address, or a time that precedes the accepted
+snapshot. Times are stored in UTC.
 
 ### Publication
 
@@ -661,12 +666,18 @@ snapshot quotes the one row behind each record and links to its page.
 ### Operating the workflow
 
 - **First publication.** The workflow does not create the `snapshots`
-  branch on its own, so a deleted branch is not replaced by one without
-  its history. To create the branch, run the workflow by hand with
-  `first_publication`.
+  branch on its own. Until the branch exists, each scheduled run collects
+  and then fails, and `refresh.published` finds nothing to read. To create
+  the branch, run the workflow by hand from `Dev` with `first_publication`
+  and without `dry_run`. That run publishes only if every source is
+  current. After a deletion, the same input starts a branch without the
+  earlier history, which is why only a maintainer can ask for it.
 - **Approvals.** The run summary lists each held item with its `id` and
-  what the source proposes. Run the workflow by hand with those ids in
-  `approve`. An approval that the snapshot keeps needs no further input.
+  what the source proposes. Run the workflow by hand from `Dev`, without
+  `dry_run`, with those ids in `approve`, separated by spaces or commas.
+  From another branch or as a dry run, the summary shows the outcome and
+  nothing is published. The summary names every id that matched no item.
+  An approval that the snapshot keeps needs no further input.
 - **Schedule.** GitHub [can delay or drop][gh-schedule] a scheduled run
   under load. It disables the schedule of a public repository after 60
   days without repository activity, and its documentation does not say
@@ -675,7 +686,9 @@ snapshot quotes the one row behind each record and links to its page.
   of each source, which lets a reader notice.
 - **Notification.** An alert is a failed run. GitHub [notifies][gh-notify]
   whoever last changed the schedule in the workflow file, or whoever
-  started a manual run.
+  started a manual run, if that person has notifications for GitHub
+  Actions turned on. After the workflow is disabled and enabled again, the
+  notice goes to whoever enabled it.
 - **Read-back.** The push comes before the read-back. If an address still
   returns an earlier copy when the wait ends, the run fails although the
   branch holds the new snapshot. The next run starts from that snapshot.
@@ -683,9 +696,12 @@ snapshot quotes the one row behind each record and links to its page.
   its hashes, every run fails until a maintainer commits the last valid
   `snapshot.json` to the branch again. `git log -- snapshot.json` on
   `snapshots` lists the candidates.
-- **Pull requests.** A pull request’s dry run reads the live pages and the
-  published snapshot without a token. It can fail when a source is
-  unavailable or when GitHub limits anonymous reads.
+- **Pull requests.** A pull request’s dry run reads the live pages, so it
+  can fail when a source is unavailable.
+- **Anonymous reads.** Every run reads the documentation sites and the
+  published file without a token. A limit on anonymous reads can
+  therefore fail a run before it publishes, or at the read-back after the
+  push.
 - **Withheld sources.** The published copy is the next run’s accepted
   state. A withheld source would start over in every scheduled run, so
   the workflow collects none.

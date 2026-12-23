@@ -634,8 +634,10 @@ row that changes its name or its identifier, and a source that loses most of
 its rows at once. The report lists each one under `review` with an `id`,
 and the summary shows what the source proposes. Run again with
 `approved=[...]` to accept those items. The snapshot keeps an approval
-while its item still stands, and the report lists the approvals each run
-relied on. [DESIGN.md](DESIGN.md#automated-refreshes) describes each rule.
+while its item still stands, also through a run that cannot read the
+source. The report lists the approvals each run relied on, and `unmatched`
+lists every id that names no item.
+[DESIGN.md](DESIGN.md#automated-refreshes) describes each rule.
 
 ### Read the published snapshot
 
@@ -666,7 +668,8 @@ for review.
 The schedule is GitHub’s, and no other service watches it. A run can start
 late or not at all, and the dates in the snapshot are the only sign that a
 refresh was missed. [DESIGN.md](DESIGN.md#operating-the-workflow) covers
-the first publication, approvals, and repair.
+the first publication, which creates the branch, as well as approvals and
+repair.
 
 ### Replay a saved run
 
