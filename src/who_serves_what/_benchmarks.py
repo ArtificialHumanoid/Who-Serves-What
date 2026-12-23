@@ -99,6 +99,11 @@ class Evaluation:
             raise ValueError(f"Expected {self.view} results")
 
 
+_QWEN_CARD = (
+    "https://huggingface.co/Qwen/Qwen3.8-27B/blob/"
+    "37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
+)
+
 # The four columns in the opening comparison table, in source order.
 _LAUNCH = "https://openai.com/index/introducing-gpt-6-3-astra/"
 _LAUNCH_DATE = "2026-12-11"
@@ -152,10 +157,7 @@ PUBLISHED = (
         credit=_TERMINAL_CREDIT,
         settings="Qwen3.8-27B model card, Terminus harness, Opus 4.6 at Max effort.",
         source_date="2026-11-07",
-        source_url=(
-            "https://huggingface.co/Qwen/Qwen3.8-27B/blob/"
-            "37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
-        ),
+        source_url=_QWEN_CARD,
         results=(
             Result(
                 "Qwen/Qwen3.8-27B",
@@ -290,4 +292,33 @@ PUBLISHED = (
             "0.534983471814923",
         ),
     ),
+)
+
+# The tables that a maintainer entered the comparisons from. Update
+# `confirmed_at` after comparing every entered score with its table again.
+ENTERED = (
+    {
+        "source": "qwen_card",
+        "title": "Qwen3.8-27B model card",
+        "url": _QWEN_CARD,
+        "reason": "The card is cited at one commit, so its scores do not change.",
+        "confirmed_at": "2026-12-23",
+        "leaves_out": "The card's other benchmarks.",
+    },
+    {
+        "source": "openai_launch",
+        "title": "OpenAI's launch table for GPT-6.3 Astra",
+        "url": _LAUNCH,
+        "reason": "The table is part of a dated announcement.",
+        "confirmed_at": "2026-12-23",
+        "leaves_out": "The table's five other benchmarks and its costs.",
+    },
+    {
+        "source": "agent_board_capture",
+        "title": "Benchmark Heaven's capture of AA's coding agent board",
+        "url": _AGENT_SOURCE,
+        "reason": "The capture is cited at one commit, so its scores do not change.",
+        "confirmed_at": "2026-12-23",
+        "leaves_out": "74 of the 78 agent setups in the capture.",
+    },
 )

@@ -5,14 +5,14 @@ import json
 import os
 import re
 import time
-from collections import namedtuple
+from collections import Counter, namedtuple
 from collections.abc import Mapping
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
-from . import artificial_analysis, coreweave, fireworks
+from . import _benchmarks, artificial_analysis, coreweave, fireworks, rates
 from ._sources import (
     CollectionError,
     capturing,
@@ -28,6 +28,7 @@ __all__ = [
     "PUBLISHED_URL",
     "captured",
     "evaluations",
+    "inventory",
     "load",
     "publication",
     "published",
@@ -42,6 +43,9 @@ PUBLISHED_URL = (
     "refs/heads/snapshots/snapshot.json"
 )
 _FORMAT = 1
+# Each source keeps the time and outcome of its latest runs, up to this many.
+_RUNS_RECORDED = 30
+_CONFIRMED = ("current", "updated")
 _PARTS = frozenset(
     ("accepted_at", "sources", "editions", "records", "withdrawn", "frozen")
 )
@@ -67,7 +71,7 @@ _ACCEPTED = dict(zip(_CHANGES, ("added", "corrected", "removed", "froze")))
 _PROPOSED = dict(
     zip(_CHANGES, ("would add", "would correct", "would remove", "would freeze"))
 )
-_Source = namedtuple("_Source", "collect records terms check", defaults=(None,))
+_Source = namedtuple("_Source", "about collect records terms check", defaults=(None,))
 _Read = namedtuple("_Read", "records meta review lines parsed")
 _Staged = namedtuple("_Staged", "added corrected unchanged removed frozen review")
 
@@ -210,8 +214,24 @@ def _score_records(report, captures):
     return records, meta, report["review"], {}
 
 
+_REVIEW = "Decide on the changes that a run holds."
+_ADAPT = "Adapt the collector when the source changes its format."
+_ENTRY_STEPS = [
+    "Look for a newer table or benchmark version.",
+    "Enter its results.",
+    "Check every entry against the table.",
+]
 _SOURCES = {
     "coreweave": _Source(
+        {
+            "title": "CoreWeave's serverless LoRA guide",
+            "url": coreweave._GUIDE,
+            "refreshed": "daily",
+            "reason": None,
+            "leaves_out": "Dedicated deployments, and any base that the guide lists "
+            "only outside its table of supported bases.",
+            "manual_steps": [_REVIEW, _ADAPT],
+        },
         coreweave.collect,
         partial(
             _offer_records,
@@ -222,6 +242,16 @@ _SOURCES = {
         None,
     ),
     "fireworks": _Source(
+        {
+            "title": "Fireworks' LoRA documentation",
+            "url": fireworks._GUIDE,
+            "refreshed": "daily",
+            "reason": None,
+            "leaves_out": "Any base that the documentation lists only outside the "
+            "tables of its serverless guide and its training page. The daily run "
+            "has no key, so it does not ask the List Models API.",
+            "manual_steps": [_REVIEW, _ADAPT],
+        },
         fireworks.collect,
         partial(
             _offer_records,
@@ -239,6 +269,16 @@ _SOURCES = {
         fireworks._usable,
     ),
     "artificial_analysis": _Source(
+        {
+            "title": "AA's coding agent board",
+            "url": artificial_analysis._BOARD,
+            "refreshed": "on_demand",
+            "reason": "The API needs a Pro or Commercial key, and AA's terms keep "
+            "its scores out of the published copy.",
+            "leaves_out": "AA's other boards, and any change of method that keeps "
+            "the version name.",
+            "manual_steps": ["Start each run with a key.", _REVIEW, _ADAPT],
+        },
         artificial_analysis.collect,
         _score_records,
         "Artificial Analysis licenses its API data for internal use. Its Data "
@@ -248,6 +288,8 @@ _SOURCES = {
         artificial_analysis._usable,
     ),
 }
+# The refresh workflow leaves the choice of sources to `run`, which takes these.
+_DAILY = tuple(n for n, s in _SOURCES.items() if s.about["refreshed"] == "daily")
 
 
 def _canonical(value):
@@ -643,7 +685,7 @@ def _instant(text):
 def run(
     accepted=None,
     *,
-    sources=("coreweave", "fireworks"),
+    sources=_DAILY,
     approved=(),
     now=None,
     stale_after=timedelta(days=2),
@@ -660,7 +702,8 @@ def run(
     - `accepted`: the last accepted snapshot, or `None` for the first run.
     - `sources`: one source name, several names, or a mapping from each name
       to keyword arguments for its collector, such as
-      `{"artificial_analysis": {"api_key": key}}`.
+      `{"artificial_analysis": {"api_key": key}}`. The default names the
+      sources that `inventory` calls `daily`.
     - `approved`: the `id` of each review item a maintainer accepts. The
       snapshot keeps an approval while its item is still raised, and through
       runs that cannot read the source.
@@ -681,8 +724,9 @@ def run(
       last accepted data and date. `report` lists additions, corrections,
       removals, review items, approvals, and failures by source. `unmatched`
       lists each approval that names no item of the chosen sources, and
-      `alerts` names every source that needs a maintainer. `bodies` maps each
-      SHA-256 to the text that was fetched.
+      `alerts` names every source that needs a maintainer. `inventory` lists
+      every source of this package, as the function of that name does. `bodies`
+      maps each SHA-256 to the text that was fetched.
 
     # Raises
     - `ValueError` or `TypeError` for a request that cannot succeed. Nothing
@@ -762,7 +806,7 @@ def run(
             # stand, and an approval of one of them waits for the source.
             outcome["approved"] = sorted(kept | approved & set(waiting))
             waiting = [mark for mark in waiting if mark not in approved]
-        current_state = status in ("current", "updated")
+        current_state = status in _CONFIRMED
         health[name] = {
             "status": "current" if current_state else status,
             "checked_at": now,
@@ -779,6 +823,15 @@ def run(
                 if current_state
                 else state.get("captures", [])
             ),
+            # A snapshot from before this record has none, so it starts here.
+            "runs": [
+                *state.get("runs", ()),
+                {
+                    "at": now,
+                    "status": status,
+                    "previously_confirmed_at": state.get("confirmed_at"),
+                },
+            ][-_RUNS_RECORDED:],
         }
         pending += outcome["review"]
         granted += outcome["approved"]
@@ -833,6 +886,7 @@ def run(
         "approved": granted,
         "unmatched": sorted(approved - set(granted)),
         "alerts": alerts,
+        "inventory": inventory(snapshot),
     }
     # The report quotes rows of both snapshots. As a copy, it can be edited
     # without changing either.
@@ -1043,6 +1097,165 @@ def evaluations(snapshot):
     return tuple(found)
 
 
+def _frequency(runs):
+    """Measure how often the recorded runs confirmed a source and changed it."""
+    if not runs:
+        return None
+    since = runs[0]["at"]
+    # Each run ends a wait since the confirmation before it, which can be older
+    # than the record. Without one, the wait began with the first recorded run.
+    waits = [
+        _instant(run["at"]) - _instant(run["previously_confirmed_at"] or since)
+        for run in runs
+    ]
+    return {
+        "since": since,
+        "recorded": len(runs),
+        "confirmed": sum(run["status"] in _CONFIRMED for run in runs),
+        "changed": sum(run["status"] == "updated" for run in runs),
+        "longest_gap_hours": round(max(waits) / timedelta(hours=1), 1) or None,
+    }
+
+
+def _compared(found):
+    """List each comparison with its number of results."""
+    names = (
+        "view",
+        "task",
+        "scope",
+        "request_category",
+        "outcome",
+        "benchmark",
+        "version",
+    )
+    return [
+        {
+            **{
+                name: getattr(evaluation, name)
+                for name in names
+                if getattr(evaluation, name, None) is not None
+            },
+            "results": len(evaluation.results),
+        }
+        for evaluation in found
+    ]
+
+
+def _unknown(name):
+    """Describe a source that a snapshot holds and this version does not know."""
+    return {
+        "title": f"Unknown source: {name}",
+        "url": None,
+        "refreshed": "unknown",
+        "reason": None,
+        "leaves_out": None,
+        "manual_steps": [],
+    }
+
+
+def _coverage(name, part):
+    """Count what the accepted records of one source cover."""
+    offers = Counter(r["key"][2] for r in part["records"] if r["kind"] == "offering")
+    # A base can be unsettled for both deployment types. It counts once.
+    unsettled = {r["key"][3] for r in part["records"] if r["kind"] == "review"}
+    # A retired edition keeps its rows for ranking and is no longer refreshed.
+    current = {_edition(row) for row in part["records"] if row["kind"] == "score"}
+    editions = [row for row in part["editions"] if tuple(row["key"]) in current]
+    listed = {"data": {name: {**part, "editions": editions}}}
+    return {
+        "offerings": dict(offers),
+        "unsettled": len(unsettled),
+        "comparisons": _compared(evaluations(listed)),
+    }
+
+
+def inventory(snapshot=None):
+    """
+    List every source: how often it is refreshed, what it covers, and what stays manual.
+
+    The list includes the tables that a maintainer entered by hand, which no run
+    reads. Nothing is fetched.
+
+    # Parameters
+    - `snapshot`: the state of the sources that a run collects, from `run`,
+      `load`, or `published`. Without one, their dates and counts are `None`.
+
+    # Returns
+    - A JSON-compatible list with one dictionary per source.
+      `refreshed` is `daily` for a source that the refresh workflow collects,
+      `on_demand` for one that waits for somebody to start it, `by_hand` for an
+      entered table, and `unknown` for a source of another version of this
+      package. `reason` says why a source is not daily.
+      `status` is `current`, `held`, or `failed` after the last run that
+      collected the source.
+      `confirmed_at` is when a run last read the source and accepted what it
+      found, changed or not. For an entered table, it is when a maintainer last
+      compared every entry with the source. `accepted_at` is when a run last
+      accepted a change, and `source_date` is the date of an entered table.
+      `runs` counts the recorded runs since the first of them, those that
+      confirmed the source, and how many of those changed it. It also gives the
+      longest time without a confirmation in hours, which is `None` after the
+      first run of a source.
+      `covers` counts the offers by deployment type, the unsettled bases, and
+      the results of each comparison. A withdrawn offer or a retired edition no
+      longer counts. `leaves_out` says what is missing. An unknown source has
+      neither `runs` nor `covers`, because its state can have another shape.
+      `manual_steps` lists what a maintainer does, and `waiting` holds the `id`
+      of each item that a maintainer has yet to decide on.
+
+    # Raises
+    - `ValueError` if a comparison was entered from a table that is not listed.
+    """
+    snapshot = {"data": {}, "health": {}} if snapshot is None else snapshot
+    found = []
+    for name in dict.fromkeys((*_SOURCES, *sorted(snapshot["health"]))):
+        state, part = snapshot["health"].get(name, {}), snapshot["data"].get(name)
+        known = name in _SOURCES
+        found.append(
+            {
+                "source": name,
+                **(_SOURCES[name].about if known else _unknown(name)),
+                "status": state.get("status"),
+                "confirmed_at": state.get("confirmed_at"),
+                "accepted_at": part and part["accepted_at"],
+                "source_date": None,
+                # Another version may store its runs and records in another shape.
+                "runs": _frequency(state.get("runs")) if known else None,
+                "covers": _coverage(name, part) if part and known else None,
+                "waiting": state.get("review", []),
+            }
+        )
+    for tables, comparisons in (
+        (_benchmarks.ENTERED, _benchmarks.PUBLISHED),
+        (rates.ENTERED, rates.PUBLISHED),
+    ):
+        listed = {table["url"] for table in tables}
+        unlisted = {c.source_url for c in comparisons} - listed
+        if unlisted:
+            raise ValueError(f"No entry describes the tables at {sorted(unlisted)}")
+        for table in tables:
+            entered = [c for c in comparisons if c.source_url == table["url"]]
+            found.append(
+                {
+                    **table,
+                    "refreshed": "by_hand",
+                    "manual_steps": _ENTRY_STEPS,
+                    "status": None,
+                    "accepted_at": None,
+                    "source_date": max((c.source_date for c in entered), default=None),
+                    "runs": None,
+                    "covers": {
+                        "offerings": {},
+                        "unsettled": 0,
+                        "comparisons": _compared(entered),
+                    },
+                    "waiting": [],
+                }
+            )
+    # Copied one by one, because the entered tables share their list of steps.
+    return [deepcopy(entry) for entry in found]
+
+
 def _span(text):
     """Wrap text in a Markdown code span, whatever it holds."""
     # JSON leaves a no-break space, a line separator, and a mark that turns
@@ -1077,9 +1290,53 @@ def _shown(value):
     return _span(json.dumps(value, ensure_ascii=False, sort_keys=True))
 
 
+def _counted(count, noun):
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def _source_row(entry):
+    """Describe one source of the inventory in a table row."""
+    title = _code(entry["title"]).replace("|", r"\|")
+    if entry["url"]:
+        title = f"[{entry['title']}]({entry['url']})"
+    refreshed = entry["refreshed"].replace("_", " ")
+    if entry["reason"]:
+        refreshed += f". {entry['reason']}"
+    confirmed, covers = "", []
+    if runs := entry["runs"]:
+        confirmed = f"{runs['confirmed']} of {runs['recorded']}"
+        if runs["longest_gap_hours"] is not None:
+            confirmed += f", longest gap {runs['longest_gap_hours']} h"
+    if counts := entry["covers"]:
+        covers = [
+            _counted(count, f"{deployment} offer")
+            for deployment, count in counts["offerings"].items()
+        ]
+        if counts["unsettled"]:
+            covers.append(_counted(counts["unsettled"], "unsettled base"))
+        if counts["comparisons"]:
+            results = sum(row["results"] for row in counts["comparisons"])
+            covers += [
+                _counted(len(counts["comparisons"]), "comparison"),
+                _counted(results, "result"),
+            ]
+    cells = (
+        title,
+        refreshed,
+        (entry["confirmed_at"] or "never")[:10],
+        confirmed,
+        ", ".join(covers),
+        entry["leaves_out"] or "",
+        " ".join(entry["manual_steps"]),
+    )
+    return "| " + " | ".join(cells) + " |"
+
+
 def summary(report):
     """
     Describe a run in Markdown, by source, for a job summary or an alert.
+
+    The last table lists every source, also those that the run did not collect.
 
     Names and values that come from a source are quoted as code, so a page
     cannot add links, images, or markup to the summary. Control characters
@@ -1160,14 +1417,26 @@ def summary(report):
     if report["alerts"]:
         lines += ["", "### Needs a maintainer", ""]
         for alert in report["alerts"]:
+            name = alert["source"]
+            if name not in _SOURCES:
+                name = _code(name)
             state = ("stale, " if alert["stale"] else "") + alert["status"]
             waiting = ""
             if alert["status"] == "failed" and alert["review"]:
                 marks = ", ".join(f"`{mark}`" for mark in alert["review"])
                 waiting = f" Awaiting review since its last read: {marks}."
             lines.append(
-                f"- {alert['source']}: {state}. Last confirmed "
+                f"- {name}: {state}. Last confirmed "
                 f"{alert['confirmed_at'] or 'never'}, {alert['failures']} "
                 f"unconfirmed runs.{waiting}"
             )
+    if "inventory" in report:
+        lines += [
+            "",
+            "### Sources",
+            "",
+            "| Source | Refreshed | Last confirmed | Confirmed runs | Covers | Leaves out | Stays manual |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+            *map(_source_row, report["inventory"]),
+        ]
     return "\n".join(lines) + "\n"

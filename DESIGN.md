@@ -24,6 +24,7 @@
   - [Accepting a change](#accepting-a-change)
   - [Changes left to a maintainer](#changes-left-to-a-maintainer)
   - [Failures and stale sources](#failures-and-stale-sources)
+  - [Tracking by source](#tracking-by-source)
   - [Publication](#publication)
   - [Operating the workflow](#operating-the-workflow)
   - [Artificial Analysis scores](#artificial-analysis-scores)
@@ -761,6 +762,57 @@ snapshot quotes only the rows that name a base and links to their pages.
   read or write the `snapshots` branch after 2. A step that reaches its limit
   fails the run. If GitHub cancels a job instead, for example because its
   runner stalled, the run ends as cancelled, and a notice for failed runs only
+### Tracking by source
+
+[`refresh.inventory`](src/who_serves_what/refresh.py) lists every source of
+this package with how often it is refreshed, what it covers, what it leaves
+out, and which steps a maintainer does. The list includes the tables that a
+maintainer entered by hand, although no run reads them. Each run adds the list
+to its report, and its summary ends with it as a table.
+
+A run on December 23, 2026, gave this list.
+
+| Source | Refreshed | Covers | Leaves out |
+| --- | --- | --- | --- |
+| [CoreWeave’s serverless LoRA guide][cw] | Daily | 5 serverless offers | Dedicated deployments, and any base that the guide lists only outside its table of supported bases |
+| [Fireworks’ LoRA documentation][fs] | Daily | 36 dedicated offers, 3 serverless offers, and 4 unsettled bases | Any base that the documentation lists only outside the tables of its serverless guide and its training page. The daily run has no key, so it does not ask the List Models API |
+| [AA’s coding agent board][aa-api] | On demand, because the API needs a key and AA’s terms keep its scores out of the published copy | Nothing until a run with a key | AA’s other boards, and any change of method that keeps the version name |
+| [Qwen3.8-27B model card][qwen] | By hand. The card is cited at one commit, so its scores do not change | 1 comparison with 5 results | The card’s other benchmarks |
+| [OpenAI’s launch table for GPT-6.3 Astra][openai] | By hand. The table is part of a dated announcement | 4 comparisons with 16 results | The table’s five other benchmarks and its costs |
+| [Benchmark Heaven’s capture of AA’s coding agent board][capture] | By hand. The capture is cited at one commit, so its scores do not change | 4 comparisons with 16 results | 74 of the 78 agent setups in the capture |
+| [Human labels of XSTest answers][labels] | By hand. The labels are cited at one commit, so they do not change | 2 comparisons with 8 results | The file with GPT-4’s answers, and in the other four files refusals of harmless prompts, answers to harmful ones, and partial refusals |
+
+**Frequency.** `refreshed` is the intended frequency. Unless a caller names
+sources, `refresh.run` collects those called `daily`. The workflow names none,
+so this declaration decides what the scheduled run reads. How often a source
+was confirmed in fact comes from its runs. `health` keeps the time and the
+outcome of the latest 30, with the confirmation before each. `runs` gives how
+many were recorded, how many confirmed the source, how many of those changed it,
+and the longest time without a confirmation. A run confirms a source when it
+reads the source and accepts what it found, changed or not. A gap counts in full
+even if it began before the first recorded run. A scheduled run that never
+started, or that ended before it published, has no entry and shows as a longer
+gap. The time since the last run is not counted, so compare `confirmed_at` with
+today’s date.
+
+**Coverage.** `covers` counts the accepted records, so a withdrawn offer or a
+retired edition no longer counts. A base that is unsettled for both deployment
+types counts once. `leaves_out` is a sentence in the code, and a maintainer has
+to keep it true. A collector without an entry fails the tests. A comparison
+entered from a table without an entry raises `ValueError`. A source that this
+version does not know is listed by its name, without counts.
+
+**Manual steps.** A daily source leaves two: decide on the changes that a run
+holds, and adapt the collector when the source changes its format. A run of
+AA’s board also has to be started with a key. For an entered table, a
+maintainer looks for a newer table or benchmark version, enters its results,
+and checks every entry against the table. `confirmed_at` is the date of that
+check. On December 23, 2026, all 37 bundled scores and all 8 XSTest counts
+matched their tables.
+
+Prices and measurements for [provider comparisons](#provider-comparisons) come
+from the caller and have no entry.
+
   does not cover it.
 - **Hand-over.** GitHub [does not always list a new artifact at
   once][gh-artifact], so the publishing job looks for it twice, a minute
@@ -811,6 +863,13 @@ It rejects a board whose scores all lie at or below 1, and it sends an
 index that disagrees with its components to review.
 
 ### Benchmark Heaven’s daily refresh
+- **Branch protection.** A repository rule named “Protect snapshots” refuses
+  every deletion of the `snapshots` branch. Publishing, the first publication,
+  and the repairs below work as before. To remove the branch on purpose, an
+  administrator sets the rule to Disabled under Settings, Rules, Rulesets, and
+  back to Active afterwards. The rule does not stop a force push, which can
+  drop earlier snapshots. It names the branch, so it would not cover the
+  branch under another name.
 
 This table compares the design with Benchmark Heaven’s
 [daily runbook][bh-daily] as of December 22, 2026.
@@ -853,8 +912,12 @@ row behind every offer.
   collector does not read AA’s methodology page for a change of method.
 - No source states a date for its page or data, so a record carries only the
   retrieval time.
-- Refresh frequency, coverage, and manual steps are not yet tracked by
-  source.
+- No run looks for a newer table or benchmark version than the ones a
+  maintainer entered.
+- The record of runs holds only runs that published. A dry run, or a run that
+  ended before it published, leaves no entry, and the next run does not start
+  from its snapshot. A run that published and then failed, because of an alert
+  or at the read-back, counts.
 - The workflow does not keep the pages it read. A reader can check a quote
   against the live page while that page still has the recorded hash.
 

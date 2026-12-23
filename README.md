@@ -702,6 +702,34 @@ repair.
 ### Replay a saved run
 
 `refresh.captured` returns what a stored run read, in order. A read that
+### See how each source is tracked
+
+`refresh.inventory` lists every source with how often it is refreshed, what it
+covers, and which steps a maintainer does. It includes the tables that were
+entered by hand, which no run reads.
+
+```python
+from who_serves_what import refresh
+
+for source in refresh.inventory(refresh.published()):
+    print(source["title"], source["refreshed"], source["confirmed_at"])
+    print("  covers", source["covers"])
+    print("  leaves out", source["leaves_out"])
+    print("  manual", source["manual_steps"])
+```
+
+- `refreshed` is the intended frequency: `daily`, `on_demand`, or `by_hand`.
+  `reason` says why a source is not daily.
+- `runs` counts up to 30 recorded runs and says how many confirmed the source,
+  how many of those changed it, and the longest time without a confirmation. It
+  is `None` for a source without a recorded run, such as a table entered by hand.
+- `confirmed_at` is the last time a run read the source and accepted what it
+  found, changed or not. For a table entered by hand, it is the last time a
+  maintainer compared every entry with the source.
+
+The summary of each run ends with the same list as a table.
+[DESIGN.md](DESIGN.md#tracking-by-source) shows it.
+
 failed is included, so the replay fails at the same read. Pass the result
 as `replay` to repeat that run offline from the snapshot it started with.
 If you gave the run `sources`, `approved`, or `stale_after`, pass the same
