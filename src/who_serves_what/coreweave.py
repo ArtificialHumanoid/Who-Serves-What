@@ -4,6 +4,7 @@ import re
 
 from ._sources import (
     CollectionError,
+    page_lines,
     positive,
     read,
     report,
@@ -60,15 +61,12 @@ def collect():
     """
     guide = read(_GUIDE + ".md")
     supported = section(guide, "## Supported base models")
-    upload = section(guide, "## Add a LoRA")
+    tabs = page_lines(section(guide, "## Add a LoRA"))
     # CoreWeave also describes training on its platform, with different ranks.
-    if (
-        "> [tab] Upload a LoRA you trained elsewhere" not in upload.splitlines()
-        or not re.search(
-            r"(?:^|\. )(?:It's|This is) a limit for adapters you train elsewhere and upload\b",
-            supported,
-            re.MULTILINE,
-        )
+    if "> [tab] Upload a LoRA you trained elsewhere" not in tabs or not re.search(
+        r"(?:^|\. )(?:It's|This is) a limit for adapters you train elsewhere and upload\b",
+        supported,
+        re.MULTILINE,
     ):
         raise CollectionError("CoreWeave external adapter import is unconfirmed")
     requirements = _upload_requirements(guide)

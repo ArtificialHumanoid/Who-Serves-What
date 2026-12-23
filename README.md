@@ -12,6 +12,10 @@ for choosing a host based on adapter compatibility.
 [Benchmark Heaven](https://benchmarkheaven.com/) compares model performance
 and inference costs.
 
+A [daily refresh](#refresh-the-data) records each host’s offerings with the
+evidence for every row, so you can read the last accepted snapshot without
+contacting a host.
+
 For example, a host can offer your exact base model and still reject your
 rank-32 adapter if its serverless deployment caps the rank at 16.
 
@@ -586,6 +590,173 @@ South generates more output tokens per second (100). Both timings stay
   still count. See [how the comparison works](DESIGN.md#provider-comparisons)
   for the exact bill, precision rules, and exclusions.
 
+## Refresh the data
+
+`refresh.run` collects CoreWeave and Fireworks, compares the result with the
+snapshot you last accepted, and returns the next one. It writes no files, so
+each call is a dry run until you store what it returns.
+
+```python
+from who_serves_what import refresh
+
+accepted = refresh.load("data")  # None before the first run
+result = refresh.run(accepted, recheck_after=60)
+print(refresh.summary(result["report"]))
+refresh.save(result, "data")
+```
+
+- `result["snapshot"]` holds the accepted records by source, as the example
+  below shows.
+- `result["report"]` lists the additions, corrections, removals, and
+  failures for each source. `alerts` names every source that failed, awaits
+  review, or has gone unconfirmed for longer than `stale_after`, which
+  defaults to two days.
+- `result["bodies"]` maps each hash to the page that was read.
+  `refresh.save` stores those pages under `evidence/`.
+
+```python
+for record in result["snapshot"]["data"]["fireworks"]["records"]:
+    value = record["value"]
+    print(record["kind"], record["basis"], value["deployment"], value["base_id"])
+    for entry in record["evidence"]:
+        print("  ", entry["url"], entry["location"], entry["quote"])
+```
+
+- `kind` is `offering`, or `review` for a base that the guides leave
+  unsettled. `value` is the collector’s entry for it.
+- `evidence` cites each table row with a cell that holds only the base ID. For
+  an offering, the rows come from the page that lists the bases for its
+  deployment type. Each entry gives the page’s address, the retrieval time,
+  the SHA-256 of the page, the line, and the quoted row. `verified_fields`
+  names the values that the row states.
+- `basis` is `documented` or `inferred` for an offering. Fireworks’ dedicated
+  bases are inferred, so [confirm them](#fireworks) before you rely on them.
+- `observed_at` is the time of the run that first accepted the current
+  value. `history` keeps each earlier value with its own evidence.
+
+An added or changed offer is accepted only after two checks. Every quoted
+row is read again in the captured page, and one row has to state the base ID
+together with each value in `verified_fields`. A second read,
+`recheck_after` seconds later, has to show the same change. A withdrawal
+needs the second read too. A source that fails a check, that its collector
+can no longer interpret, or that is unavailable keeps its last accepted data
+and dates, and the snapshot counts the failure. Store the result in either
+case.
+
+An unchanged rerun or a reordered table leaves the records, their dates, and
+the snapshot’s `revision` as they were. The `checksum` covers the whole
+snapshot, including the time each source was last checked, so it identifies
+one run’s copy. A withdrawn offer moves to `withdrawn` with the date and
+keeps its history if it returns.
+
+Some changes wait for a maintainer:
+
+- A source loses more than ten records at once, or more than half of them.
+- An offer leaves the result without a table row that explains it, and its
+  page still names the base.
+- A benchmark edition is new or retired.
+- A benchmark row changes its name or its identifier.
+
+A base whose ID a host renames counts as one removal and one addition. It
+waits only if the removal meets one of the first two rules, for example
+because an example on the page still uses the old ID. The report lists each
+waiting change under `review` with an `id`, and the summary shows what the
+source proposes. Run again with `approved=[...]` to accept those items. The
+snapshot keeps an approval while its item still stands, also through a run
+that cannot read the source. The report lists the approvals each run relied
+on, and `unmatched` lists every id that names no item of the sources you
+chose. [DESIGN.md](DESIGN.md#automated-refreshes) describes each rule.
+
+### Read the published snapshot
+
+The [refresh workflow](.github/workflows/refresh.yml) runs every day and on
+demand. It publishes the snapshot on the `snapshots` branch and reads it
+back to check that readers receive the same copy.
+
+```python
+from who_serves_what import rankings, refresh
+
+snapshot = refresh.published()
+reports = refresh.reports(snapshot)
+board = rankings.leaderboard(
+    "terminal", "Terminal-Bench", "2.1",
+    reports=reports.values(), hosts=["CoreWeave", "Fireworks"],
+)
+```
+
+`refresh.published` raises `CollectionError` if the snapshot fails its
+`revision` or its `checksum`. Pass `revision=` to require particular data,
+or `checksum=` to require one exact copy.
+`refresh.reports` returns one collector report per host for `leaderboards`
+and `providers.compare`. Each report’s `checked_at` is the last time the
+source confirmed its offerings, so compare it with today’s date.
+`snapshot["health"]` also shows whether the latest run failed or is waiting
+for review.
+
+The schedule is GitHub’s, and no other service watches it. A run can start
+late or not at all, and the dates in the snapshot are the only sign that a
+refresh was missed. [DESIGN.md](DESIGN.md#operating-the-workflow) covers
+the first publication, which creates the branch, as well as approvals and
+repair.
+
+### Replay a saved run
+
+`refresh.captured` returns what a stored run read, in order. A read that
+failed is included, so the replay fails at the same read. Pass the result
+as `replay` to repeat that run offline from the snapshot it started with.
+If you gave the run `sources`, `approved`, or `stale_after`, pass the same
+again.
+
+```python
+from who_serves_what import refresh
+
+before = refresh.load("data")
+result = refresh.run(before, recheck_after=60)
+refresh.save(result, "data")
+
+again = refresh.run(
+    before, replay=refresh.captured("data"), now=result["report"]["checked_at"]
+)
+assert again["snapshot"] == result["snapshot"]
+```
+
+### Artificial Analysis scores
+
+`artificial_analysis.collect` reads the AA Coding Agent Index and its
+component scores from AA’s [Data API](https://artificialanalysis.ai/data-api/docs).
+The endpoint requires a Pro or Commercial key. The collector follows the
+documented format and has not yet been run with a live key.
+
+```python
+import os
+
+from who_serves_what import rankings, refresh
+
+result = refresh.run(
+    refresh.load("data"),
+    sources={
+        "coreweave": {},
+        "fireworks": {},
+        "artificial_analysis": {"api_key": os.environ["ARTIFICIAL_ANALYSIS_API_KEY"]},
+    },
+)
+board = rankings.leaderboard(
+    scope="coding", view="index",
+    evaluations=refresh.evaluations(result["snapshot"]),
+)
+```
+
+Each score keeps the decimal text AA sent, with the page and the JSON
+pointer it came from.
+The index is marked `derived` and keeps its formula and inputs.
+
+AA’s [Data Platform Terms](https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf)
+license the data for internal use and restrict republishing it.
+`refresh.publication` therefore leaves AA’s records out of the copy meant
+for a public address and names the source under `withheld`. The refresh
+workflow does not collect them. Credit Artificial Analysis wherever you show
+its scores.
+
 ## Supply another comparison
 
 Use one `Evaluation` per source, version, and set of comparable settings.
@@ -647,6 +818,9 @@ terms or your permission to send those inputs.
 
 After installation, run `python -m unittest discover -s tests`. The tests
 use simulated responses and need neither a network connection nor a key.
+The refresh tests replay a corrected value, a reordered table, a withdrawn
+offer, a changed format, an unavailable source, a read that fails, and a
+publication that differs from the expected copy.
 Install NumPy with `python -m pip install numpy` to include the tests for
 fractions built from fixed-width integers.
 
