@@ -605,10 +605,8 @@ print(refresh.summary(result["report"]))
 refresh.save(result, "data")
 ```
 
-- `result["snapshot"]` holds every offering with the evidence for it: the
-  page’s address, the retrieval time, the SHA-256 of the page, the line,
-  and the quoted row. `observed_at` gives the time the current value was
-  first accepted. `history` keeps each earlier value with its own evidence.
+- `result["snapshot"]` holds the accepted records by source, as the example
+  below shows.
 - `result["report"]` lists the additions, corrections, removals, and
   failures for each source. `alerts` names every source that failed, awaits
   review, or has gone unconfirmed for longer than `stale_after`, which
@@ -616,12 +614,34 @@ refresh.save(result, "data")
 - `result["bodies"]` maps each hash to the page that was read.
   `refresh.save` stores those pages under `evidence/`.
 
-A change is accepted only after two checks. Every quoted row is read again
-in the captured page, and one row has to state the base ID together with
-each checked value. A second read, `recheck_after` seconds later, has to
-show the same change. A source that fails a check, changes its format, or
-is unavailable keeps its last accepted data and dates, and the snapshot
-counts the failure. Store the result in either case.
+```python
+for record in result["snapshot"]["data"]["fireworks"]["records"]:
+    value = record["value"]
+    print(record["kind"], record["basis"], value["deployment"], value["base_id"])
+    for entry in record["evidence"]:
+        print("  ", entry["url"], entry["location"], entry["quote"])
+```
+
+- `kind` is `offering`, or `review` for a base that the guides leave
+  unsettled. `value` is the collector’s entry for it.
+- `evidence` cites each table row with a cell that holds only the base ID. For
+  an offering, the rows come from the page that lists the bases for its
+  deployment type. Each entry gives the page’s address, the retrieval time,
+  the SHA-256 of the page, the line, and the quoted row. `verified_fields`
+  names the values that the row states.
+- `basis` is `documented` or `inferred` for an offering. Fireworks’ dedicated
+  bases are inferred, so [confirm them](#fireworks) before you rely on them.
+- `observed_at` is the time of the run that first accepted the current
+  value. `history` keeps each earlier value with its own evidence.
+
+An added or changed offer is accepted only after two checks. Every quoted
+row is read again in the captured page, and one row has to state the base ID
+together with each value in `verified_fields`. A second read,
+`recheck_after` seconds later, has to show the same change. A withdrawal
+needs the second read too. A source that fails a check, that its collector
+can no longer interpret, or that is unavailable keeps its last accepted data
+and dates, and the snapshot counts the failure. Store the result in either
+case.
 
 An unchanged rerun or a reordered table leaves the records, their dates, and
 the snapshot’s `revision` as they were. The `checksum` covers the whole
@@ -629,14 +649,21 @@ snapshot, including the time each source was last checked, so it identifies
 one run’s copy. A withdrawn offer moves to `withdrawn` with the date and
 keeps its history if it returns.
 
-Some changes wait for a maintainer: a new or retired benchmark edition, a
-row that changes its name or its identifier, and a source that loses most of
-its rows at once. The report lists each one under `review` with an `id`,
-and the summary shows what the source proposes. Run again with
+Some changes wait for a maintainer:
+
+- A source loses more than ten records at once, or more than half of them.
+- An offer leaves the result without a table row that explains it, and its
+  page still names the base.
+- A benchmark edition is new or retired.
+- A benchmark row changes its name or its identifier.
+
+A base whose ID a host renames does not wait. It counts as one removal and
+one addition. The report lists each waiting change under `review` with an
+`id`, and the summary shows what the source proposes. Run again with
 `approved=[...]` to accept those items. The snapshot keeps an approval
 while its item still stands, also through a run that cannot read the
 source. The report lists the approvals each run relied on, and `unmatched`
-lists every id that names no item.
+lists every id that names no item of the sources you chose.
 [DESIGN.md](DESIGN.md#automated-refreshes) describes each rule.
 
 ### Read the published snapshot
@@ -676,8 +703,12 @@ repair.
 `refresh.captured` returns what a stored run read, in order. A read that
 failed is included, so the replay fails at the same read. Pass the result
 as `replay` to repeat that run offline from the snapshot it started with.
+If you gave the run `sources`, `approved`, or `stale_after`, pass the same
+again.
 
 ```python
+from who_serves_what import refresh
+
 before = refresh.load("data")
 result = refresh.run(before, recheck_after=60)
 refresh.save(result, "data")
