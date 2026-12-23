@@ -737,8 +737,9 @@ def link_result(
         )
     ):
         return result
-    # A study can independently require a field the policy also checks.
-    # Only the fields added here are for comparison alone.
+    # Record what the policy checks even when the study already requires it.
+    # Linking can also add a companion field for a study-only declaration.
+    policy = tested._additional_fields(decision.required)
     compared = tested._comparison_fields(required)
     added = tested._additional_fields(compared) - study_fields
     return replace(
@@ -746,6 +747,7 @@ def link_result(
         program=program,
         tested=tested,
         additional_conditions=tuple(study_fields | added),
+        policy_conditions=tuple(policy) or None,
         policy_added_conditions=tuple(added) or None,
         access_rules_url=evidence[0].source_url,
     )

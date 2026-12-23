@@ -12,6 +12,12 @@ from .rankings import _bounds, _matches, _rank_ranges, _reported_value
 
 __all__ = ["Evaluation", "Result", "leaderboards"]
 
+_CONDITION_FIELDS = (
+    "additional_conditions",
+    "policy_conditions",
+    "policy_added_conditions",
+)
+
 _OUTCOMES = {
     "compliance",
     "model_refusal",
@@ -39,6 +45,7 @@ class Result:
     settings: str | None = None
     tested: "access.Conditions | None" = None
     additional_conditions: tuple[str, ...] | None = None
+    policy_conditions: tuple[str, ...] | None = None
     policy_added_conditions: tuple[str, ...] | None = None
     access_rules_url: str | None = None
     numerator: int | None = None
@@ -52,7 +59,7 @@ class Result:
             raise ValueError("Supply a nonempty program or None")
         if self.tested is not None and not isinstance(self.tested, access.Conditions):
             raise ValueError("Use access.Conditions for the tested configuration")
-        for field in ("additional_conditions", "policy_added_conditions"):
+        for field in _CONDITION_FIELDS:
             names = getattr(self, field)
             if names is None:
                 continue
@@ -61,14 +68,15 @@ class Result:
                     "Supply tested conditions and a sequence of field names"
                 )
             object.__setattr__(self, field, self.tested._study_fields(names))
-        if self.policy_added_conditions and (
+        policy_fields = set(self.policy_conditions or ()).union(
+            self.policy_added_conditions or ()
+        )
+        if policy_fields and (
             not self.access_rules_url
-            or not set(self.policy_added_conditions).issubset(
-                self.additional_conditions or ()
-            )
+            or not policy_fields.issubset(self.additional_conditions or ())
         ):
             raise ValueError(
-                "Policy additions need a link and matching additional conditions"
+                "Policy fields need a link and matching additional conditions"
             )
         for count in (self.numerator, self.denominator):
             if count is not None and (type(count) is not int or count < 0):
@@ -102,7 +110,7 @@ class Result:
 
     def _row(self):
         row = asdict(self)
-        for field in ("additional_conditions", "policy_added_conditions"):
+        for field in _CONDITION_FIELDS:
             if row[field]:
                 row[field] = list(row[field])
         return row
@@ -311,23 +319,46 @@ def _combine(measurements):
     return best.row
 
 
-def _shared_fields(results, extra=(), *, policy_only=False):
-    """Combine declarations before resolving dependencies across reports."""
-    names = set(extra)
-    for result in results:
-        declared = (
-            result.policy_added_conditions
-            if policy_only
-            else result.additional_conditions
-        )
-        if declared:
-            names.update(result.tested._additional_fields(declared))
-
+def _comparison_fields(results, names):
     # One source may identify an approval while another reports the grant.
     if names:
         for result in results:
             names.update(result.tested._comparison_fields(names))
     return names
+
+
+def _shared_fields(results, extra=()):
+    """Combine declarations before resolving dependencies across reports."""
+    names = set(extra)
+    for result in results:
+        if result.additional_conditions:
+            names.update(result.tested._additional_fields(result.additional_conditions))
+    return _comparison_fields(results, names)
+
+
+def _policy_fields(results, extra):
+    """Keep policy checks independent of the fields each study declared."""
+    names = set(extra)
+    for result in results:
+        if result.policy_conditions:
+            names.update(result.tested._additional_fields(result.policy_conditions))
+        elif result.policy_added_conditions:
+            # An older link can establish additions beyond those explained
+            # by the study's own declarations and their companions.
+            study = result.tested._comparison_fields(result._study_requirements())
+            added = result.tested._additional_fields(result.policy_added_conditions)
+            names.update(added - study)
+    return _comparison_fields(results, names)
+
+
+def _common_fields(results, extra):
+    """Separate settings every source compares before applying local checks."""
+    common = set.intersection(*(_shared_fields((result,)) for result in results))
+    return common.union(extra)
+
+
+def _linked_fields(results, extra):
+    return _shared_fields([r for r in results if r.access_rules_url], extra)
 
 
 def _values(result, names):
@@ -336,7 +367,7 @@ def _values(result, names):
 
 @dataclass(frozen=True)
 class _ProgramSettings:
-    program: str
+    program: str | None
     names: tuple[str, ...] = ()
     values: tuple = ()
 
@@ -344,41 +375,46 @@ class _ProgramSettings:
         return _values(result, self.names) == self.values
 
 
-def _partition(groups, *, policy_only=False, linked_only=False):
+def _partition(groups, select=_shared_fields):
     """Separate confirmed settings before sharing further study requirements."""
     refined = defaultdict(list)
     for key, sources in groups.items():
-        evidence = (
-            [r for r in sources if r.access_rules_url] if linked_only else sources
-        )
-        fields = _shared_fields(evidence, key.names, policy_only=policy_only)
-        names = tuple(sorted(fields))
+        names = tuple(sorted(select(sources, key.names)))
         for source in sources:
             settings = _ProgramSettings(key.program, names, _values(source, names))
             refined[settings].append(source)
     return refined
 
 
+def _confirmed_settings(groups):
+    """Apply policy checks before the requirements of individual studies."""
+    policies = _partition(groups, _policy_fields)
+    common = _partition(policies, _common_fields)
+    linked = _partition(common, _linked_fields)
+    return _partition(linked)
+
+
 def _configurations(observations):
-    """Compare each group on the same fields, even across policy links."""
+    """Compare settings even when the product has no program to assign."""
     resolved = _resolve_programs(observations)
     groups = defaultdict(list)
-    extra = defaultdict(set)
-    ordered = []
     for settings, row, result in observations:
         # An unknown program alone cannot establish that two runs match.
         matches = resolved.get(result, frozenset())
-        key = settings, row["program"], matches
-        for match in matches:
-            extra[key].update(match.names)
-        groups[key].append(result)
-        ordered.append((key, row, result))
-    fields = {
-        key: sorted(_shared_fields(group, extra[key])) for key, group in groups.items()
-    }
-    for key, row, result in ordered:
-        names = fields[key]
-        yield (key, _values(result, names)), names.copy(), row, result
+        groups[settings, row["program"], matches].append(result)
+
+    configurations = {}
+    for key, sources in groups.items():
+        _, program, matches = key
+        names = {name for match in matches for name in match.names}
+        initial = _ProgramSettings(program, tuple(sorted(names)))
+        for config, group in _confirmed_settings({initial: sources}).items():
+            for source in group:
+                configurations[source] = key, config
+
+    for _, row, result in observations:
+        key, config = configurations[result]
+        yield (key, config), list(config.names), row, result
 
 
 def _program_evidence(sources, names):
@@ -472,11 +508,7 @@ def _resolve_programs(observations):
     resolved = {}
     for settings, programs in candidates.items():
         reports = pending[settings]
-        # A single program can cover several settings. Older links may
-        # identify the fields without marking which ones the policy added.
-        policies = _partition(programs, policy_only=True)
-        linked = _partition(policies, linked_only=True)
-        confirmed = _partition(linked)
+        confirmed = _confirmed_settings(programs)
         _assign_programs(confirmed, reports)
         # Only confirmed sources can supply fields after incompatible reports
         # have been excluded. Older links also keep their program unknown.
@@ -495,15 +527,15 @@ def _group_measurements(observations):
     groups = defaultdict(list)
     incomplete = set()
     for configuration, names, row, result in _configurations(observations):
-        linkable = not result.additional_conditions or result.tested._supports_link(
-            result._study_requirements()
-        )
+        required = result._study_requirements().union(result.policy_conditions or ())
+        linkable = not required or result.tested._supports_link(required)
         if "reason" in row:
             # A report without a rate applies to the entire configuration.
             if not linkable:
                 incomplete.add(configuration)
             continue
         row["additional_conditions"] = names or None
+        row["policy_conditions"] = None
         row["policy_added_conditions"] = None
         groups[configuration].append((row, linkable))
     for configuration, group in groups.items():

@@ -575,19 +575,30 @@ study's declaration in the source observation for replay, even if
 the policy also requires it. The ranked row already compares retention
 as part of the project settings.
 
-Custom rules can add conditions to a path. When linking a result,
-save the names of these fields and their dependencies in
-`additional_conditions`. Record just the names added by linking in
-`policy_added_conditions`. Subtracting this subset recovers the study's
-own requirements. The values stay in `tested`. For example,
-if a project rule checks workspace approval, compare both that approval
-and the user tier. The tier may be unknown if neither the rule nor
-the study requires it. A reported grant still needs supporting approval.
+Custom rules can add conditions to a path. Preserve the values in
+`tested` and record the following sets of fields on each observation.
 
-Older observations lack `policy_added_conditions`. When replaying a
-linked observation, an unreported companion to a known approval or
-grant can be identified as a comparison field. The origin of reported
-fields is ambiguous, so keep them as study requirements.
+| Field | What it records |
+| --- | --- |
+| `additional_conditions` | The study's declarations, extra policy checks, and their comparison fields. |
+| `policy_conditions` | Checks the policy requires beyond the sign-in path, including any the study also requires. |
+| `policy_added_conditions` | Fields added during linking. Subtract this subset from `additional_conditions` to recover the study's declarations. |
+
+For example, if a project rule checks workspace approval, compare both
+the approval and the user tier. If the study already names the approval,
+only the tier needs adding. If it names both, linking adds neither.
+In both cases the approval remains a policy check. When replaying a
+comparison, require evidence for the policy and the study. A companion
+field such as the user tier may be unknown if neither requires it.
+A reported grant still needs supporting approval.
+
+Older observations can lack `policy_conditions`. Use recorded additions
+that the study's declarations and their dependencies cannot explain
+to identify settings for comparison. The record cannot establish every
+check the policy and study shared. If `policy_added_conditions` is also
+absent, an unreported companion to a known approval or grant can still
+be identified as a comparison field. Keep reported fields as study
+requirements when their origin is ambiguous.
 
 Different programs define separate configurations even when the same
 policy URL covers both. For an unlinked report without a program,
@@ -597,13 +608,15 @@ program's sources, and their dependencies. For example, if only one
 program checks individual approval, that check cannot split two
 measurements of a different program.
 
-Within each program, separate the settings established by the policy
-before sharing study requirements. First group the sources by the
-values of the fields added by linking. Within each group, compare
-the fields declared by the linked sources, including older links
-that do not record which fields the policy added. Then do the same
-for all sources that name the program. Each step keeps the distinctions
-established by the previous one.
+Separate configurations even when the product has no program. First
+group by the policy checks and their dependencies. Within each group,
+compare settings that every source identifies, then settings identified
+by linked sources, and finally those identified by any remaining source.
+Each step keeps the distinctions established by the previous one.
+For example, if every study compares workspace approval, separate
+Blue and Red runs before applying a requirement unique to a Red study.
+Use the same procedure to identify each named program's configurations
+before matching unnamed reports.
 
 Compare an unnamed report with those confirmed settings. Then include
 the fields from all reports that could still join that configuration.

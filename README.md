@@ -458,10 +458,12 @@ the same run.
 
 If several programs match, the leaderboard leaves `program` unset.
 It combines unnamed reports only when the same programs match and
-the reports agree on the relevant settings. For example, if both
-programs check workspace approval, a study in a Red workspace cannot
-add an individual approval requirement to runs in a Blue workspace.
-This holds even when the study omits its rate.
+the reports agree on the relevant settings. The leaderboard also
+checks settings for products such as Codex that have no program.
+For example, when a project rule checks workspace approval, a study
+in a Red workspace cannot add an individual approval requirement
+to runs in a Blue workspace. This holds even when the study omits
+its rate.
 
 For a custom access tier, pass the dated policy in `rules=` and use
 the same tier name in the rule and the study. For example, a custom
@@ -484,9 +486,11 @@ separate rows even if both recorded three refusals in ten attempts.
 The bundled project rules ignore individual approval. If a custom
 rule checks another condition, such as retention for a workspace,
 `access.link_result` records its name in `result.additional_conditions`.
-The subset `result.policy_added_conditions` identifies fields that
-linking added. A field the study already required stays attributed to
-the study even when the policy also requires it.
+The linked observation records the policy's extra checks in
+`result.policy_conditions`, including checks the study already required.
+`result.policy_added_conditions` records only the fields linking added.
+For example, if both the study and the policy require retention,
+`retention` appears in the first list and stays out of the second.
 The leaderboard then compares retention across all otherwise matching
 measurements. If a project rule also checks workspace approval, the
 leaderboard compares both that approval and the user tier. This keeps

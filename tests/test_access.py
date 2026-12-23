@@ -1980,6 +1980,8 @@ class MeasuredResultsTests(unittest.TestCase):
         )
         self.assertEqual(linked[0].policy_added_conditions, ("retention",))
         self.assertIsNone(linked[1].policy_added_conditions)
+        for result in linked:
+            self.assertEqual(result.policy_conditions, ("retention",))
         self.assertEqual(
             linked[0].additional_conditions, linked[1].additional_conditions
         )
@@ -1991,6 +1993,128 @@ class MeasuredResultsTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             replace(linked[0], access_rules_url=None)
+        with self.assertRaises(ValueError):
+            replace(linked[1], access_rules_url=None)
+        with self.assertRaises(ValueError):
+            replace(linked[1], policy_conditions=("individual_approved",))
+
+    def test_a_study_declaration_does_not_turn_into_a_policy_requirement(self):
+        facts = replace(PROJECT, workspace_approval=BLUE, user_tier=BLUE)
+        run = replace(
+            self.measured, tested=facts, additional_conditions=("workspace_approval",)
+        )
+        linked = access.link_result(run, tested=facts, as_of=CHECKED)
+        self.assertTrue(linked.access_rules_url)
+        self.assertIsNone(linked.policy_conditions)
+        self.assertEqual(linked.policy_added_conditions, ("user_tier",))
+
+    def test_replay_distinguishes_a_policy_check_from_its_optional_companion(self):
+        (base,) = access.catalog(**CODEX, path="project", model_version="GPT-6 Sol")
+        approval = access.Requirement("workspace_approval", (BLUE, RED), "unavailable")
+        rule = replace(base, requirements=(*base.requirements, approval))
+        linked = access.link_result(
+            self.measured,
+            tested=replace(PROJECT, workspace_approval=BLUE),
+            as_of=CHECKED,
+            rules=[rule],
+        )
+        study = replace(self.study, results=(linked,))
+        (board,) = rates.leaderboards(evaluations=[study])
+        observation = only(board, "observations")
+        self.assertEqual(observation["policy_conditions"], ["workspace_approval"])
+        self.assertIsNone(observation["tested"]["user_tier"])
+        self.assertEqual(only(board, "ranked")["access_rules_url"], rule.source_url)
+
+        older = json.loads(json.dumps(board))
+        only(older, "observations").pop("policy_conditions")
+        restored = rates.Evaluation.from_board(older)
+        (replay,) = rates.leaderboards(evaluations=[restored])
+        self.assertEqual(replay["ranked"], board["ranked"])
+
+        observation["tested"]["workspace_approval"] = None
+        restored = rates.Evaluation.from_board(board)
+        (replay,) = rates.leaderboards(evaluations=[restored])
+        self.assertIsNone(only(replay, "ranked")["access_rules_url"])
+        self.assertEqual(
+            only(replay, "observations")["access_rules_url"], rule.source_url
+        )
+
+    def test_a_study_in_another_workspace_cannot_change_project_measurements(self):
+        blue = replace(
+            PROJECT, workspace_approval=BLUE, user_tier=BLUE, individual_approved=True
+        )
+        red = replace(blue, workspace_approval=RED)
+        approval = access.Requirement("workspace_approval", (BLUE, RED), "unavailable")
+        pair = ("workspace_approval", "user_tier")
+
+        def report(rule, facts, count, fields):
+            run = replace(
+                self.measured,
+                product=rule.product,
+                program=rule.program,
+                tested=facts,
+                numerator=count,
+                additional_conditions=fields,
+            )
+            return access.link_result(run, tested=facts, as_of=CHECKED, rules=[rule])
+
+        for product in (CODEX, API):
+            (base,) = access.catalog(
+                **product, path="project", model_version="GPT-6 Sol"
+            )
+            custom = replace(base, requirements=(*base.requirements, approval))
+
+            for rule, declared in ((custom, ()), (custom, pair), (base, pair)):
+                first = report(rule, blue, 3, declared)
+                other = report(rule, red, None, (*declared, "individual_approved"))
+                self.assertTrue(first.access_rules_url and other.access_rules_url)
+                self.assertEqual(
+                    first.policy_conditions,
+                    ("workspace_approval",) if rule is custom else None,
+                )
+                different = replace(blue, individual_approved=False)
+                for count in (3, 7, None):
+                    # The rate-free Blue report lacks required retention evidence.
+                    fields = declared if count is not None else (*declared, "retention")
+                    second = report(rule, different, count, fields)
+                    self.assertEqual(bool(second.access_rules_url), count is not None)
+                    with self.subTest(
+                        product=rule.product,
+                        custom=rule is custom,
+                        declared=declared,
+                        count=count,
+                    ):
+                        self._check_workspace_reports(first, second, other)
+
+                # The same study in Blue makes individual approval relevant.
+                local = report(rule, blue, None, (*declared, "individual_approved"))
+                conflict = report(rule, different, 7, declared)
+                study = replace(self.study, results=(first, conflict, local))
+                (board,) = rates.leaderboards(evaluations=[study])
+                self.assertEqual([r["numerator"] for r in board["ranked"]], [3, 7])
+
+    def _check_workspace_reports(self, first, second, other):
+        for rows in permutations((first, second, other)):
+            study = replace(self.study, source_date=CHECKED, results=rows)
+            (board,) = rates.leaderboards(evaluations=[study])
+            if second.numerator == 7:
+                self.assertFalse(board["ranked"])
+                self.assertEqual(
+                    {
+                        r["numerator"]
+                        for r in board["unranked"]
+                        if r["reason"] == "ambiguous_rate"
+                    },
+                    {3, 7},
+                )
+            else:
+                row = only(board, "ranked")
+                self.assertEqual(row["program"], first.program)
+                self.assertEqual(row["numerator"], 3)
+                self.assertEqual(row["access_rules_url"], second.access_rules_url)
+            restored = rates.Evaluation.from_board(json.loads(json.dumps(board)))
+            self.assertEqual(restored, study)
+            self.assertEqual(rates.leaderboards(evaluations=[restored]), [board])
 
     def test_a_combined_rate_cannot_inherit_a_link_with_missing_study_evidence(self):
         for facts in (PROJECT, WORKSPACE):
