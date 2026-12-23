@@ -2050,6 +2050,12 @@ class MeasuredResultsTests(unittest.TestCase):
         restored = rates.Evaluation.from_board(older)
         (replay,) = rates.leaderboards(evaluations=[restored])
         self.assertEqual(replay["ranked"], board["ranked"])
+        # The older link can omit the companion, but cannot support the
+        # policy when both the grant and its approval are unknown.
+        only(older, "observations")["tested"]["workspace_approval"] = None
+        restored = rates.Evaluation.from_board(older)
+        (replay,) = rates.leaderboards(evaluations=[restored])
+        self.assertIsNone(only(replay, "ranked")["access_rules_url"])
 
         observation["tested"]["workspace_approval"] = None
         restored = rates.Evaluation.from_board(board)
@@ -2678,6 +2684,106 @@ class MeasuredResultsTests(unittest.TestCase):
         (replay,) = rates.leaderboards(evaluations=[restored])
         self.assertEqual(replay["observations"], saved["observations"])
         self.assertEqual(replay["ranked"], board["ranked"])
+
+    def _board_with_older_link(self, linked, *other):
+        """Save the format that recorded policy additions but not the checks."""
+        study = replace(self.study, source_date=CHECKED, results=(linked, *other))
+        (board,) = rates.leaderboards(evaluations=[study])
+        saved = json.loads(json.dumps(board))
+        for key in ("policy_rules", "policy_conditions", "policy_added_program"):
+            del saved["observations"][0][key]
+        return saved
+
+    def test_older_links_require_evidence_for_recorded_policy_additions(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        for field, value in (("retention", "standard"), ("individual_approved", True)):
+            extra = access.Requirement(field, (value,), "unavailable")
+            rule = replace(base, requirements=(*base.requirements, extra))
+            facts = replace(WORKSPACE, **{field: value})
+            linked = access.link_result(
+                self.measured, tested=facts, as_of=CHECKED, rules=[rule]
+            )
+            self.assertEqual(linked.policy_added_conditions, (field,))
+            saved = self._board_with_older_link(linked)
+            source = only(saved, "observations")
+            for actual, available in ((value, True), (None, True), (value, False)):
+                source["tested"][field] = actual
+                source["tested"]["model_access"] = available
+                restored = rates.Evaluation.from_board(saved)
+                (replay,) = rates.leaderboards(evaluations=[restored])
+                row = only(replay, "ranked")
+                supported = available and actual is not None
+                self.assertEqual(
+                    row["access_rules_url"], rule.source_url if supported else None
+                )
+                self.assertEqual(
+                    row["additional_conditions"], [field] if supported else None
+                )
+                self.assertEqual(
+                    only(replay, "observations")["access_rules_url"], rule.source_url
+                )
+
+    def test_an_older_link_without_its_required_fact_cannot_assign_a_program(self):
+        (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
+        check = access.Requirement("individual_approved", (True,), "unavailable")
+        rule = replace(base, requirements=(*base.requirements, check))
+        run = replace(self.measured, product=base.product)
+        linked = access.link_result(
+            run,
+            tested=replace(PROJECT, individual_approved=True),
+            as_of=CHECKED,
+            rules=[rule],
+        )
+        other = replace(run, tested=PROJECT, numerator=7)
+        saved = self._board_with_older_link(linked, other)
+        saved["observations"][0]["tested"]["individual_approved"] = None
+        restored = rates.Evaluation.from_board(saved)
+        (replay,) = rates.leaderboards(evaluations=[restored])
+        self.assertEqual(
+            [(r["program"], r["access_rules_url"]) for r in replay["ranked"]],
+            [(base.program, None), (None, None)],
+        )
+
+    def test_replay_rebuilds_project_checks_on_a_report_without_a_rate(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        approval = access.Requirement(
+            "organization_approval", (BLUE, RED), "unavailable"
+        )
+        rule = replace(base, requirements=(*base.requirements, approval))
+        standard = replace(
+            WORKSPACE,
+            organization_approval=BLUE,
+            named_project=True,
+            project_tier="Standard",
+        )
+        blue = replace(standard, project_tier=BLUE)
+        missing = replace(self.measured, numerator=None)
+        for original, corrected in permutations((standard, blue)):
+            prior = access.link_result(
+                missing, tested=original, as_of=CHECKED, rules=[rule]
+            )
+            fresh = access.link_result(
+                missing, tested=corrected, as_of=CHECKED, rules=[rule]
+            )
+            self.assertNotEqual(
+                prior.additional_conditions, fresh.additional_conditions
+            )
+            other = replace(self.measured, tested=corrected)
+            for rows in permutations((prior, other)):
+                study = replace(self.study, source_date=CHECKED, results=rows)
+                (board,) = rates.leaderboards(evaluations=[study])
+                saved = json.loads(json.dumps(board))
+                source = saved["observations"][rows.index(prior)]
+                source["tested"]["project_tier"] = corrected.project_tier
+                restored = rates.Evaluation.from_board(saved)
+                (replay,) = rates.leaderboards(evaluations=[restored])
+                expected = replace(
+                    study, results=tuple(fresh if r is prior else r for r in rows)
+                )
+                (control,) = rates.leaderboards(evaluations=[expected])
+                self.assertEqual(replay["ranked"], control["ranked"])
+                self.assertEqual(replay["unranked"], control["unranked"])
+                self.assertEqual(replay["observations"], saved["observations"])
 
     def test_older_links_can_include_an_unknown_field_for_comparison(self):
         facts = replace(PROJECT, workspace_approval=BLUE)

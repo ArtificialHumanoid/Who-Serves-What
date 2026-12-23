@@ -142,24 +142,48 @@ class Result:
         if self.policy_conditions:
             required.update(self.policy_conditions)
             return access._supports_measurement(self, self.tested, required)
+        if self.policy_added_conditions:
+            # Older observations recorded additions without identifying the
+            # policy checks. Only a companion of a known field can be absent.
+            added = set(self.policy_added_conditions)
+            required.update(
+                name for name in added if getattr(self.tested, name) is not None
+            )
+            if (
+                self.tested.model_access is False
+                or not added <= self.tested._comparison_fields(required)
+            ):
+                return False
         return not required or self.tested._supports_link(required)
 
     def _has_link(self):
         return bool(self.access_rules_url) and self._linkable()
 
     def _for_comparison(self):
-        """Recover the study's own report when its policy link fails."""
-        if not self.access_rules_url or self._linkable():
+        """Recompute policy additions for display without changing the observation."""
+        if not self.access_rules_url:
+            return self
+        study = self._study_requirements()
+        if not self._linkable():
+            return replace(
+                self,
+                program=None if self.policy_added_program else self.program,
+                additional_conditions=tuple(study),
+                policy_added_program=None,
+                policy_conditions=None,
+                policy_added_conditions=None,
+                policy_rules=None,
+                access_rules_url=None,
+            )
+        if not self.policy_conditions:
+            return self
+        added = self.tested._policy_additions(study, self.policy_conditions)
+        if added == set(self.policy_added_conditions or ()):
             return self
         return replace(
             self,
-            program=None if self.policy_added_program else self.program,
-            additional_conditions=tuple(self._study_requirements()),
-            policy_added_program=None,
-            policy_conditions=None,
-            policy_added_conditions=None,
-            policy_rules=None,
-            access_rules_url=None,
+            additional_conditions=tuple(study | added),
+            policy_added_conditions=tuple(added),
         )
 
     def _row(self):
@@ -500,6 +524,8 @@ def _configurations(observations):
 def _program_matches(pending, candidates, choices=None):
     """Test each report within the configuration it would join."""
     matches = {result: (set(), set()) for result in pending}
+    if not matches:
+        return matches
     options = choices or {}
     for candidate, sources in candidates.items():
         additions = [r for r, keys in options.items() if candidate in keys]
@@ -573,11 +599,20 @@ def _infer_programs(programs, choices):
 
 def _assign_programs(programs, reports):
     """Commit assignments only while each has a unique link in its final group."""
-    # Only declarations can change another report's matches. Leave reports
-    # that add no fields until the final configurations are known.
-    choices = {
-        r: set(programs) for r in reports if not r._has_link() and _study_fields(r)
-    }
+    # A declaration can add a field to one program while repeating a policy
+    # check in another. Only the former can change another report's matches.
+    choices = defaultdict(set)
+    deferred = defaultdict(set)
+    for result in reports:
+        if result._has_link():
+            continue
+        fields = _study_fields(result)
+        for key in programs:
+            if key.matches(result):
+                if fields.issubset(key.names):
+                    deferred[result].add(key)
+                else:
+                    choices[result].add(key)
     while True:
         assigned = _infer_programs(programs, choices)
         checked = _program_matches(assigned, programs, assigned)
@@ -590,6 +625,15 @@ def _assign_programs(programs, reports):
             choices[result] -= assigned[result]
             if not choices[result]:
                 del choices[result]
+
+    # Test the remaining reports against all programs, including competitors
+    # where the report's own declarations would change the grouping.
+    pending = (r for r in deferred if r not in assigned)
+    for result, (matches, linked) in _program_matches(
+        pending, programs, assigned
+    ).items():
+        if len(matches) == 1 and linked & deferred[result]:
+            assigned[result] = linked
 
     for result, (settings,) in assigned.items():
         reports[result]["program"] = settings.program
@@ -604,13 +648,16 @@ def _resolve_programs(observations):
         if result.tested is None:
             continue
         if result.program:
-            candidates[settings][_ProgramSettings(result.program)].append(result)
+            candidates[settings][result.program].append(result)
         else:
             pending[settings][result] = row
 
     resolved = {}
-    for settings, programs in candidates.items():
+    for settings, named in candidates.items():
         reports = pending[settings]
+        programs = {}
+        for program, sources in named.items():
+            programs.update(_partition(program, sources, _policy_fields(sources)))
         _assign_programs(programs, reports)
         # Only confirmed sources can supply fields after incompatible reports
         # have been excluded. Older links also keep their program unknown.
@@ -619,15 +666,7 @@ def _resolve_programs(observations):
             for source in sources:
                 resolved[source] = frozenset((key,))
         unnamed = (result for result, row in reports.items() if row["program"] is None)
-        for result, (matches, linked) in _program_matches(unnamed, final).items():
-            if (
-                len(matches) == 1
-                and linked
-                and not result._has_link()
-                and not _study_fields(result)
-            ):
-                (key,) = matches
-                reports[result]["program"] = key.program
+        for result, (matches, _) in _program_matches(unnamed, final).items():
             resolved[result] = frozenset(matches)
     return resolved
 

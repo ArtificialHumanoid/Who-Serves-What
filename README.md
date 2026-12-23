@@ -467,8 +467,12 @@ the reports agree on the relevant settings. If a study explicitly
 names a program, that statement can make another study's choice
 ambiguous even without a link. An inferred name cannot supply that
 independent evidence. The leaderboard sets aside incompatible reports
-before matching studies that add no comparison fields. It rechecks
-each assignment against the final groups. For example, a later
+before matching studies that add no comparison fields to a program.
+For example, repeating a policy's retention requirement leaves that
+program's grouping unchanged. The same declaration can rule out another
+program that leaves retention optional.
+
+The leaderboard rechecks each assignment against the final groups. A later
 retention check can separate a measurement from the only link
 supporting its program.
 
@@ -529,6 +533,10 @@ For ranking, replay withdraws a name supplied only by that policy.
 A name reported by the study stays in effect. Older records without
 a program origin retain the recorded name. Without saved rules,
 replay can perform only the checks the recorded fields establish.
+For example, if an older link added retention to the comparison,
+the link still requires a known retention setting. When a grant
+changes, replay uses the recorded checks to update the displayed
+requirements, including on rows with a missing rate.
 
 ## Find hosts for your adapter
 

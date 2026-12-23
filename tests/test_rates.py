@@ -1582,6 +1582,82 @@ class RateTests(unittest.TestCase):
                 )
                 self.assertFalse(board["unranked"])
 
+    def test_repeating_a_policy_field_cannot_change_a_program_match(self):
+        facts = access.Conditions(
+            path="workspace",
+            model_access=True,
+            retention="standard",
+            individual_approved=False,
+            organization_approval="Daybreak Blue",
+        )
+        retention = ("retention",)
+        linked = replace(
+            STANDARD,
+            tested=facts,
+            program="first",
+            additional_conditions=retention,
+            policy_conditions=retention,
+            policy_added_conditions=retention,
+        )
+        # Either declaration fits alone. Together they exclude both reports.
+        personal = replace(
+            STANDARD,
+            access_rules_url=None,
+            tested=replace(facts, organization_approval="Daybreak Red"),
+            additional_conditions=("individual_approved",),
+            numerator=None,
+        )
+        organization = replace(
+            personal,
+            tested=replace(facts, individual_approved=True),
+            additional_conditions=("organization_approval",),
+        )
+        control = replace(STANDARD, settings="Other", numerator=1)
+        repeated = replace(
+            personal,
+            tested=replace(personal.tested, individual_approved=True),
+            numerator=linked.numerator,
+            additional_conditions=retention,
+        )
+        for count in (linked.numerator, 7):
+            report = replace(repeated, numerator=count)
+            for rows in permutations((linked, personal, organization, report)):
+                (board,) = boards(*rows, control)
+                (bare,) = boards(
+                    *(
+                        replace(r, additional_conditions=None) if r is report else r
+                        for r in rows
+                    ),
+                    control,
+                )
+                self.assertEqual(board["ranked"], bare["ranked"])
+                self.assertEqual(board["unranked"], bare["unranked"])
+                expected = 2 if count == linked.numerator else 1
+                self.assertEqual(board["ranked"][-1]["position"], expected)
+                self.assertEqual(
+                    [
+                        r["program"]
+                        for r in board["unranked"]
+                        if r["reason"] == "missing_rate"
+                    ],
+                    [None, None],
+                )
+
+        # The same declaration can rule out a different program whose
+        # policy leaves retention optional. Without it the match is ambiguous.
+        second = replace(
+            STANDARD,
+            program="second",
+            tested=replace(facts, retention="zdr_validated"),
+            numerator=2,
+        )
+        for report, expected in (
+            (repeated, ["first", "second"]),
+            (replace(repeated, additional_conditions=None), ["first", None, "second"]),
+        ):
+            (board,) = boards(linked, second, personal, organization, report)
+            self.assertEqual([row["program"] for row in board["ranked"]], expected)
+
     def test_programs_remain_distinct_without_matching_policy_evidence(self):
         facts = access.Conditions(path="project", model_access=True)
         bare = replace(STANDARD, tested=facts, access_rules_url=None)

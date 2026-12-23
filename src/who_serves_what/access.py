@@ -131,6 +131,11 @@ class Conditions:
             fields.update(c.condition for c in self._grant_checks(path))
         return fields
 
+    def _policy_additions(self, study, policy):
+        """Identify fields added by linking, using the grant currently reported."""
+        compared = self._comparison_fields(study.union(policy))
+        return self._additional_fields(compared) - study
+
     def _conflicting_grant(self, path):
         authority, field = _GRANTS[path]
         approval = getattr(self, authority)
@@ -768,8 +773,7 @@ def link_result(
     # Record what the policy checks even when the study already requires it.
     # Linking can also add a companion field for a study-only declaration.
     study_fields = result._study_requirements()
-    compared = tested._comparison_fields(policy.union(study_fields))
-    added = tested._additional_fields(compared) - study_fields
+    added = tested._policy_additions(study_fields, policy)
     return replace(
         result,
         program=evidence[0].program,

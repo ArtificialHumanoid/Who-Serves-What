@@ -637,8 +637,15 @@ omit required sign-in fields from
 `policy_conditions` or lack the list entirely. Replay cannot recover
 an unrecorded requirement from a newer policy. Use recorded additions
 that the study's declarations and their dependencies cannot explain
-to identify settings for comparison. The record cannot establish every
-check the policy and study shared. If `policy_added_conditions` is also
+to identify settings for comparison. If linking added retention or
+individual approval, the corresponding fact must be present. A paired
+field can be absent when a reported value explains its inclusion.
+For instance, a known workspace approval can explain a missing user
+tier. If both are unknown, the link lacks supporting evidence and
+cannot supply a program match.
+
+The record cannot establish every check the policy and study shared.
+If `policy_added_conditions` is also
 absent, an unreported companion to a known approval or grant can still
 be identified as a comparison field. Keep reported fields as study
 requirements when their origin is ambiguous.
@@ -665,6 +672,12 @@ For example, suppose Blue and Red studies specify workspace approval
 and only the Red study specifies individual approval. Separate the
 workspaces before comparing individual approval within Red. A report
 declaring neither setting leaves both sets of declarations unchanged.
+
+First divide the sources naming each program by its policy fields,
+including any prerequisites of the reported grants. For each matching
+group, check whether the unnamed report adds fields beyond those
+already fixed by the policy. A report declaring retention can repeat
+one program's policy check and introduce a new check for another.
 
 When an unnamed report adds comparison fields, group it with the
 confirmed sources of each candidate program. Include the report's own
@@ -701,12 +714,12 @@ and start again from the original sources. Each restart removes at
 least one possible pairing. Commit the assignments only when every
 report still has a unique match backed by a link in its final group.
 
-An unlinked report that adds no comparison fields cannot change
-another report's matches. Match it directly against the final groups
-and assign a program only if a single group matches and has a
-supporting link. An older linked observation without a program keeps
-its link and its program stays unknown. Preserve the original
-observations for replay.
+Defer a match that adds no fields to that program until the other
+assignments are settled. Recheck all competing programs, including
+those where the report would introduce a new condition. Accept the
+deferred match only if it is unique and has a supporting link. An
+older linked observation without a program keeps its link and its
+program stays unknown. Preserve the original observations for replay.
 
 After assignment, include any newly confirmed fields and recompute
 the candidate configurations for the remaining unnamed reports.
@@ -725,7 +738,11 @@ declared. Resolve further prerequisites using each run's own grant.
 For example, a workspace run that also reports a Blue or Red project
 grant needs a named project. A Standard grant on another run adds
 no such requirement. Project type always matters for project sign-in
-or when a study explicitly requires it.
+or when a study explicitly requires it. If a saved grant changes,
+recompute the fields supplied by linking from the recorded checks
+and the corrected grant. This also updates the displayed fields on
+a report without a rate. Keep the original field lists in the
+source observation.
 
 If one source requires workspace retention,
 use each observation's retention setting. A source can identify
