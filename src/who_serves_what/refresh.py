@@ -235,7 +235,7 @@ def _validate(snapshot, error):
             and snapshot["revision"] == _revision(snapshot["data"])
             and snapshot == _sealed(snapshot)
         )
-    except (AttributeError, KeyError, TypeError, ValueError):
+    except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
         intact = False
     if not intact:
         raise error("The snapshot is incomplete or fails its revision or checksum")
@@ -307,29 +307,31 @@ def _check(records, captures):
 def _collect(name, options, saved, log):
     """Collect one source, index its records, and check them against the capture."""
     source = _SOURCES[name]
-    with capturing(saved) as captures:
-        try:
-            report = source.collect(**options)
-        except RecursionError:
-            raise CollectionError(
-                "The source sent a document nested too deeply"
-            ) from None
-        finally:
-            log.extend(captures)
-    pages = [capture for capture in captures if "error" not in capture]
-    records, meta, review = source.records(report, pages)
     try:
-        # Whatever is accepted has to survive storage as UTF-8.
-        _canonical([records, meta, review]).encode("utf-8")
-    except ValueError:
-        raise CollectionError("The source sent text that cannot be stored") from None
-    found = {}
-    for record in records:
-        key = tuple(record["key"])
-        if key in found:
-            raise CollectionError(f"Duplicate identity {record['key']}")
-        found[key] = record
-    _check(records, pages)
+        with capturing(saved) as captures:
+            try:
+                report = source.collect(**options)
+            finally:
+                log.extend(captures)
+        pages = [capture for capture in captures if "error" not in capture]
+        records, meta, review = source.records(report, pages)
+        try:
+            # Whatever is accepted has to survive storage as UTF-8.
+            _canonical([records, meta, review]).encode("utf-8")
+        except ValueError:
+            raise CollectionError(
+                "The source sent text that cannot be stored"
+            ) from None
+        found = {}
+        for record in records:
+            key = tuple(record["key"])
+            if key in found:
+                raise CollectionError(f"Duplicate identity {record['key']}")
+            found[key] = record
+        _check(records, pages)
+    except RecursionError:
+        # How deep a parser goes depends on the interpreter and its stack.
+        raise CollectionError("The source sent a document nested too deeply") from None
     return found, meta, review
 
 

@@ -852,17 +852,39 @@ class HostRefreshTests(unittest.TestCase):
         )
 
     def test_a_response_nested_too_deeply_fails_its_source(self):
+        deep = "The source sent a document nested too deeply"
         saved = [*pages(), {"url": fw.API, "text": "[" * 100000}]
-        result = self.run_hosts(
-            saved=saved, sources={"coreweave": None, "fireworks": {"api_key": "key"}}
-        )
+        sources = {"coreweave": None, "fireworks": {"api_key": "key"}}
+        result = self.run_hosts(saved=saved, sources=sources)
         self.assertEqual(
             statuses(result), {"coreweave": "updated", "fireworks": "failed"}
         )
-        self.assertEqual(
+        # Whether the parser gives up on the depth or reaches the end of the
+        # text depends on the interpreter and the size of its stack.
+        self.assertIn(
             result["report"]["sources"]["fireworks"]["error"],
-            "The source sent a document nested too deeply",
+            (deep, "Invalid JSON from Fireworks List Models"),
         )
+
+        def exhausted(**options):
+            raise RecursionError
+
+        honest = refresh._SOURCES["fireworks"]
+        altered = {"fireworks": honest._replace(collect=exhausted)}
+        with patch.dict(refresh._SOURCES, altered):
+            result = self.run_hosts(saved=saved, sources=sources)
+        self.assertEqual(
+            statuses(result), {"coreweave": "updated", "fireworks": "failed"}
+        )
+        self.assertEqual(result["report"]["sources"]["fireworks"]["error"], deep)
+        # The evidence check reads the response again and can run out as well.
+        with patch.object(refresh, "_found", side_effect=RecursionError):
+            result = self.run_hosts()
+        self.assertEqual(
+            statuses(result), {"coreweave": "failed", "fireworks": "failed"}
+        )
+        self.assertEqual(result["report"]["sources"]["coreweave"]["error"], deep)
+        self.assertEqual(result["snapshot"]["data"], {})
 
     def test_an_unexpected_error_ends_the_run_and_accepts_nothing(self):
         def defective():
@@ -1053,11 +1075,31 @@ class PublicationTests(unittest.TestCase):
                 {k: v for k, v in json.loads(original).items() if k != "health"}
             ),
             json.dumps([1, 2]),
+            "[" * 100000,
+            "[" * 100000 + "]" * 100000,
             "<html>Not found</html>",
         ]:
             with self.subTest(body=body[:40]), self.assertRaises(CollectionError):
                 self.body = body
                 refresh.published(revision=revision)
+
+    def test_a_copy_too_deep_to_check_is_refused_like_any_damaged_copy(self):
+        document = json.loads(self.body)
+        self.assertNotIn("note", document)
+        marked = json.dumps({**document, "note": 0})
+        # A copy can be shallow enough to parse and still too deep to hash.
+        # Where that happens depends on the interpreter and its stack.
+        for depth in range(900, 1000):
+            with self.subTest(depth=depth), self.assertRaises(CollectionError):
+                nested = "[" * depth + "]" * depth
+                self.body = marked.replace('"note": 0', f'"note": {nested}')
+                refresh.published()
+        self.body = json.dumps(document)
+        with patch.object(refresh, "_revision", side_effect=RecursionError):
+            with self.assertRaises(CollectionError):
+                refresh.published()
+            with self.assertRaises(ValueError):
+                refresh.run(self.snapshot, replay=[], now=DAY[1])
 
     def test_a_copy_with_the_same_data_and_an_earlier_state_fails_its_checksum(self):
         later = refresh.run(self.snapshot, replay=pages(), now=DAY[1])["snapshot"]
