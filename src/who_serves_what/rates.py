@@ -332,27 +332,58 @@ def _configurations(observations):
         yield (key, values), names, row, result
 
 
-def _by_program(observations):
-    """Match unlinked reports to a program only when the tested settings agree."""
-    programs = defaultdict(set)
-    linked = {}
-    comparable = list(_configurations(observations))
-    for config, _, _, result in comparable:
-        if result.program and result.tested is not None:
-            programs[config].add(result.program)
-            if result.access_rules_url:
-                linked[config] = result.program
+def _matching_program(observation, candidates):
+    """Require one matching program and a link for the matching settings."""
+    matches = set()
+    linked = None
+    for program, reports in candidates.items():
+        # Compare the study's fields with this program's fields and dependencies.
+        # A different program cannot add a condition to this comparison.
+        comparisons = _configurations([observation, *reports])
+        target, *_ = next(comparisons)
+        for config, _, _, source in comparisons:
+            if config == target:
+                matches.add(program)
+                if len(matches) > 1:
+                    return None
+                if source.access_rules_url:
+                    linked = program
+                    break
+    return linked
 
-    # Never let a missing program join two programs or relabel an older link.
+
+def _by_program(observations):
+    """Use only explicitly named programs as evidence, in either source order."""
+    candidates = defaultdict(dict)
+    for observation in observations:
+        settings, _, result = observation
+        if result.program and result.tested is not None:
+            candidates[settings].setdefault(result.program, []).append(observation)
+
+    proposed = []
+    matches = {}
+    for observation in observations:
+        settings, row, result = observation
+        program = result.program
+        if program is None and not result.access_rules_url:
+            key = settings, result.tested, result.additional_conditions
+            if key not in matches:
+                matches[key] = _matching_program(observation, candidates[settings])
+            program = matches[key]
+        proposed.append(((settings, program), row, result))
+
+    # Other reports for the proposed program may identify more fields.
+    # Confirm each assignment against an original link on all of them.
+    comparable = list(_configurations(proposed))
+    linked = {
+        config
+        for config, _, _, result in comparable
+        if result.program and result.access_rules_url
+    }
     for config, _, row, result in comparable:
-        if (
-            result.program is None
-            and not result.access_rules_url
-            and config in linked
-            and len(programs[config]) == 1
-        ):
-            row["program"] = linked[config]
-        settings, _ = config
+        (settings, program), _ = config
+        if config in linked:
+            row["program"] = program
         yield (settings, row["program"]), row, result
 
 

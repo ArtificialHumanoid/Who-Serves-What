@@ -725,6 +725,114 @@ class RateTests(unittest.TestCase):
                 by_program["second"]["additional_conditions"], ["individual_approved"]
             )
 
+    def test_another_program_cannot_split_reports_of_the_same_run(self):
+        project = access.Conditions(path="project", model_access=True)
+        first = replace(STANDARD, program="first", tested=project)
+        approved = replace(project, workspace_approval="Daybreak Blue")
+        second = replace(
+            first,
+            program="second",
+            tested=replace(approved, user_tier="Daybreak Blue"),
+            additional_conditions=("workspace_approval",),
+            access_rules_url="https://example.org/second",
+            numerator=8,
+        )
+        # Only the second program compares workspace approval and the user
+        # tier it governs. The first still needs the missing retention evidence.
+        report = replace(
+            first,
+            program=None,
+            access_rules_url=None,
+            tested=replace(approved, user_tier="Standard"),
+            additional_conditions=("retention",),
+        )
+        for count in (first.numerator, None, 3):
+            for rows in permutations((first, second, replace(report, numerator=count))):
+                with self.subTest(count=count, order=[r.program for r in rows]):
+                    (board,) = boards(*rows)
+                    ranked = board["ranked"]
+                    self.assertEqual(ranked[0]["program"], second.program)
+                    self.assertEqual(
+                        ranked[0]["access_rules_url"], second.access_rules_url
+                    )
+                    if count == 3:
+                        self.assertEqual(len(ranked), 1)
+                        self.assertEqual(
+                            {
+                                r["numerator"]: (
+                                    r["program"],
+                                    r["reason"],
+                                    r["access_rules_url"],
+                                )
+                                for r in board["unranked"]
+                            },
+                            {
+                                6: ("first", "ambiguous_rate", first.access_rules_url),
+                                3: ("first", "ambiguous_rate", None),
+                            },
+                        )
+                    else:
+                        self.assertEqual(len(ranked), 2)
+                        self.assertEqual(ranked[1]["program"], first.program)
+                        self.assertIsNone(ranked[1]["access_rules_url"])
+                    restored = Evaluation.from_board(json.loads(json.dumps(board)))
+                    self.assertEqual(restored.results, rows)
+                    self.assertEqual(
+                        rates.leaderboards(evaluations=[restored]), [board]
+                    )
+
+    def test_a_third_program_cannot_resolve_an_ambiguous_match(self):
+        project = access.Conditions(path="project", model_access=True)
+        first = replace(STANDARD, program="first", tested=project)
+        second = replace(
+            first, program="second", tested=replace(project, individual_approved=False)
+        )
+        third = replace(
+            first,
+            program="third",
+            tested=replace(project, individual_approved=True),
+            additional_conditions=("individual_approved",),
+            numerator=None,
+        )
+        report = replace(second, program=None, access_rules_url=None, numerator=9)
+        for rows in permutations((first, second, third, report)):
+            (board,) = boards(*rows)
+            self.assertEqual(
+                [(r["program"], r["reason"]) for r in board["unranked"]],
+                [("third", "missing_rate")],
+            )
+            self.assertEqual(len(board["ranked"]), 3)
+            self.assertIsNone(board["ranked"][0]["program"])
+            self.assertIsNone(board["ranked"][0]["access_rules_url"])
+
+    def test_unnamed_reports_must_match_the_link_on_all_shared_conditions(self):
+        project = access.Conditions(path="project", individual_approved=True)
+        linked = replace(STANDARD, program="first", tested=project)
+        missing = replace(
+            linked,
+            program=None,
+            access_rules_url=None,
+            additional_conditions=("individual_approved",),
+            numerator=None,
+        )
+        other = replace(
+            STANDARD,
+            access_rules_url=None,
+            tested=replace(project, individual_approved=False),
+            numerator=5,
+        )
+        percentage = replace(other, numerator=None, rate="50")
+        for rows in permutations((linked, missing, other, percentage)):
+            (board,) = boards(*rows)
+            matched, separate = board["ranked"]
+            self.assertEqual(matched["access_rules_url"], linked.access_rules_url)
+            self.assertEqual(matched["additional_conditions"], ["individual_approved"])
+            self.assertIsNone(separate["program"])
+            self.assertIsNone(separate["access_rules_url"])
+            self.assertEqual(separate["numerator"], other.numerator)
+            (unranked,) = board["unranked"]
+            self.assertEqual(unranked["program"], linked.program)
+
     def test_programs_remain_distinct_without_matching_policy_evidence(self):
         facts = access.Conditions(path="project", model_access=True)
         bare = replace(STANDARD, tested=facts, access_rules_url=None)

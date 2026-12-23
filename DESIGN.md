@@ -590,13 +590,19 @@ grant can be identified as a comparison field. The origin of reported
 fields is ambiguous, so keep them as study requirements.
 
 Different programs define separate configurations even when the same
-policy URL covers both. For an unlinked report without a program, first
-compare the tested settings, including any additional conditions.
-If the matching reports name a single program and a linked report
-confirms it, group the unlinked report with that program. Otherwise,
-keep it in a separate group. Preserve the original observations for
-replay. An older linked observation without a program keeps its link
-and its program stays unknown.
+policy URL covers both. For an unlinked report without a program,
+compare it with each candidate program separately. Use the tested
+settings, the additional conditions declared by the report and that
+program's sources, and their dependencies. For example, if only one
+program checks individual approval, that check cannot split two
+measurements of a different program.
+
+Assign a program only when exactly one matches and a linked report
+confirms it. If several unnamed reports match the same program, check
+each against the original links again using all the fields they identify.
+Keep ambiguous or unconfirmed reports separate. Preserve the original
+observations for replay. An older linked observation without a program
+keeps its link and its program stays unknown.
 
 For measurements that otherwise describe the same configuration,
 collect the fields across all observations and include their dependencies
