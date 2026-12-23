@@ -7,6 +7,7 @@ import unittest
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import MappingProxyType
 from unittest.mock import patch
 from urllib.error import URLError
 
@@ -36,6 +37,9 @@ HOSTS = {
 KEY = {"artificial_analysis": {"api_key": "test-key"}}
 RAISED = "| `Lab/Base-v2.1` | 16 |"
 NEW = "| New/Model | 48 |"
+HEADER = "| Model ID (for API usage) | Maximum LoRA Rank |\n| - | - |\n"
+# The second row in a section of its own, where the collector does not look.
+MOVED = cw.GUIDE_TEXT.replace(cw.SECOND, f"\n## Preview models\n\n{HEADER}{cw.SECOND}")
 
 
 def pages(changed=None, later=()):
@@ -119,6 +123,15 @@ class HostRefreshTests(unittest.TestCase):
         retrieved = datetime.fromisoformat(first["evidence"][0]["retrieved_at"])
         self.assertEqual(retrieved.tzinfo, timezone.utc)
         self.assertEqual(first["basis"], "documented")
+        # Fireworks names no base for imported adapters on dedicated GPUs. The
+        # collector takes the bases that Fireworks trains.
+        self.assertEqual(
+            {
+                (r["key"][2], r["basis"])
+                for r in snapshot["data"]["fireworks"]["records"]
+            },
+            {("serverless", "documented"), ("dedicated", "inferred")},
+        )
         self.assertEqual(first["verified_fields"], ["base_id", "max_rank"])
         self.assertEqual((first["observed_at"], first["history"]), (DAY[0], []))
         self.assertEqual(second["evidence"][0]["quote"], cw.SECOND)
@@ -155,6 +168,7 @@ class HostRefreshTests(unittest.TestCase):
         delta = snapshot["data"]["fireworks"]["records"][1]
         self.assertEqual(delta["key"][2:], ["dedicated", fw.BASE + "delta"])
         self.assertEqual(delta["evidence"][0]["url"], fw.TRAINING + ".md")
+        self.assertEqual(delta["verified_fields"], ["base_id", "base_name"])
 
     def test_a_snapshot_rebuilds_the_collector_reports(self):
         snapshot = self.first()
@@ -414,6 +428,208 @@ class HostRefreshTests(unittest.TestCase):
             [(DAY[0], DAY[1])],
         )
 
+    def test_an_offer_whose_page_still_names_its_base_waits(self):
+        accepted = self.first()
+        moved = pages({cw.GUIDE: MOVED})
+        held = self.run_hosts(accepted, 1, moved)
+        self.assertEqual(statuses(held)["coreweave"], "held")
+        (item,) = held["report"]["review"]
+        key = ["offering", "CoreWeave", "serverless", "test-org/Next_2B"]
+        self.assertEqual(
+            (item["reason"], item["named"]),
+            ("still_named", [{"key": key, "lines": [cw.SECOND]}]),
+        )
+        self.assertEqual(held["snapshot"]["data"], accepted["data"])
+        (alert,) = held["report"]["alerts"]
+        self.assertEqual(
+            (alert["source"], alert["review"]), ("coreweave", [item["id"]])
+        )
+        approved = self.run_hosts(held["snapshot"], 2, moved, approved=item["id"])
+        self.assertEqual(statuses(approved)["coreweave"], "updated")
+        source = approved["snapshot"]["data"]["coreweave"]
+        self.assertEqual([gone["key"] for gone in source["withdrawn"]], [key])
+
+    def test_any_line_with_its_id_still_names_a_base(self):
+        accepted = self.first()
+        for text in [
+            f"> [accordion] Show preview models\n>\n> {cw.SECOND}",
+            "| [`test-org/Next_2B`](https://example.org/next) | 24 |",
+            "| [Next 2B](https://example.org/test-org/Next_2B.md) | 24 |",
+            "| _test-org/Next_2B_ (preview) | 24 |\n| **test-org/Next_2B** | 24 |",
+            "test-org/Next_2B | 24",
+            "<tr><td>test-org/Next_2B</td><td>24</td></tr>",
+            "* `test-org/Next_2B`, up to rank 24",
+            "Until November, we serve test-org/Next_2B.",
+            '```python\nbase = "test-org/Next_2B"\n```',
+            f"1. ```bash\n   serve\n   ```\n\n{cw.SECOND}",
+        ]:
+            moved = cw.GUIDE_TEXT.replace(cw.SECOND, f"\n## Preview models\n\n{text}")
+            with self.subTest(text=text):
+                held = self.run_hosts(accepted, 1, pages({cw.GUIDE: moved}))
+                (item,) = held["report"]["review"]
+                self.assertEqual(item["reason"], "still_named")
+                (named,) = item["named"]
+                self.assertEqual(
+                    named["lines"],
+                    [row for row in text.splitlines() if "test-org/Next_2B" in row],
+                )
+        for text in [
+            # A longer ID is another base, and a display name alone is no ID.
+            "| test-org/Next_2B-mini | 24 |\n| test-org/Next_2B.1 | 24 |",
+            "| test-org/Next_2B_fp8 | 24 |\n| test-org/Next_2B5 | 24 |",
+            "| my-test-org/Next_2B | 24 |\n| latest-org/Next_2B | 24 |",
+            "Until November, we serve Next 2B.",
+        ]:
+            gone = cw.GUIDE_TEXT.replace(cw.SECOND, f"\n## Preview models\n\n{text}")
+            with self.subTest(text=text):
+                result = self.run_hosts(accepted, 1, pages({cw.GUIDE: gone}))
+                outcome = result["report"]["sources"]["coreweave"]
+                self.assertEqual(
+                    (outcome["status"], outcome["review"]), ("updated", [])
+                )
+                self.assertEqual(keys(outcome["removed"]), ["test-org/Next_2B"])
+
+    def test_a_note_about_another_base_explains_no_absence(self):
+        accepted = self.first()
+        table = f"{HEADER}{cw.FIRST}\n{cw.SECOND}\n"
+        self.assertIn(table, cw.GUIDE_TEXT)
+        noted = (
+            "| Model ID (for API usage) | Maximum LoRA Rank | Notes |\n| - | - | - |\n"
+            "| `Lab/Base-v2.1` | 12 | Replaces test-org/Next_2B |\n"
+        )
+        elsewhere = f"\n## Preview models\n\n{HEADER}{cw.SECOND}\n"
+        for rest, status, lines in [
+            ("", "updated", []),
+            (elsewhere, "held", [cw.SECOND]),
+        ]:
+            guide = cw.GUIDE_TEXT.replace(table, noted + rest)
+            with self.subTest(status=status):
+                result = self.run_hosts(accepted, 1, pages({cw.GUIDE: guide}))
+                outcome = result["report"]["sources"]["coreweave"]
+                self.assertEqual(outcome["status"], status)
+                self.assertEqual(keys(outcome["removed"]), ["test-org/Next_2B"])
+                found = [
+                    text
+                    for item in outcome["review"]
+                    for offer in item["named"]
+                    for text in offer["lines"]
+                ]
+                self.assertEqual(found, lines)
+
+    def test_an_approval_covers_only_the_lines_that_a_maintainer_saw(self):
+        accepted = self.first()
+        held = self.run_hosts(accepted, 1, pages({cw.GUIDE: MOVED}))
+        (item,) = held["report"]["review"]
+        other = MOVED.replace("Next_2B` | 24 |", "Next_2B` | 32 |")
+        changing = pages({cw.GUIDE: MOVED}, [(cw.GUIDE, other)])
+        result = self.run_hosts(held["snapshot"], 2, changing, approved=item["id"])
+        outcome = result["report"]["sources"]["coreweave"]
+        self.assertEqual(outcome["status"], "failed")
+        self.assertIn("A second read still names", outcome["error"])
+        self.assertEqual(result["snapshot"]["data"], accepted["data"])
+
+    def test_a_table_under_a_sub_heading_keeps_the_last_accepted_data(self):
+        accepted = self.first()
+        # A comment in a sample is no heading, and a flag in code opens no sample.
+        sample = "```bash\n# Use the exact model ID\nserve --lora adapter\n```\n"
+        flag = "```--lora``` takes one of these models.\n"
+        # A known row that moves below the sub-heading, and a new one listed there.
+        for row, above in [
+            (cw.SECOND, ""),
+            (NEW, cw.SECOND + "\n"),
+            (NEW, f"{cw.SECOND}\n\n{sample}"),
+            (NEW, f"{cw.SECOND}\n\n{flag}"),
+        ]:
+            split = cw.GUIDE_TEXT.replace(
+                cw.SECOND + "\n", f"{above}\n### More models\n\n{HEADER}{row}\n"
+            )
+            with self.subTest(row=row, above=above):
+                result = self.run_hosts(accepted, 1, pages({cw.GUIDE: split}))
+                outcome = result["report"]["sources"]["coreweave"]
+                self.assertEqual(
+                    (outcome["status"], outcome["error"]),
+                    ("failed", "Expected one Model ID (for API usage) table"),
+                )
+                self.assertEqual(result["snapshot"]["data"], accepted["data"])
+
+    def test_an_offer_that_becomes_unsettled_is_no_longer_offered(self):
+        accepted = self.first()
+        beta = fw.BASE + "beta"
+        row = f"| Beta | `{beta}` | 128 | 2 |"
+        for changed in [
+            {fw.MATRIX: fw.MATRIX_TEXT.replace("| Beta |", "| [Beta](/beta) |")},
+            {fw.GUIDE: fw.GUIDE_TEXT.replace(row, row.replace("Beta", "Beta 2"))},
+            {fw.MATRIX: fw.MATRIX_TEXT.replace("| ✅ |", "| ❌ |")},
+        ]:
+            with self.subTest(changed=changed):
+                result = self.run_hosts(accepted, 1, pages(changed))
+                # The guide still lists the base. Its review record explains why
+                # the offer is gone, so the removal needs no approval.
+                self.assertEqual(statuses(result)["fireworks"], "updated")
+                (gone,) = result["snapshot"]["data"]["fireworks"]["withdrawn"]
+                self.assertEqual(
+                    (gone["key"][2:], gone["withdrawn_at"]),
+                    (["serverless", beta], DAY[1]),
+                )
+                rebuilt = refresh.reports(result["snapshot"])["Fireworks"]
+                self.assertNotIn(("serverless", beta), map(route, rebuilt["offerings"]))
+                self.assertIn(
+                    {
+                        "base_id": beta,
+                        "deployment": "serverless",
+                        "reason": "targets_unconfirmed",
+                    },
+                    rebuilt["review"],
+                )
+
+    def test_a_base_with_another_id_is_one_removal_and_one_addition(self):
+        renamed = cw.GUIDE_TEXT.replace("test-org/Next_2B", "test-org/Next-2B")
+        result = self.run_hosts(self.first(), 1, pages({cw.GUIDE: renamed}))
+        outcome = result["report"]["sources"]["coreweave"]
+        self.assertEqual((outcome["status"], outcome["review"]), ("updated", []))
+        self.assertEqual(keys(outcome["added"]), ["test-org/Next-2B"])
+        self.assertEqual(keys(outcome["removed"]), ["test-org/Next_2B"])
+
+    def test_a_row_that_the_collector_read_and_rejected_is_withdrawn(self):
+        accepted = self.first()
+        delta = f"| Delta | `{fw.BASE}delta` | Yes | LoRA | LoRA |"
+        # Another table of the page may go on naming the base.
+        prices = (
+            f"## Next steps\n| Model | Price |\n| - | - |\n| `{fw.BASE}delta` | $2 |\n"
+        )
+        training = fw.TRAINING_TEXT.replace("## Next steps\n", prices)
+        for modes, end in [("—", ""), ("full-parameter", ""), ("—", " ")]:
+            # The table still names this base, for training without an adapter.
+            other = delta.replace("| Yes | LoRA |", f"| Yes | {modes} |") + end
+            changed = {fw.TRAINING: training.replace(delta, other)}
+            with self.subTest(modes=modes, end=end):
+                result = self.run_hosts(accepted, 1, pages(changed))
+                self.assertEqual(statuses(result)["fireworks"], "updated")
+                source = result["snapshot"]["data"]["fireworks"]
+                self.assertEqual(
+                    [gone["key"][2:] for gone in source["withdrawn"]],
+                    [["dedicated", fw.BASE + "delta"]],
+                )
+
+    def test_a_row_is_looked_for_on_the_pages_of_its_deployment_type(self):
+        accepted = self.first()
+        row = f"| Beta | `{fw.BASE}beta` | 128 | 2 |\n"
+        # The page about training names the base in a table of its own, which
+        # says nothing about serverless adapters.
+        without = {
+            fw.GUIDE: fw.GUIDE_TEXT.replace(row, ""),
+            fw.TRAINING: fw.TRAINING_TEXT + "\n" + row,
+        }
+        result = self.run_hosts(accepted, 1, pages(without))
+        self.assertEqual(statuses(result)["fireworks"], "updated")
+        self.assertEqual(
+            [
+                gone["key"][2:]
+                for gone in result["snapshot"]["data"]["fireworks"]["withdrawn"]
+            ],
+            [["serverless", fw.BASE + "beta"]],
+        )
+
     def test_losing_most_of_a_source_at_once_waits_for_review(self):
         grown = cw.GUIDE_TEXT.replace(cw.SECOND, cw.SECOND + "\n" + NEW)
         accepted = self.run_hosts(saved=pages({cw.GUIDE: grown}))["snapshot"]
@@ -464,6 +680,25 @@ class HostRefreshTests(unittest.TestCase):
             held["snapshot"], 2, pages({cw.GUIDE: other}), approved=item["id"]
         )
         self.assertEqual(statuses(again)["coreweave"], "held")
+
+    def test_losing_more_than_ten_rows_at_once_waits_for_review(self):
+        def guide(count):
+            rows = "\n".join(f"| Test/Model-{n:02} | 16 |" for n in range(count))
+            text = cw.GUIDE_TEXT.replace(f"{cw.FIRST}\n{cw.SECOND}", rows)
+            return pages({cw.GUIDE: text})
+
+        accepted = self.run_hosts(saved=guide(40))["snapshot"]
+        for left, status, reasons in [
+            (30, "updated", []),
+            (29, "held", ["mass_withdrawal"]),
+        ]:
+            with self.subTest(left=left):
+                result = self.run_hosts(accepted, 1, guide(left))
+                outcome = result["report"]["sources"]["coreweave"]
+                self.assertEqual(outcome["status"], status)
+                self.assertEqual(
+                    [item["reason"] for item in outcome["review"]], reasons
+                )
 
     def test_an_approved_change_needs_a_new_approval_when_it_recurs(self):
         grown = cw.GUIDE_TEXT.replace(cw.SECOND, cw.SECOND + "\n" + NEW)
@@ -561,6 +796,26 @@ class HostRefreshTests(unittest.TestCase):
         )
         self.assertEqual(statuses(mistyped)["coreweave"], "held")
         self.assertEqual(mistyped["report"]["unmatched"], [mark + ","])
+
+    def test_an_approval_outlasts_a_second_read_that_fails(self):
+        grown = cw.GUIDE_TEXT.replace(cw.SECOND, cw.SECOND + "\n" + NEW)
+        cut = cw.GUIDE_TEXT.replace(cw.SECOND + "\n", "")
+        accepted = self.run_hosts(saved=pages({cw.GUIDE: grown}))["snapshot"]
+        held = self.run_hosts(accepted, 1, pages({cw.GUIDE: cut}))
+        (item,) = held["report"]["review"]
+        interrupted = [
+            *pages({cw.GUIDE: cut}),
+            {"url": cw.GUIDE + ".md", "error": "Could not read the guide"},
+        ]
+        result = self.run_hosts(held["snapshot"], 2, interrupted, approved=item["id"])
+        state = result["snapshot"]["health"]["coreweave"]
+        self.assertEqual(
+            (state["status"], state["review"], state["approved"]),
+            ("failed", [], [item["id"]]),
+        )
+        self.assertEqual(result["report"]["unmatched"], [])
+        after = self.run_hosts(result["snapshot"], 3, pages({cw.GUIDE: cut}))
+        self.assertEqual(statuses(after)["coreweave"], "updated")
 
     def test_an_approval_names_its_source(self):
         grown = cw.GUIDE_TEXT.replace(cw.SECOND, cw.SECOND + "\n" + NEW)
@@ -681,10 +936,11 @@ class HostRefreshTests(unittest.TestCase):
         raised = cw.GUIDE_TEXT.replace(cw.FIRST, RAISED)
         added = cw.GUIDE_TEXT.replace(cw.SECOND, cw.SECOND + "\n" + NEW)
         for first_read, second_read, error in [
-            (partial, cw.GUIDE_TEXT, "A second read still lists"),
+            (partial, cw.GUIDE_TEXT, "A second read still names"),
             (raised, cw.GUIDE_TEXT, "A second read did not confirm"),
             (added, cw.GUIDE_TEXT, "A second read did not confirm"),
             (raised, partial, "A second read did not confirm"),
+            (partial, MOVED, "A second read still names"),
         ]:
             with self.subTest(error=error, first_read=first_read):
                 saved = pages({cw.GUIDE: first_read}, [(cw.GUIDE, second_read)])
@@ -715,9 +971,9 @@ class HostRefreshTests(unittest.TestCase):
 
         def altered(change):
             def records(report, captures):
-                found, meta, review = honest.records(report, captures)
+                found, *rest = honest.records(report, captures)
                 change(found)
-                return found, meta, review
+                return found, *rest
 
             return {"coreweave": honest._replace(records=records)}
 
@@ -774,6 +1030,37 @@ class HostRefreshTests(unittest.TestCase):
             "- coreweave: stale, failed. Last confirmed never, 1 unconfirmed runs.",
             refresh.summary(first["report"]),
         )
+
+    def test_an_offer_cites_its_rows_in_an_accordion_and_none_in_a_sample(self):
+        sample = f"```md\n{cw.FIRST}\n```\n\n> [accordion] Limits\n> {cw.FIRST}\n"
+        guide = cw.GUIDE_TEXT.replace(
+            "## Pricing\n", f"## Notes\n{sample}\n## Pricing\n"
+        )
+        snapshot = self.run_hosts(saved=pages({cw.GUIDE: guide}))["snapshot"]
+        offer = snapshot["data"]["coreweave"]["records"][0]
+        self.assertEqual(
+            [
+                (entry["location"]["line"], entry["quote"])
+                for entry in offer["evidence"]
+            ],
+            [(line(guide, row), row) for row in (cw.FIRST, f"> {cw.FIRST}")],
+        )
+
+    def test_a_row_of_another_page_is_no_evidence(self):
+        honest = refresh._SOURCES["fireworks"]
+
+        def misplaced(**options):
+            report = honest.collect(**options)
+            (beta,) = [o for o in report["offerings"] if o["base_name"] == "Beta"]
+            report["offerings"].append({**beta, "deployment": "dedicated"})
+            return report
+
+        # Only the guide to serverless bases names Beta.
+        altered = {"fireworks": honest._replace(collect=misplaced)}
+        with patch.dict(refresh._SOURCES, altered):
+            outcome = self.run_hosts()["report"]["sources"]["fireworks"]
+        self.assertEqual(outcome["status"], "failed")
+        self.assertIn("does not state base_id of", outcome["error"])
 
     def test_invalid_requests_are_rejected_before_any_source_is_read(self):
         accepted = self.first()
@@ -913,6 +1200,30 @@ class HostRefreshTests(unittest.TestCase):
                     ("failed", "Invalid or duplicate Model ID (for API usage) row"),
                 )
 
+    def test_every_line_ending_gives_the_same_offers(self):
+        def offers(result):
+            found = refresh.reports(result["snapshot"])
+            return {host: report["offerings"] for host, report in found.items()}
+
+        expected = offers(self.run_hosts())
+        rule = "import it as a PEFT folder. The rank must be between 4 and 64."
+        self.assertIn(rule, fw.GUIDE_TEXT)
+        # This range is for adapters trained on Fireworks, on a line of its own.
+        other = fw.GUIDE_TEXT.replace(
+            rule, "import it.\n\nOtherwise, the rank must be between 1 and 32."
+        )
+        for ending in ("\n", "\r\n", "\r"):
+            with self.subTest(ending=ending):
+                converted = {u: t.replace("\n", ending) for u, t in HOSTS.items()}
+                result = self.run_hosts(saved=pages(converted))
+                self.assertEqual(offers(result), expected)
+                converted[fw.GUIDE] = other.replace("\n", ending)
+                result = self.run_hosts(saved=pages(converted))
+                self.assertEqual(
+                    result["report"]["sources"]["fireworks"]["error"],
+                    "Missing or ambiguous import rank limits",
+                )
+
     def test_a_long_table_is_quoted_row_by_row(self):
         rows = [f"| `Org/Base-{n}` | {n % 64 + 1} |" for n in range(2000)]
         guide = cw.GUIDE_TEXT.replace(cw.FIRST + "\n" + cw.SECOND, "\n".join(rows))
@@ -958,6 +1269,8 @@ class HostRefreshTests(unittest.TestCase):
         for text, shown in [
             ("plain", "`plain`"),
             ("`edge`", "`` `edge` ``"),
+            ("edge`", "`` edge` ``"),
+            ("`edge", "`` `edge ``"),
             ("a ``` b ` c", "````a ``` b ` c````"),
             # Whatever a reader could not see or tell from a space is spelled out.
             ("two\nlines\t here", "`two\\nlines\\t here`"),
@@ -974,6 +1287,35 @@ class HostRefreshTests(unittest.TestCase):
             refresh._shown({"from": "Beta 2", "to": "Beta\u00a02"}),
             '`{"from": "Beta 2", "to": "Beta\\u00a02"}`',
         )
+
+    def test_an_edited_report_leaves_both_snapshots_as_they_were(self):
+        accepted = self.first()
+        changed = cw.GUIDE_TEXT.replace(cw.FIRST, RAISED).replace(cw.SECOND, NEW)
+        result = self.run_hosts(accepted, 1, pages({cw.GUIDE: changed}))
+        before = deepcopy((accepted, result["snapshot"]))
+        outcome = result["report"]["sources"]["coreweave"]
+        (added,), (removed,) = outcome["added"], outcome["removed"]
+        (corrected,) = outcome["corrected"]
+        for row in (added, removed, corrected["previous"], corrected["current"]):
+            row["value"].clear()
+            row["evidence"].clear()
+        added["key"].clear()
+        corrected["changed"].clear()
+        self.assertEqual((accepted, result["snapshot"]), before)
+
+    def test_a_result_altered_after_its_run_is_neither_stored_nor_published(self):
+        accepted = self.first()
+        added = cw.GUIDE_TEXT.replace(cw.SECOND, cw.SECOND + "\n" + NEW)
+        with tempfile.TemporaryDirectory() as folder:
+            store = Path(folder) / "data"
+            result = self.run_hosts(accepted, 1, pages({cw.GUIDE: added}))
+            row = result["snapshot"]["data"]["coreweave"]["records"][0]
+            del row["value"]["upload_requirements"]
+            with self.assertRaises(ValueError):
+                refresh.publication(result["snapshot"])
+            with self.assertRaises(ValueError):
+                refresh.save(result, store)
+            self.assertFalse(store.exists())
 
     def test_a_write_that_fails_leaves_the_stored_snapshot_whole(self):
         corrected = cw.GUIDE_TEXT.replace(cw.FIRST, RAISED)
@@ -1144,6 +1486,12 @@ class LiveRefreshTests(unittest.TestCase):
             ({"recheck_after": -1}, ValueError),
             ({"recheck_after": float("nan")}, ValueError),
             ({"recheck_after": float("inf")}, ValueError),
+            ({"recheck_after": 86401}, ValueError),
+            ({"approved": [None, "0" * 16]}, TypeError),
+            (
+                {"sources": MappingProxyType({"coreweave": {"api_key": "unexpected"}})},
+                ValueError,
+            ),
             ({"recheck_after": "60"}, TypeError),
             ({"recheck_after": True}, TypeError),
             ({"now": "0001-01-01T00:00:00+23:59"}, ValueError),
@@ -1347,7 +1695,12 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(set(public["health"]), {"coreweave", "fireworks"})
         self.assertEqual(list(public["withheld"]), ["artificial_analysis"])
         self.assertNotIn("coding agent board", json.dumps(public))
-        unknown = {**snapshot, "data": {**snapshot["data"], "elsewhere": {}}}
+        # A snapshot from another version can hold a source this one does not know.
+        unknown = resealed(
+            snapshot,
+            data={"elsewhere": snapshot["data"]["coreweave"]},
+            health={"elsewhere": snapshot["health"]["coreweave"]},
+        )
         self.assertEqual(
             refresh.publication(unknown)["withheld"]["elsewhere"], "Unknown source."
         )
@@ -1613,6 +1966,48 @@ class ScoreRefreshTests(unittest.TestCase):
         terminal = rankings.catalog("terminal", view="agent", evaluations=refreshed)
         self.assertEqual(terminal["terminal"], {"Terminal-Bench": ["4.1", "4.2"]})
 
+    def test_an_edition_that_returns_withdraws_the_rows_it_no_longer_lists(self):
+        cedar = aa.row("c3", "Cedar", "Gamma 3", "Max", 40, (30, 40, 50))
+        every = [aa.FORGE, aa.ANVIL, cedar]
+        state = self.run_scores(None, 0, aa.board(every))["snapshot"]
+        for day, rows, version in [(1, every, "2.2"), (2, [aa.FORGE], "2.1")]:
+            board = aa.board(rows, version=version)
+            held = self.run_scores(state, day, board)
+            # A row that was frozen already does not count as a mass withdrawal.
+            self.assertEqual(
+                {item["reason"] for item in held["report"]["review"]},
+                {"new_edition", "retired_edition"},
+            )
+            ids = [item["id"] for item in held["report"]["review"]]
+            result = self.run_scores(state, day, board, approved=ids)
+            self.assertEqual(self.outcome(result)["status"], "updated")
+            state = result["snapshot"]
+        # The other two left the components that kept their edition, and
+        # did not come back with the index and the component that returned.
+        self.assertEqual(len(self.outcome(result)["removed"]), 8)
+        source = state["data"]["artificial_analysis"]
+        self.assertEqual({r["withdrawn_at"] for r in source["withdrawn"]}, {DAY[2]})
+        self.assertEqual({r["frozen_at"] for r in source["frozen"]}, {DAY[2]})
+        groups = [source[name] for name in ("records", "withdrawn", "frozen")]
+        self.assertEqual([len(group) for group in groups], [4, 8, 6])
+        self.assertEqual(len({tuple(r["key"]) for group in groups for r in group}), 18)
+        self.assertEqual(
+            self.ranking(state, scope="coding", version="2.1")[0],
+            [(1, "Forge (Max)", 57)],
+        )
+        # The edition that is retired now still ranks every row it had.
+        self.assertEqual(
+            self.ranking(state, scope="coding", version="2.2")[0],
+            [
+                (1, "Forge (Max)", 57),
+                (2, "Anvil (High)", 55.29),
+                (3, "Cedar (Max)", 40),
+            ],
+        )
+        quiet = self.run_scores(state, 3, board)
+        self.assertEqual(self.outcome(quiet)["status"], "current")
+        self.assertEqual(quiet["snapshot"]["data"], state["data"])
+
     def test_an_uncertain_match_or_inconsistent_index_waits_for_review(self):
         accepted = self.first()
         renamed = aa.row("b2", "Anvil", "Beta 3", "High", 55.29, (44.59, 66.16, 55.11))
@@ -1778,10 +2173,10 @@ class ScoreRefreshTests(unittest.TestCase):
         self.assertEqual((len(outcome["removed"]), outcome["frozen"]), (4, []))
         source = result["snapshot"]["data"]["artificial_analysis"]
         self.assertEqual({r["withdrawn_at"] for r in source["withdrawn"]}, {DAY[1]})
-        self.assertEqual(
-            self.ranking(result["snapshot"], scope="coding")[0],
-            [(1, "Forge (Max)", 57)],
-        )
+        ranked, board = self.ranking(result["snapshot"], scope="coding")
+        self.assertEqual(ranked, [(1, "Forge (Max)", 57)])
+        # The board changed when the row left, although no other score did.
+        self.assertEqual(board["source_date"], "2026-12-21")
 
     def test_a_board_that_fails_keeps_the_accepted_scores(self):
         accepted = self.first()
@@ -1802,10 +2197,10 @@ class ScoreRefreshTests(unittest.TestCase):
         honest = refresh._SOURCES["artificial_analysis"]
 
         def records(report, captures):
-            found, meta, review = honest.records(report, captures)
+            found, *rest = honest.records(report, captures)
             derived = next(record for record in found if "derivation" in record)
             derived["derivation"]["inputs"][0]["score"] = "99"
-            return found, meta, review
+            return found, *rest
 
         altered = {"artificial_analysis": honest._replace(records=records)}
         with patch.dict(refresh._SOURCES, altered):

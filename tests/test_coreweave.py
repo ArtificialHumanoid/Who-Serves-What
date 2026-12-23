@@ -114,6 +114,28 @@ class CoreWeaveTests(unittest.TestCase):
         )
         self.assertEqual(coreweave.collect()["offerings"], [new])
 
+    def test_code_samples_are_neither_headings_nor_tables(self):
+        expected = coreweave.collect()["offerings"]
+        for sample in [
+            "```bash\n# Use the exact model ID\n\nserve --list | jq .\n```",
+            "~~~~\n| a | b |\n~~~\n| c | d |\n~~~~~",
+            "````md\n```\n| a | b |\n```\n| c | d |\n````",
+            "```text\n```bash\n| a | b |\n```",
+            "> ```bash\n> serve --list | jq .\n> ```",
+            "1. ```bash\n   serve --list | jq .\n   ```",
+            "> * > ~~~\n>   > - ~~~\n>   > | a | b |\n>   > ~~~",
+        ]:
+            with self.subTest(sample=sample):
+                self.guide = GUIDE_TEXT.replace(SECOND, f"{SECOND}\n\n{sample}")
+                self.assertEqual(coreweave.collect()["offerings"], expected)
+
+    def test_a_rule_counts_only_in_its_own_section(self):
+        rule = "Use a version number, and don't omit the version.\n"
+        self.assertIn(rule, GUIDE_TEXT)
+        self.guide = GUIDE_TEXT.replace(rule, f"\n### Use another checkpoint\n{rule}")
+        with self.assertRaisesRegex(CollectionError, "Explicit artifact version"):
+            coreweave.collect()
+
     def test_malformed_or_conflicting_rows_never_return_a_partial_catalog(self):
         for row in [
             "| `Lab/Base-v2.1` | 24 |",

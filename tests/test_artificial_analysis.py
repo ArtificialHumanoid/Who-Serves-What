@@ -146,7 +146,7 @@ class ArtificialAnalysisTests(unittest.TestCase):
         # The decimal text survives, so no digit depends on a float conversion.
         self.assertEqual(anvil["score"], "55.29")
         self.assertEqual(
-            anvil["evidence"], {"page": 0, "pointer": "/data/1/coding_agent_index"}
+            anvil["evidence"], {"page": 1, "pointer": "/data/1/coding_agent_index"}
         )
         self.assertEqual(
             anvil["inputs"],
@@ -171,7 +171,7 @@ class ArtificialAnalysisTests(unittest.TestCase):
         self.assertEqual(terminal["results"][1]["details"]["agent_version"], "1.4.0")
         self.assertEqual(
             terminal["results"][1]["evidence"],
-            {"page": 0, "pointer": "/data/1/evaluations/1/score"},
+            {"page": 1, "pointer": "/data/1/evaluations/1/score"},
         )
 
         boards = artificial_analysis.evaluations(report)
@@ -199,9 +199,10 @@ class ArtificialAnalysisTests(unittest.TestCase):
         self.assertEqual(self.requests, [1, 2])
         index = report["comparisons"][0]
         self.assertEqual([r["id"] for r in index["results"]], ["a1", "b2"])
-        self.assertEqual(index["results"][1]["evidence"]["page"], 1)
+        # Pages count from 1, as in the request that reads them.
         self.assertEqual(
-            index["results"][1]["evidence"]["pointer"], "/data/0/coding_agent_index"
+            index["results"][1]["evidence"],
+            {"page": 2, "pointer": "/data/0/coding_agent_index"},
         )
         for second in [
             board([ANVIL], page=2, total=2, coding_agent_index_version="2.2"),
@@ -342,6 +343,19 @@ class ArtificialAnalysisTests(unittest.TestCase):
                 "Terminal-Bench",
             ],
         )
+
+    def test_an_index_may_differ_from_its_components_only_by_rounding(self):
+        # The mean is 55.28667. Each score is rounded to two places.
+        for index, reasons in [
+            (55.28, []),
+            (55.29, []),
+            (55.27, ["derived_mismatch"]),
+            (55.31, ["derived_mismatch"]),
+        ]:
+            with self.subTest(index=index):
+                self.pages = [board([{**ANVIL, "coding_agent_index": index}])]
+                found = [item["reason"] for item in self.collect()["review"]]
+                self.assertEqual(found, reasons)
 
     def test_a_model_name_that_departs_from_its_release_is_kept_whole(self):
         odd = row("j1", "Forge", "Alpha 1", "", 57, (45, 60, 66))

@@ -185,8 +185,9 @@ def collect(*, api_key):
     # Returns
     - A JSON-compatible report. `comparisons` holds the index and one
       comparison per component edition. Each score keeps the decimal text
-      AA sent and the page and JSON pointer it came from. `review` lists
-      what a maintainer has to settle before relying on the result.
+      AA sent, with the page it came from, counted from 1, and the JSON
+      pointer on that page. `review` lists what a maintainer has to settle
+      before relying on the result.
 
     # Raises
     - `CollectionError` if the API is unavailable or its format changes.
@@ -201,7 +202,7 @@ def collect(*, api_key):
     )
     components, unassigned, weighted = {}, {}, set()
     review, seen, labels, stated = [], set(), {}, []
-    for page, rows in enumerate(pages):
+    for page, rows in enumerate(pages, 1):
         for position, row in enumerate(rows):
             uid = _field(row, "id", str)
             if uid in seen:

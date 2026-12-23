@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 
 from ._sources import (
     CollectionError,
+    page_lines,
     positive,
     read,
     report,
@@ -31,13 +32,18 @@ _API_FLAGS = {"serverless": "supportsServerlessLora", "dedicated": "supportsLora
 
 
 def _rank_limits(text, pattern):
-    bounds = re.findall(pattern, text, re.MULTILINE)
+    bounds = re.findall(pattern, _with_line_feeds(text), re.MULTILINE)
     if len(bounds) != 1:
         raise CollectionError("Missing or ambiguous import rank limits")
     lower, upper = map(positive, bounds[0])
     if lower > upper:
         raise CollectionError("Invalid import rank range")
     return lower, upper
+
+
+def _with_line_feeds(text):
+    # A pattern anchors at a line feed only, while a page may end lines otherwise.
+    return "\n".join(page_lines(text))
 
 
 def _serverless(guide, matrix):
@@ -94,7 +100,7 @@ def _dedicated(imports, deployment, training):
     ) or not re.search(
         r"^> This page covers deploying trained LoRA models, whether created on the "
         r"Fireworks platform or imported, to \*\*on-demand \(dedicated\) deployments\*\*\.",
-        deployment,
+        _with_line_feeds(deployment),
         re.MULTILINE,
     ):
         raise CollectionError("Dedicated serving of imports is no longer confirmed")

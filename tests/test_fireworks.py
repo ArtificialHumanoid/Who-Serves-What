@@ -421,6 +421,7 @@ class FireworksTests(unittest.TestCase):
             {"models": [model("beta", "true")]},
             {"models": [model("beta", lora="true")]},
             {"models": [model("beta")], "nextPageToken": "secret-token"},
+            {"models": [model("beta")], "nextPageToken": 5},
             URLError("private test-key secret-token"),
             # A number too long to convert, nesting too deep to follow, and
             # a token that cannot be sent are failures of the source as well.

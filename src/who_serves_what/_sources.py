@@ -23,6 +23,9 @@ class _NoRedirect(HTTPRedirectHandler):
 _OPENER = build_opener(_NoRedirect)
 _CAPTURES = ContextVar("captures", default=None)
 _SAVED = ContextVar("saved", default=None)
+# A fenced code block opens with three or more backticks or tildes, also in a
+# quotation or a list item. Text between backticks on one line opens none.
+_FENCE = re.compile(r"(?:[>\s]|([-*+]|\d{1,9}[.)])\s)*(`{3,}(?=[^`]*$)|~{3,})(.*)")
 
 
 def utc_now():
@@ -45,6 +48,24 @@ def page_lines(text):
     return re.split(r"\r\n|\r|\n", text)
 
 
+def outside_code(text):
+    """
+    Split a page into its lines, each line of a fenced code block left empty.
+
+    In a sample, a comment can look like a heading and a pipe like a table.
+    """
+    lines, fence = [], None
+    for line in page_lines(text):
+        mark = _FENCE.match(line)
+        lines.append("" if fence or mark else line)
+        if fence is None:
+            fence = mark and mark[2]
+        elif mark and mark[2].startswith(fence) and not (mark[1] or mark[3].strip()):
+            # The line that closes a block starts no list item and holds no text.
+            fence = None
+    return lines
+
+
 def _replayable(capture):
     """Tell whether a saved capture names its address and holds text or an error."""
     if not isinstance(capture, dict):
@@ -65,6 +86,14 @@ def saved_responses(captures):
     return {address: cycle(responses) for address, responses in saved.items()}
 
 
+class _Captures(list):
+    """The responses read in one block, and every table row parsed from them."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows = set()
+
+
 @contextmanager
 def capturing(saved=None):
     """
@@ -79,9 +108,10 @@ def capturing(saved=None):
     - The list that receives one capture per read, with the address, the
       retrieval time, the SHA-256 of the body, its size, and its text. A read
       that fails leaves the address, the time, and the `error` instead, so a
-      replay fails at the same read.
+      replay fails at the same read. Its `rows` holds each line that `table`
+      read, which tells a row that a collector rejected from one it missed.
     """
-    captures = []
+    captures = _Captures()
     recording, replaying = _CAPTURES.set(captures), _SAVED.set(saved)
     try:
         yield captures
@@ -147,13 +177,22 @@ def read(url, *, api_key=None, key_header="Authorization"):
 
 
 def section(text, title):
-    lines = page_lines(text)
+    """
+    Return the lines below a heading, with every sub-heading and its lines.
+
+    A table that a sub-heading splits then counts as two, so `table` fails
+    instead of returning the part above the sub-heading. Code samples are
+    left empty.
+    """
+    lines = outside_code(text)
     starts = [i for i, line in enumerate(lines) if line.strip() == title]
     if len(starts) != 1:
         raise CollectionError(f"Expected one section named {title}")
     start = starts[0] + 1
+    level = title.index(" ")
+    ends = re.compile(rf"#{{1,{level}}}(?!#)")
     end = next(
-        (i for i in range(start, len(lines)) if lines[i].startswith("#")), len(lines)
+        (i for i in range(start, len(lines)) if ends.match(lines[i])), len(lines)
     )
     return "\n".join(lines[start:end])
 
@@ -164,10 +203,13 @@ def table(section, required):
     if len(blocks) != 1:
         raise CollectionError(f"Expected one {required[0]} table")
     rows = []
+    captures = _CAPTURES.get()
     for line in page_lines(blocks[0].strip()):
         line = line.strip()
         if not line.startswith("|") or not line.endswith("|"):
             raise CollectionError(f"Incomplete {required[0]} table row")
+        if captures is not None:
+            captures.rows.add(line)
         rows.append([cell.strip() for cell in line[1:-1].split("|")])
     if len(rows) < 3:
         raise CollectionError("Missing or empty table")
