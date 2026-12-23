@@ -833,13 +833,175 @@ class RateTests(unittest.TestCase):
             (unranked,) = board["unranked"]
             self.assertEqual(unranked["program"], linked.program)
 
+    def test_rejected_report_cannot_split_other_measurements(self):
+        facts = access.Conditions(
+            path="project", individual_approved=True, workspace_approval="Daybreak Blue"
+        )
+        linked = replace(STANDARD, program="first", tested=facts)
+        bare = replace(STANDARD, tested=facts, access_rules_url=None, numerator=None)
+        workspace = replace(bare, additional_conditions=("workspace_approval",))
+        # The workspace rules out the only source that checks personal approval.
+        rejected = replace(
+            bare,
+            tested=replace(facts, workspace_approval="Daybreak Red"),
+            additional_conditions=("individual_approved",),
+        )
+        for count in (linked.numerator, None, 3):
+            report = replace(
+                bare,
+                tested=replace(facts, individual_approved=False),
+                additional_conditions=("user_tier",),
+                numerator=count,
+            )
+            for rows in permutations((linked, workspace, rejected, report)):
+                (board,) = boards(*rows)
+                # Making the inferred program explicit cannot change the comparison.
+                (explicit,) = boards(
+                    *(
+                        replace(r, program=linked.program) if r is workspace else r
+                        for r in rows
+                    )
+                )
+                self.assertEqual(board["ranked"], explicit["ranked"])
+                self.assertEqual(board["unranked"], explicit["unranked"])
+                missing = {
+                    r["additional_conditions"][0]: r["program"]
+                    for r in board["unranked"]
+                    if r["reason"] == "missing_rate"
+                }
+                self.assertEqual(missing["workspace_approval"], linked.program)
+                self.assertIsNone(missing["individual_approved"])
+                if count == 3:
+                    self.assertFalse(board["ranked"])
+                    self.assertEqual(
+                        {
+                            r["numerator"]: r["access_rules_url"]
+                            for r in board["unranked"]
+                            if r["reason"] == "ambiguous_rate"
+                        },
+                        {6: linked.access_rules_url, 3: None},
+                    )
+                else:
+                    (ranked,) = board["ranked"]
+                    self.assertEqual(ranked["program"], linked.program)
+                    self.assertIsNone(ranked["access_rules_url"])
+
+    def test_confirmed_conditions_can_resolve_an_ambiguous_program(self):
+        facts = access.Conditions(path="project", individual_approved=True)
+        first = replace(STANDARD, program="first", tested=facts)
+        second = replace(
+            first, program="second", tested=replace(facts, individual_approved=False)
+        )
+        requirement = replace(
+            first,
+            access_rules_url=None,
+            program=None,
+            additional_conditions=("individual_approved",),
+            numerator=None,
+        )
+        report = replace(second, access_rules_url=None, program=None, numerator=7)
+        # Only the first program can accept the requirement. Once it does,
+        # the report with a different approval can only match the second.
+        for rows in permutations((first, second, requirement, report)):
+            (board,) = boards(*rows)
+            (ranked,) = board["ranked"]
+            self.assertEqual(ranked["program"], first.program)
+            self.assertEqual(
+                {
+                    (r["program"], r["numerator"], r["reason"])
+                    for r in board["unranked"]
+                },
+                {
+                    ("first", None, "missing_rate"),
+                    ("second", 6, "ambiguous_rate"),
+                    ("second", 7, "ambiguous_rate"),
+                },
+            )
+
+    def test_newly_confirmed_fields_can_rule_out_another_report_in_turn(self):
+        facts = access.Conditions(
+            path="workspace",
+            individual_approved=True,
+            retention="standard",
+            organization_approval="Daybreak Blue",
+            named_project=True,
+        )
+        linked = replace(STANDARD, program="first", tested=facts)
+        # Each confirmed declaration excludes the next report, so the one
+        # after that can match. The last match needs three rounds.
+        declarations = (
+            ("individual_approved", {}),
+            ("retention", {"individual_approved": False}),
+            ("organization_approval", {"retention": "zdr_validated"}),
+            ("named_project", {"organization_approval": "Daybreak Red"}),
+            ("user_tier", {"named_project": False}),
+        )
+        reports = [
+            replace(
+                STANDARD,
+                tested=replace(facts, **changes),
+                additional_conditions=(field,),
+                access_rules_url=None,
+                numerator=None,
+            )
+            for field, changes in declarations
+        ]
+        for order in (reports, reversed(reports)):
+            (board,) = boards(linked, *order)
+            self.assertEqual(
+                {
+                    r["additional_conditions"][0]: r["program"]
+                    for r in board["unranked"]
+                },
+                {
+                    "individual_approved": "first",
+                    "retention": None,
+                    "organization_approval": "first",
+                    "named_project": None,
+                    "user_tier": "first",
+                },
+            )
+
+    def test_mutually_exclusive_reports_cannot_choose_a_program_by_order(self):
+        facts = access.Conditions(
+            path="project", individual_approved=True, workspace_approval="Daybreak Blue"
+        )
+        linked = replace(STANDARD, program="first", tested=facts)
+        # Either report matches alone. Neither can join the other at this link.
+        workspace = replace(
+            STANDARD,
+            access_rules_url=None,
+            tested=replace(facts, individual_approved=False),
+            additional_conditions=("workspace_approval",),
+            numerator=7,
+        )
+        individual = replace(
+            workspace,
+            tested=replace(facts, workspace_approval="Daybreak Red"),
+            additional_conditions=("individual_approved",),
+            numerator=8,
+        )
+        for rows in permutations((linked, workspace, individual)):
+            (board,) = boards(*rows)
+            self.assertEqual(
+                [(r["numerator"], r["program"]) for r in board["ranked"]],
+                [(8, None), (7, None), (6, linked.program)],
+            )
+            self.assertFalse(board["unranked"])
+
     def test_programs_remain_distinct_without_matching_policy_evidence(self):
         facts = access.Conditions(path="project", model_access=True)
         bare = replace(STANDARD, tested=facts, access_rules_url=None)
         known = replace(bare, program="first")
         old = replace(bare, access_rules_url=STANDARD.access_rules_url)
         current = replace(known, access_rules_url=STANDARD.access_rules_url)
-        for pair in ((bare, known), (old, current)):
+        untested = replace(bare, tested=None)
+        for pair in (
+            (bare, known),
+            (old, current),
+            (untested, current),
+            (untested, replace(current, tested=None)),
+        ):
             for rows in permutations(pair):
                 (board,) = boards(*rows)
                 self.assertEqual(
@@ -848,6 +1010,15 @@ class RateTests(unittest.TestCase):
                 self.assertEqual(
                     Evaluation.from_board(json.loads(json.dumps(board))).results, rows
                 )
+
+        # A named source without a link can still prevent a unique match.
+        competitor = replace(known, program="second")
+        for rows in permutations((bare, current, competitor)):
+            (board,) = boards(*rows)
+            self.assertEqual(
+                {r["program"]: r["access_rules_url"] for r in board["ranked"]},
+                {None: None, "first": current.access_rules_url, "second": None},
+            )
 
     def test_replay_accepts_older_observations_and_validates_tested_conditions(self):
         (board,) = boards(STANDARD)

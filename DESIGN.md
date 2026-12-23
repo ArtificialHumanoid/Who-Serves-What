@@ -597,12 +597,22 @@ program's sources, and their dependencies. For example, if only one
 program checks individual approval, that check cannot split two
 measurements of a different program.
 
-Assign a program only when exactly one matches and a linked report
-confirms it. If several unnamed reports match the same program, check
-each against the original links again using all the fields they identify.
-Keep ambiguous or unconfirmed reports separate. Preserve the original
-observations for replay. An older linked observation without a program
-keeps its link and its program stays unknown.
+First compare a report with the fields from confirmed sources. Then
+include the fields from all reports that could still join each program.
+Assign the report only if the first comparison identifies one program
+and the second still matches an original link for that program. A source
+that names a program without supplying a link can make the choice
+ambiguous. An inferred match can add comparison fields but cannot
+provide independent evidence of a program.
+
+Apply the assignments together, then repeat without the fields of
+rejected reports. For example, a confirmed workspace approval can rule
+out the only report that checks individual approval. Recheck the
+remaining reports without that condition before combining counts.
+Stop when no assignments or possibilities change. If two reports each
+fit alone but exclude each other, keep both unnamed. Preserve the
+original observations for replay. An older linked observation without
+a program keeps its link and its program stays unknown.
 
 For measurements that otherwise describe the same configuration,
 collect the fields across all observations and include their dependencies

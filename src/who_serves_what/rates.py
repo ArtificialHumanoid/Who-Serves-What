@@ -311,79 +311,120 @@ def _combine(measurements):
     return best.row
 
 
-def _configurations(observations):
-    """Compare each group on the same fields, even across policy links."""
-    additional = defaultdict(set)
-    for key, row, result in observations:
-        if row["additional_conditions"]:
-            additional[key].update(
-                result.tested._additional_fields(row["additional_conditions"])
-            )
+def _shared_fields(results, extra=()):
+    """Combine declarations before resolving dependencies across reports."""
+    names = set(extra)
+    for result in results:
+        if result.additional_conditions:
+            names.update(result.tested._additional_fields(result.additional_conditions))
 
     # One source may identify an approval while another reports the grant.
-    # Resolve dependencies across the whole group before comparing any rows.
+    if names:
+        for result in results:
+            names.update(result.tested._comparison_fields(names))
+    return names
+
+
+def _values(result, names):
+    return tuple(getattr(result.tested, name) for name in names)
+
+
+def _configurations(observations):
+    """Compare each group on the same fields, even across policy links."""
+    groups = defaultdict(list)
     for key, _, result in observations:
-        if additional[key]:
-            additional[key].update(result.tested._comparison_fields(additional[key]))
-
+        groups[key].append(result)
+    fields = {key: sorted(_shared_fields(group)) for key, group in groups.items()}
     for key, row, result in observations:
-        names = sorted(additional[key])
-        values = tuple(row["tested"][name] for name in names)
-        yield (key, values), names, row, result
+        names = fields[key]
+        yield (key, _values(result, names)), names.copy(), row, result
 
 
-def _matching_program(observation, candidates):
-    """Require one matching program and a link for the matching settings."""
-    matches = set()
-    linked = None
-    for program, reports in candidates.items():
-        # Compare the study's fields with this program's fields and dependencies.
-        # A different program cannot add a condition to this comparison.
-        comparisons = _configurations([observation, *reports])
-        target, *_ = next(comparisons)
-        for config, _, _, source in comparisons:
-            if config == target:
-                matches.add(program)
-                if len(matches) > 1:
-                    return None
-                if source.access_rules_url:
-                    linked = program
-                    break
-    return linked
+def _program_evidence(sources, names):
+    """Index named settings, including those reported without a link."""
+    evidence = {}
+    for source in sources:
+        if source.program:
+            values = _values(source, names)
+            evidence[values] = bool(source.access_rules_url) or evidence.get(
+                values, False
+            )
+    return evidence
+
+
+def _program_matches(pending, candidates):
+    """Return matching programs and the subset backed by original links."""
+    matches = {result: (set(), set()) for result in pending}
+    for program, sources in candidates.items():
+        # Reports that declare the same fields can reuse the comparison.
+        shared = {}
+        evidence = {}
+        for result, (matching, linked) in matches.items():
+            extra = result.additional_conditions or ()
+            if extra not in shared:
+                shared[extra] = _shared_fields(
+                    sources, result.tested._additional_fields(extra)
+                )
+            names = tuple(sorted(result.tested._comparison_fields(shared[extra])))
+            if names not in evidence:
+                evidence[names] = _program_evidence(sources, names)
+            has_link = evidence[names].get(_values(result, names))
+            if has_link is not None:
+                matching.add(program)
+                if has_link:
+                    linked.add(program)
+    return matches
+
+
+def _assign_programs(confirmed, reports):
+    """Confirm unique matches and retry after ruling out incompatible reports."""
+    possible = dict.fromkeys(reports, frozenset(confirmed))
+    while possible:
+        # Compare once with just the confirmed sources and once with every
+        # report that could still contribute fields to the same program.
+        expanded = {name: sources.copy() for name, sources in confirmed.items()}
+        for result, programs in possible.items():
+            for program in programs:
+                expanded[program].append(result)
+
+        with_confirmed = _program_matches(possible, confirmed)
+        with_possible = _program_matches(possible, expanded)
+        remaining = {}
+        for result, (matches, linked) in with_confirmed.items():
+            certain, supported = with_possible[result]
+            if len(matches) == 1 and supported:
+                (program,) = supported
+                reports[result]["program"] = program
+                confirmed[program].append(result)
+                continue
+            # A competitor that still matches on every possible field rules
+            # out a unique assignment to any other program, even without a link.
+            options = {name for name in linked if certain <= {name}}
+            if options:
+                remaining[result] = options
+
+        # Each round confirms a report or removes at least one possibility.
+        # If neither happened, the remaining reports are ambiguous.
+        if remaining == possible:
+            break
+        possible = remaining
 
 
 def _by_program(observations):
-    """Use only explicitly named programs as evidence, in either source order."""
     candidates = defaultdict(dict)
-    for observation in observations:
-        settings, _, result = observation
-        if result.program and result.tested is not None:
-            candidates[settings].setdefault(result.program, []).append(observation)
+    pending = defaultdict(dict)
+    for settings, row, result in observations:
+        if result.tested is None:
+            continue
+        if result.program:
+            candidates[settings].setdefault(result.program, []).append(result)
+        elif not result.access_rules_url:
+            pending[settings][result] = row
 
-    proposed = []
-    matches = {}
-    for observation in observations:
-        settings, row, result = observation
-        program = result.program
-        if program is None and not result.access_rules_url:
-            key = settings, result.tested, result.additional_conditions
-            if key not in matches:
-                matches[key] = _matching_program(observation, candidates[settings])
-            program = matches[key]
-        proposed.append(((settings, program), row, result))
+    for settings, programs in candidates.items():
+        _assign_programs(programs, pending[settings])
 
-    # Other reports for the proposed program may identify more fields.
-    # Confirm each assignment against an original link on all of them.
-    comparable = list(_configurations(proposed))
-    linked = {
-        config
-        for config, _, _, result in comparable
-        if result.program and result.access_rules_url
-    }
-    for config, _, row, result in comparable:
-        (settings, program), _ = config
-        if config in linked:
-            row["program"] = program
+    for settings, row, result in observations:
         yield (settings, row["program"]), row, result
 
 
