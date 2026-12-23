@@ -773,6 +773,7 @@ def link_result(
     return replace(
         result,
         program=evidence[0].program,
+        policy_added_program=result.program is None if evidence[0].program else None,
         tested=tested,
         additional_conditions=tuple(study_fields | added),
         policy_conditions=tuple(policy),

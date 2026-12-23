@@ -1308,6 +1308,120 @@ class RateTests(unittest.TestCase):
                 },
             )
 
+    def test_a_later_retention_check_can_withdraw_an_earlier_assignment(self):
+        blue = access.Conditions(
+            path="workspace",
+            organization_approval="Daybreak Blue",
+            retention="standard",
+            individual_approved=True,
+        )
+        red = replace(
+            blue, organization_approval="Daybreak Red", individual_approved=False
+        )
+        first = replace(
+            STANDARD, program="first", tested=replace(red, retention="zdr_validated")
+        )
+        second = replace(STANDARD, program="second", tested=blue, numerator=4)
+        personal = replace(
+            STANDARD,
+            access_rules_url=None,
+            tested=red,
+            numerator=None,
+            additional_conditions=("individual_approved",),
+        )
+        # The second program initially matches the organization. Its later
+        # retention check separates both measurements from the linked source.
+        target = replace(
+            personal,
+            tested=replace(blue, retention="zdr_validated"),
+            additional_conditions=("organization_approval",),
+            numerator=7,
+        )
+        retention = replace(
+            personal,
+            tested=replace(blue, individual_approved=False),
+            additional_conditions=("organization_approval", "retention"),
+        )
+        for count in (7, 5):
+            other = replace(
+                target,
+                tested=replace(target.tested, individual_approved=False),
+                numerator=count,
+            )
+            for rows in permutations(
+                (first, second, personal, target, retention, other)
+            ):
+                (board,) = boards(*rows)
+                self.assertEqual(
+                    {
+                        r["program"]
+                        for r in board["unranked"]
+                        if r["reason"] == "missing_rate"
+                    },
+                    {"first", "second"},
+                )
+                if count == 7:
+                    self.assertEqual(
+                        [(r["numerator"], r["program"]) for r in board["ranked"]],
+                        [(7, None), (6, "first"), (4, "second")],
+                    )
+                else:
+                    self.assertEqual(len(board["ranked"]), 2)
+                    self.assertEqual(
+                        {
+                            (r["numerator"], r["program"])
+                            for r in board["unranked"]
+                            if r["reason"] == "ambiguous_rate"
+                        },
+                        {(5, None), (7, None)},
+                    )
+
+    def test_an_organization_check_can_rule_out_the_only_program(self):
+        blue = access.Conditions(
+            path="workspace",
+            organization_approval="Daybreak Blue",
+            individual_approved=True,
+            retention="zdr_validated",
+        )
+        red = replace(
+            blue, organization_approval="Daybreak Red", individual_approved=False
+        )
+        first = replace(STANDARD, program="shared", tested=red)
+        second = replace(first, tested=blue, numerator=4)
+        check = replace(
+            STANDARD,
+            access_rules_url=None,
+            tested=replace(blue, retention="standard"),
+            numerator=None,
+        )
+        retention = replace(
+            check, additional_conditions=("individual_approved", "retention")
+        )
+        organization = replace(
+            check,
+            additional_conditions=("individual_approved", "organization_approval"),
+        )
+        # The only link matching this report's individual approval is in Red.
+        report = replace(
+            check, tested=replace(check.tested, individual_approved=False), numerator=7
+        )
+        for rows in permutations((first, second, retention, organization, report)):
+            (board,) = boards(*rows)
+            self.assertEqual(
+                [(r["numerator"], r["program"]) for r in board["ranked"]],
+                [(7, None), (6, "shared"), (4, "shared")],
+            )
+            self.assertEqual(
+                {
+                    tuple(r["additional_conditions"]): r["program"]
+                    for r in board["unranked"]
+                },
+                {
+                    retention.additional_conditions: None,
+                    organization.additional_conditions: "shared",
+                },
+            )
+
     def test_newly_confirmed_fields_can_rule_out_another_report_in_turn(self):
         facts = access.Conditions(
             path="workspace",
@@ -1417,6 +1531,7 @@ class RateTests(unittest.TestCase):
         record.pop("tested")
         record.pop("policy_conditions")
         record.pop("policy_added_conditions")
+        record.pop("policy_added_program")
         self.assertEqual(Evaluation.from_board(board).results, (STANDARD,))
         record["policy_conditions"] = ["retention"]
         with self.assertRaises(ValueError):
@@ -1431,6 +1546,13 @@ class RateTests(unittest.TestCase):
             {"model_version": " "},
             {"program": " "},
             {"program": 1},
+            {"policy_added_program": True},
+            {"program": "first", "policy_added_program": 1},
+            {
+                "program": "first",
+                "policy_added_program": True,
+                "access_rules_url": None,
+            },
             {"tested": {"path": "workspace"}},
             {"numerator": True},
             {"denominator": 2.5},

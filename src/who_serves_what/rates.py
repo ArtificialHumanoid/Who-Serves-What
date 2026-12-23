@@ -48,6 +48,7 @@ class Result:
     additional_conditions: tuple[str, ...] | None = None
     policy_conditions: tuple[str, ...] | None = None
     policy_added_conditions: tuple[str, ...] | None = None
+    policy_added_program: bool | None = None
     policy_rules: "tuple[access.Rule, ...] | None" = None
     access_rules_url: str | None = None
     numerator: int | None = None
@@ -59,6 +60,12 @@ class Result:
             raise ValueError("Each result needs an exact model version")
         if self.program is not None and not access._present(self.program):
             raise ValueError("Supply a nonempty program or None")
+        if self.policy_added_program is not None and (
+            type(self.policy_added_program) is not bool
+            or not self.program
+            or not self.access_rules_url
+        ):
+            raise ValueError("Use a boolean for the origin of a linked program")
         if self.tested is not None and not isinstance(self.tested, access.Conditions):
             raise ValueError("Use access.Conditions for the tested configuration")
         for field in _CONDITION_FIELDS:
@@ -139,6 +146,21 @@ class Result:
 
     def _has_link(self):
         return bool(self.access_rules_url) and self._linkable()
+
+    def _for_comparison(self):
+        """Recover the study's own report if the named policy no longer applies."""
+        if self.policy_added_program is None or self._has_link():
+            return self
+        return replace(
+            self,
+            program=None if self.policy_added_program else self.program,
+            additional_conditions=tuple(self._study_requirements()),
+            policy_added_program=None,
+            policy_conditions=None,
+            policy_added_conditions=None,
+            policy_rules=None,
+            access_rules_url=None,
+        )
 
     def _row(self):
         # The rules belong to source observations. A displayed row can
@@ -502,22 +524,15 @@ def _program_matches(pending, candidates, choices=None):
     return matches
 
 
-def _assign_programs(confirmed, reports):
+def _infer_programs(programs, choices):
     """Confirm unique matches and retry after ruling out incompatible reports."""
-
-    def choices():
-        return {
-            result: set(confirmed)
-            for result, row in reports.items()
-            if not result._has_link() and row["program"] is None
-        }
-
-    possible = choices()
+    assigned = {}
+    possible = choices
     while possible:
         # Compare once with just the confirmed sources and once with every
         # report that could still contribute fields to the same program.
-        with_confirmed = _program_matches(possible, confirmed)
-        with_possible = _program_matches(possible, confirmed, possible)
+        with_confirmed = _program_matches(possible, programs, assigned)
+        with_possible = _program_matches(possible, programs, assigned | possible)
         remaining = {}
         proposed = {}
         for result, (matches, linked) in with_confirmed.items():
@@ -533,7 +548,7 @@ def _assign_programs(confirmed, reports):
         # Check the proposed assignments together, without declarations
         # from reports that will stay unnamed. Each retry drops a proposal.
         while proposed and proposed != possible:
-            checked = _program_matches(proposed, confirmed, proposed)
+            checked = _program_matches(proposed, programs, assigned | proposed)
             accepted = {
                 r: keys for r, keys in proposed.items() if checked[r] == (keys, keys)
             }
@@ -544,15 +559,35 @@ def _assign_programs(confirmed, reports):
         # A newly confirmed declaration may narrow an earlier requirement to
         # another workspace. Reconsider every unassigned report in that case.
         if proposed:
-            for result, (settings,) in proposed.items():
-                reports[result]["program"] = settings.program
-                confirmed[settings].append(result)
-            possible = choices()
+            assigned.update(proposed)
+            possible = {r: keys for r, keys in choices.items() if r not in assigned}
         elif remaining == possible:
             break
         else:
             # Without new assignments, each round removes a possibility.
             possible = remaining
+    return assigned
+
+
+def _assign_programs(programs, reports):
+    """Commit assignments only while each has a unique link in its final group."""
+    choices = {r: set(programs) for r in reports if not r._has_link()}
+    while True:
+        assigned = _infer_programs(programs, choices)
+        checked = _program_matches(assigned, programs, assigned)
+        # A later declaration can separate an earlier match from its source.
+        # Retry from the original evidence without those report/program pairs.
+        rejected = [r for r, keys in assigned.items() if checked[r] != (keys, keys)]
+        if not rejected:
+            break
+        for result in rejected:
+            choices[result] -= assigned[result]
+            if not choices[result]:
+                del choices[result]
+
+    for result, (settings,) in assigned.items():
+        reports[result]["program"] = settings.program
+        programs[settings].append(result)
 
 
 def _resolve_programs(observations):
@@ -591,6 +626,7 @@ def _group_measurements(observations):
         linkable = result._linkable()
         row["policy_conditions"] = None
         row["policy_added_conditions"] = None
+        row["policy_added_program"] = None
         if "reason" in row:
             # A report without a rate applies to the entire configuration.
             if not linkable:
@@ -610,7 +646,9 @@ def _group_measurements(observations):
 def _board(task, evaluation, results):
     observations = []
     records = []
-    for result in results:
+    # An invalidated policy can leave a report identical to its unlinked copy.
+    # Deduplicate for ranking while preserving both observations for replay.
+    for result in dict.fromkeys(r._for_comparison() for r in results):
         row = dict(
             result._row(), position=None, position_bounds=None, count_bounds=None
         )

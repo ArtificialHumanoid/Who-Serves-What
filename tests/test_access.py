@@ -1411,10 +1411,12 @@ class MeasuredResultsTests(unittest.TestCase):
         run = replace(self.measured, product="Responses API", tested=PROJECT)
         linked = access.link_result(run, tested=PROJECT, as_of=CHECKED)
         self.assertEqual(linked.program, "daybreak_blue")
+        self.assertIs(linked.policy_added_program, True)
         self.assertIsNone(run.program)
         reported = replace(run, program=linked.program)
         self.assertEqual(
-            access.link_result(reported, tested=PROJECT, as_of=CHECKED), linked
+            access.link_result(reported, tested=PROJECT, as_of=CHECKED),
+            replace(linked, policy_added_program=False),
         )
         for original in (run, self.measured):
             conflict = replace(original, program="standard")
@@ -2119,17 +2121,99 @@ class MeasuredResultsTests(unittest.TestCase):
             source["tested"]["retention"] = "zdr_validated"
         restored = rates.Evaluation.from_board(saved)
         (replay,) = rates.leaderboards(evaluations=[restored])
-        self.assertEqual([r["program"] for r in replay["ranked"]], [rule.program, None])
-        self.assertFalse(any(r["access_rules_url"] for r in replay["ranked"]))
+        self.assertFalse(replay["ranked"])
+        self.assertEqual(
+            [r["reason"] for r in replay["unranked"]], ["ambiguous_rate"] * 2
+        )
+        for row in replay["unranked"]:
+            self.assertIsNone(row["program"])
+            self.assertIsNone(row["access_rules_url"])
         self.assertEqual(replay["observations"], saved["observations"])
+        # An older snapshot cannot tell us who supplied its recorded name.
+        legacy = json.loads(json.dumps(saved))
+        legacy["observations"][0].pop("policy_added_program")
+        (preserved,) = rates.leaderboards(
+            evaluations=[rates.Evaluation.from_board(legacy)]
+        )
+        self.assertEqual(
+            [r["program"] for r in preserved["ranked"]], [rule.program, None]
+        )
+        self.assertFalse(any(r["access_rules_url"] for r in preserved["ranked"]))
         # Older records still check recorded field names and grant prerequisites.
         older = json.loads(json.dumps(saved))
+        older["observations"][0].pop("policy_added_program")
         older["observations"][0].pop("policy_rules")
         (legacy,) = rates.leaderboards(evaluations=[rates.Evaluation.from_board(older)])
         self.assertFalse(legacy["ranked"])
         observation["policy_rules"] = []
         with self.assertRaises(ValueError):
             rates.Evaluation.from_board(saved)
+
+    def test_replay_withdraws_only_the_program_supplied_by_a_failed_policy(self):
+        (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
+        retention = access.Requirement(
+            "retention", ("standard",), "standard_safeguards"
+        )
+        first = replace(
+            base,
+            access_tier="Study",
+            program="first",
+            requirements=(*base.requirements, retention),
+            source_url="https://example.org/first",
+        )
+        second = replace(
+            base,
+            access_tier="Study",
+            program="second",
+            source_url="https://example.org/second",
+        )
+
+        def link(run, rule):
+            return access.link_result(
+                run, tested=run.tested, as_of=CHECKED, rules=[rule]
+            )
+
+        def board(rows):
+            study = replace(self.study, source_date=CHECKED, results=rows)
+            (result,) = rates.leaderboards(evaluations=[study])
+            return result
+
+        for approval in (BLUE, RED):
+            facts = replace(
+                PROJECT, organization_approval=approval, retention="standard"
+            )
+            corrected = replace(facts, retention="zdr_validated")
+            run = replace(
+                self.measured,
+                product=base.product,
+                access_tier="Study",
+                tested=corrected,
+            )
+            valid = link(run, second)
+            self.assertTrue(valid.access_rules_url)
+            for program in (None, first.program):
+                original = replace(run, program=program, tested=facts, numerator=None)
+                linked = link(original, first)
+                self.assertTrue(linked.access_rules_url)
+                fresh = link(replace(original, tested=corrected), first)
+                self.assertIsNone(fresh.access_rules_url)
+                for count in (3, 7):
+                    for rows in permutations(
+                        (linked, valid, replace(run, numerator=count))
+                    ):
+                        saved = json.loads(json.dumps(board(rows)))
+                        source = saved["observations"][rows.index(linked)]
+                        source["tested"]["retention"] = corrected.retention
+                        restored = rates.Evaluation.from_board(saved)
+                        (replay,) = rates.leaderboards(evaluations=[restored])
+                        control = board(
+                            tuple(fresh if r is linked else r for r in rows)
+                        )
+                        self.assertEqual(replay["ranked"], control["ranked"])
+                        self.assertEqual(replay["unranked"], control["unranked"])
+                        self.assertEqual(replay["observations"], saved["observations"])
+                        expected = 2 if program else int(count == run.numerator)
+                        self.assertEqual(len(replay["ranked"]), expected)
 
     def test_an_invalid_link_cannot_give_a_study_priority_when_grouping(self):
         blue = replace(
@@ -2186,10 +2270,9 @@ class MeasuredResultsTests(unittest.TestCase):
         for report in board["observations"]:
             report["tested"]["organization_approval"] = None
         (replay,) = rates.leaderboards(evaluations=[rates.Evaluation.from_board(board)])
-        self.assertEqual(
-            [row["program"] for row in replay["ranked"]], [linked.program, None]
-        )
-        self.assertFalse(any(row["access_rules_url"] for row in replay["ranked"]))
+        self.assertIsNone(only(replay, "ranked")["program"])
+        self.assertIsNone(only(replay, "ranked")["access_rules_url"])
+        self.assertIsNone(only(replay, "unranked")["program"])
         self.assertIsNone(only(replay, "unranked")["access_rules_url"])
         self.assertEqual(replay["observations"], board["observations"])
 

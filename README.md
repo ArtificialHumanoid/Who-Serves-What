@@ -446,8 +446,9 @@ and already linked results stay unchanged.
 
 For the OpenAI Responses API, set `program` on `rates.Result` if the
 study reports it. The value must agree with the rule. The linked copy
-records the rule's program. For OpenAI Codex, leave `program` unset
-even on custom tiers.
+records the rule's program and whether the policy supplied the name
+in `policy_added_program`. For OpenAI Codex, leave `program` unset even
+on custom tiers.
 
 The leaderboard keeps different programs on separate rows. An original
 with the same `tested` conditions and no program shares a row with its
@@ -461,7 +462,9 @@ It combines unnamed reports only when the same programs match and
 the reports agree on the relevant settings. If a study explicitly
 names a program, that statement can make another study's choice
 ambiguous even without a link. An inferred name cannot supply that
-independent evidence.
+independent evidence. The leaderboard rechecks each assignment against
+the final groups. For example, a later retention check can separate a
+measurement from the only link supporting its program.
 
 The leaderboard also checks settings for products such as Codex
 that have no program.
@@ -513,8 +516,11 @@ the matching dated rules in `policy_rules`. Replay applies those rules
 to the saved facts. If the evidence is incomplete or the rules now
 give a different safeguards status, the link loses its influence on
 grouping and program assignment and disappears from the displayed
-rows. The source observation keeps its original URL. Older records
-without saved rules support only the checks their fields establish.
+rows. The source observation keeps its original URL and program.
+For ranking, replay withdraws a name supplied only by that policy.
+A name reported by the study stays in effect. Older records without
+a program origin retain the recorded name. Without saved rules,
+replay can perform only the checks the recorded fields establish.
 
 ## Find hosts for your adapter
 

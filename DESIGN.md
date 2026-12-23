@@ -609,6 +609,15 @@ Blue rules. An unsupported link gives its source no priority when
 grouping, supplies no program, and stays off the displayed rows.
 Preserve the original URL and rules in the observation.
 
+For a linked program, store `policy_added_program` as `True` when
+the policy supplied the name and `False` when the study named it.
+Leave it unset for links without a program and older observations
+with unknown origin. If the link fails on replay, use the study's
+own declarations for ranking. Remove a policy-supplied name before
+matching the report against other programs. Retain an explicit name
+or one of unknown origin. If this recovers an exact copy of another
+report, count it once and preserve both source observations.
+
 Older observations without `policy_rules` can still establish which
 fields must be present and which grants need approval. They can
 omit required sign-in fields from
@@ -657,16 +666,24 @@ source explicitly names B in Blue, a Blue report may now have two
 possible programs. An inference alone cannot establish B in Blue.
 
 Check the proposed assignments together after excluding the other
-reports. Drop any assignment that lost support and repeat until all
+reports. Drop any proposal that lost support and repeat until all
 remaining proposals still have evidence. Apply them together and
 reconsider every unnamed report. For example, a confirmed workspace
 approval can rule out the only report that checks individual approval.
 Recheck the remaining reports without that condition before combining
 counts.
-Each assignment reduces the number of unnamed reports. Between
-assignments, each retry removes a possibility. Stop when neither
-changes. If two reports each fit alone but exclude each other,
-keep both unnamed. Preserve the original observations for replay.
+Each round assigns another report or removes a possibility. If two
+reports each fit alone but exclude each other, keep both unnamed.
+
+Once those rounds stop, recheck every assignment with all the
+accepted declarations in place. A later check can split an earlier
+group. For example, a retention requirement can separate a measurement
+from the only linked source naming its program. If a match loses
+support or becomes ambiguous, exclude that program for that report
+and start again from the original sources. Each restart removes at
+least one possible pairing. Commit the assignments only when every
+report still has a unique match backed by a link in its final group.
+Preserve the original observations for replay.
 An older linked observation without
 a program keeps its link and its program stays unknown.
 
