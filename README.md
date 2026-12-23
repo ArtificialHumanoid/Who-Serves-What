@@ -8,9 +8,12 @@ You can also [compare compatible hosts](#compare-hosts-for-a-workload)
 by cost, time to first token, and output speed for your workload.
 It offers a Python alternative to
 [Benchmark Heaven’s provider explorer](https://benchmarkheaven.com/provider-explorer)
-for choosing a host based on adapter compatibility.
+for choosing a host by adapter compatibility, which the explorer does not cover.
 [Benchmark Heaven](https://benchmarkheaven.com/) compares model performance
-and inference costs.
+and inference costs. [Every Eval Ever](https://evalevalai.com/every_eval_ever/)
+collects published evaluation results in one format and lists no hosts.
+[DESIGN.md](DESIGN.md#comparison-with-benchmark-heaven-and-every-eval-ever)
+compares the three projects.
 
 A [daily refresh](#refresh-the-data) records each host’s offerings with the
 evidence for every row, so you can read the last accepted snapshot without
@@ -698,6 +701,37 @@ late or not at all, and the dates in the snapshot are the only sign that a
 refresh was missed. [DESIGN.md](DESIGN.md#operating-the-workflow) covers
 the first publication, which creates the branch, as well as approvals and
 repair.
+
+### See how each source is tracked
+
+`refresh.inventory` lists every source with how often it is refreshed, what it
+covers, and which steps a maintainer does. It includes the tables that were
+entered by hand, which no run reads.
+
+```python
+from who_serves_what import refresh
+
+for source in refresh.inventory(refresh.published()):
+    print(source["title"], source["refreshed"], source["confirmed_at"])
+    print("  covers", source["covers"])
+    print("  leaves out", source["leaves_out"])
+    print("  manual", source["manual_steps"])
+```
+
+- `refreshed` is the intended frequency: `daily`, `on_demand`, or `by_hand`.
+  `reason` says why a source is not daily. A source that your version of the
+  package does not know is `unknown` and has no counts.
+- `runs` counts up to 30 recorded runs and says how many confirmed the source,
+  how many of those changed it, and the longest time without a confirmation. It
+  is `None` for a source without a recorded run, such as a table entered by hand.
+- `confirmed_at` is the last time a run read the source and accepted what it
+  found, changed or not. For a table entered by hand, it is the last time a
+  maintainer compared every entry with the source.
+
+The summary of each run ends with the same list as a table.
+[DESIGN.md](DESIGN.md#tracking-by-source) shows it and compares it with
+[how Benchmark Heaven and Every Eval Ever track their
+sources](DESIGN.md#how-sources-are-tracked).
 
 ### Replay a saved run
 
