@@ -614,6 +614,16 @@ fit alone but exclude each other, keep both unnamed. Preserve the
 original observations for replay. An older linked observation without
 a program keeps its link and its program stays unknown.
 
+For reports that remain unnamed, recompute the matching programs from
+the confirmed sources. Combine reports only when they have the same
+set of candidates and agree on the settings used by those candidates
+and the studies. For example, two programs may both compare workspace
+approval and user tier. Different approvals still identify different
+runs even if neither report identifies which program it used.
+Requiring the same candidate set also keeps a report that fits A or B
+from joining one that fits B or C through their shared candidate.
+These comparisons leave the program unknown and supply no policy link.
+
 For measurements that otherwise describe the same configuration,
 collect the fields across all observations and include their dependencies
 before grouping. One source might name only the organization approval

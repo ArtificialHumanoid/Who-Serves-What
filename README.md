@@ -456,6 +456,12 @@ linked copy when the program is unambiguous. If the original lacks
 The leaderboard cannot tell whether a run with unknown conditions is
 the same run.
 
+If several programs match, the leaderboard leaves `program` unset.
+It combines unnamed reports only when the same programs match and
+the reports agree on the relevant settings. For example, two runs
+with different workspace approvals stay separate when the matching
+programs check workspace approval.
+
 For a custom access tier, pass the dated policy in `rules=` and use
 the same tier name in the rule and the study. For example, a custom
 tier can require a Blue workspace grant. Record the custom name in

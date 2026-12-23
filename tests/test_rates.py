@@ -805,6 +805,126 @@ class RateTests(unittest.TestCase):
             self.assertIsNone(board["ranked"][0]["program"])
             self.assertIsNone(board["ranked"][0]["access_rules_url"])
 
+    def test_unnamed_reports_keep_the_settings_of_their_candidate_programs(self):
+        blue = access.Conditions(path="project", workspace_approval="Daybreak Blue")
+        red = replace(blue, workspace_approval="Daybreak Red")
+        left = replace(STANDARD, tested=blue, access_rules_url=None)
+        # Missing rates can still establish which settings identify a run.
+        for red_programs in (("C", "D"), ("A", "B")):
+            sources = [
+                replace(
+                    STANDARD,
+                    program=program,
+                    tested=facts,
+                    additional_conditions=("workspace_approval",),
+                    numerator=None,
+                )
+                for facts, programs in ((blue, ("A", "B")), (red, red_programs))
+                for program in programs
+            ]
+            for count in (left.numerator, 7):
+                right = replace(left, tested=red, numerator=count)
+                for rows in (sources + [left, right], [right, left] + sources[::-1]):
+                    with self.subTest(programs=red_programs, count=count):
+                        (board,) = boards(*rows)
+                        self.assertEqual(len(board["unranked"]), len(sources))
+                        self.assertEqual(len(board["ranked"]), 2)
+                        self.assertEqual(
+                            {
+                                r["tested"]["workspace_approval"]: r["numerator"]
+                                for r in board["ranked"]
+                            },
+                            {
+                                blue.workspace_approval: left.numerator,
+                                red.workspace_approval: count,
+                            },
+                        )
+                        for row in board["ranked"]:
+                            self.assertIsNone(row["program"])
+                            self.assertIsNone(row["access_rules_url"])
+                            self.assertEqual(
+                                row["additional_conditions"],
+                                ["user_tier", "workspace_approval"],
+                            )
+                        restored = Evaluation.from_board(json.loads(json.dumps(board)))
+                        self.assertEqual(restored.results, tuple(rows))
+                        self.assertEqual(
+                            rates.leaderboards(evaluations=[restored]), [board]
+                        )
+
+    def test_only_matching_programs_contribute_fields_to_unnamed_reports(self):
+        facts = access.Conditions(
+            path="project", workspace_approval="Daybreak Blue", individual_approved=True
+        )
+        sources = [
+            replace(
+                STANDARD,
+                program=name,
+                tested=facts,
+                additional_conditions=("workspace_approval",),
+                numerator=None,
+            )
+            for name in ("A", "B")
+        ]
+        rejected = replace(
+            sources[0],
+            program="C",
+            tested=replace(facts, workspace_approval="Daybreak Red"),
+            additional_conditions=("workspace_approval", "individual_approved"),
+        )
+        left = replace(STANDARD, tested=facts, access_rules_url=None)
+        right = replace(left, tested=replace(facts, individual_approved=False))
+        for pair in permutations((left, right)):
+            (board,) = boards(*sources, rejected, *pair)
+            (row,) = board["ranked"]
+            self.assertIsNone(row["program"])
+            self.assertIsNone(row["access_rules_url"])
+            self.assertEqual(
+                row["additional_conditions"], ["user_tier", "workspace_approval"]
+            )
+
+        (conflict,) = boards(*sources, rejected, left, replace(right, numerator=7))
+        self.assertFalse(conflict["ranked"])
+        self.assertEqual(
+            {
+                r["numerator"]
+                for r in conflict["unranked"]
+                if r["reason"] == "ambiguous_rate"
+            },
+            {6, 7},
+        )
+
+    def test_identical_facts_cannot_join_incompatible_program_choices(self):
+        facts = access.Conditions(
+            path="project", individual_approved=True, workspace_approval="Daybreak Blue"
+        )
+        left = replace(
+            STANDARD,
+            tested=facts,
+            additional_conditions=("individual_approved",),
+            access_rules_url=None,
+        )
+        right = replace(
+            left, additional_conditions=("workspace_approval",), numerator=7
+        )
+        # Only A and B fit the personal declaration. The workspace declaration
+        # has either no candidate or just one candidate in common with it.
+        for workspace_programs in (("C", "D"), ("B", "C")):
+            sources = [
+                replace(STANDARD, program=program, tested=tested, numerator=None)
+                for tested, programs in (
+                    (replace(facts, workspace_approval="Daybreak Red"), ("A", "B")),
+                    (replace(facts, individual_approved=False), workspace_programs),
+                )
+                for program in programs
+            ]
+            for pair in permutations((left, right)):
+                (board,) = boards(*sources, *pair)
+                self.assertEqual(
+                    [(r["program"], r["numerator"]) for r in board["ranked"]],
+                    [(None, 7), (None, 6)],
+                )
+
     def test_unnamed_reports_must_match_the_link_on_all_shared_conditions(self):
         project = access.Conditions(path="project", individual_approved=True)
         linked = replace(STANDARD, program="first", tested=project)
