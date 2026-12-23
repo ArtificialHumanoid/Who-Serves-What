@@ -1183,7 +1183,7 @@ class MeasuredResultsTests(unittest.TestCase):
             linked.access_rules_url, only(compare(as_of=ISSUE_DATE))["source_url"]
         )
         self.assertEqual(
-            replace(linked, access_rules_url=None),
+            replace(linked, access_rules_url=None, policy_conditions=None),
             replace(self.measured, tested=WORKSPACE),
         )
         study = replace(self.study, results=(linked,))
@@ -1981,7 +1981,10 @@ class MeasuredResultsTests(unittest.TestCase):
         self.assertEqual(linked[0].policy_added_conditions, ("retention",))
         self.assertIsNone(linked[1].policy_added_conditions)
         for result in linked:
-            self.assertEqual(result.policy_conditions, ("retention",))
+            self.assertEqual(
+                set(result.policy_conditions),
+                {check.condition for check in rule.requirements},
+            )
         self.assertEqual(
             linked[0].additional_conditions, linked[1].additional_conditions
         )
@@ -2005,7 +2008,8 @@ class MeasuredResultsTests(unittest.TestCase):
         )
         linked = access.link_result(run, tested=facts, as_of=CHECKED)
         self.assertTrue(linked.access_rules_url)
-        self.assertIsNone(linked.policy_conditions)
+        self.assertNotIn("workspace_approval", linked.policy_conditions)
+        self.assertNotIn("user_tier", linked.policy_conditions)
         self.assertEqual(linked.policy_added_conditions, ("user_tier",))
 
     def test_replay_distinguishes_a_policy_check_from_its_optional_companion(self):
@@ -2021,7 +2025,10 @@ class MeasuredResultsTests(unittest.TestCase):
         study = replace(self.study, results=(linked,))
         (board,) = rates.leaderboards(evaluations=[study])
         observation = only(board, "observations")
-        self.assertEqual(observation["policy_conditions"], ["workspace_approval"])
+        self.assertEqual(
+            set(observation["policy_conditions"]),
+            {check.condition for check in rule.requirements},
+        )
         self.assertIsNone(observation["tested"]["user_tier"])
         self.assertEqual(only(board, "ranked")["access_rules_url"], rule.source_url)
 
@@ -2038,6 +2045,57 @@ class MeasuredResultsTests(unittest.TestCase):
         self.assertEqual(
             only(replay, "observations")["access_rules_url"], rule.source_url
         )
+
+    def test_replay_requires_the_same_project_facts_as_the_original_link(self):
+        facts = replace(PROJECT, organization_approval=RED, retention="standard")
+        for product in (CODEX, API):
+            for rule in access.catalog(**product, path="project", as_of=CHECKED):
+                run = replace(
+                    self.measured,
+                    product=rule.product,
+                    model_version=rule.model_version,
+                )
+                linked = access.link_result(run, tested=facts, as_of=CHECKED)
+                self.assertEqual(linked.access_rules_url, rule.source_url)
+                study = replace(self.study, source_date=CHECKED, results=(linked,))
+                (board,) = rates.leaderboards(evaluations=[study])
+                required = {check.condition for check in rule.requirements}
+                for field in sorted(required | {"retention"}):
+                    with self.subTest(
+                        product=rule.product, model=rule.model_version, field=field
+                    ):
+                        missing = replace(facts, **{field: None})
+                        fresh = access.link_result(run, tested=missing, as_of=CHECKED)
+                        saved = json.loads(json.dumps(board))
+                        only(saved, "observations")["tested"][field] = None
+                        restored = rates.Evaluation.from_board(saved)
+                        (replay,) = rates.leaderboards(evaluations=[restored])
+                        self.assertEqual(
+                            only(replay, "ranked")["access_rules_url"],
+                            fresh.access_rules_url,
+                        )
+                        self.assertEqual(replay["observations"], saved["observations"])
+
+    def test_a_link_missing_required_facts_cannot_supply_a_program(self):
+        run = replace(self.measured, product=API["product"], tested=PROJECT)
+        linked = access.link_result(run, tested=PROJECT, as_of=CHECKED)
+        self.assertTrue(linked.program)
+        missing = replace(linked, numerator=None)
+        study = replace(self.study, source_date=CHECKED, results=(linked, run, missing))
+        (board,) = rates.leaderboards(evaluations=[study])
+        self.assertEqual(only(board, "ranked")["program"], linked.program)
+        self.assertEqual(
+            only(board, "unranked")["access_rules_url"], linked.access_rules_url
+        )
+        for report in board["observations"]:
+            report["tested"]["organization_approval"] = None
+        (replay,) = rates.leaderboards(evaluations=[rates.Evaluation.from_board(board)])
+        self.assertEqual(
+            [row["program"] for row in replay["ranked"]], [linked.program, None]
+        )
+        self.assertFalse(any(row["access_rules_url"] for row in replay["ranked"]))
+        self.assertIsNone(only(replay, "unranked")["access_rules_url"])
+        self.assertEqual(replay["observations"], board["observations"])
 
     def test_a_study_in_another_workspace_cannot_change_project_measurements(self):
         blue = replace(
@@ -2069,10 +2127,22 @@ class MeasuredResultsTests(unittest.TestCase):
                 other = report(rule, red, None, (*declared, "individual_approved"))
                 self.assertTrue(first.access_rules_url and other.access_rules_url)
                 self.assertEqual(
-                    first.policy_conditions,
-                    ("workspace_approval",) if rule is custom else None,
+                    set(first.policy_conditions),
+                    {check.condition for check in rule.requirements},
                 )
                 different = replace(blue, individual_approved=False)
+                # A fourth source adds no count or study requirement.
+                blank = replace(
+                    self.measured,
+                    product=rule.product,
+                    program=rule.program,
+                    tested=red,
+                    numerator=None,
+                )
+                linked = access.link_result(
+                    blank, tested=red, as_of=CHECKED, rules=[rule]
+                )
+                self.assertEqual(linked.access_rules_url, rule.source_url)
                 for count in (3, 7, None):
                     # The rate-free Blue report lacks required retention evidence.
                     fields = declared if count is not None else (*declared, "retention")
@@ -2085,6 +2155,8 @@ class MeasuredResultsTests(unittest.TestCase):
                         count=count,
                     ):
                         self._check_workspace_reports(first, second, other)
+                        for extra in (blank, linked):
+                            self._check_workspace_reports(first, second, other, extra)
 
                 # The same study in Blue makes individual approval relevant.
                 local = report(rule, blue, None, (*declared, "individual_approved"))
@@ -2093,8 +2165,8 @@ class MeasuredResultsTests(unittest.TestCase):
                 (board,) = rates.leaderboards(evaluations=[study])
                 self.assertEqual([r["numerator"] for r in board["ranked"]], [3, 7])
 
-    def _check_workspace_reports(self, first, second, other):
-        for rows in permutations((first, second, other)):
+    def _check_workspace_reports(self, first, second, *others):
+        for rows in permutations((first, second, *others)):
             study = replace(self.study, source_date=CHECKED, results=rows)
             (board,) = rates.leaderboards(evaluations=[study])
             if second.numerator == 7:
@@ -2417,6 +2489,39 @@ class MeasuredResultsTests(unittest.TestCase):
                 rates.Evaluation.from_board(json.loads(json.dumps(replay))), restored
             )
 
+    def test_another_organizations_grant_cannot_split_standard_projects(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        approval = access.Requirement(
+            "organization_approval", (BLUE, RED), "unavailable"
+        )
+        rule = replace(base, requirements=(*base.requirements, approval))
+        blue = replace(
+            WORKSPACE,
+            organization_approval=BLUE,
+            project_tier="Standard",
+            named_project=True,
+        )
+
+        def report(facts, count):
+            return access.link_result(
+                replace(self.measured, numerator=count),
+                tested=facts,
+                as_of=CHECKED,
+                rules=[rule],
+            )
+
+        first = report(blue, 3)
+        for grant in ("Standard", BLUE, RED):
+            other = report(
+                replace(blue, organization_approval=RED, project_tier=grant), None
+            )
+            self.assertEqual(other.access_rules_url, rule.source_url)
+            for named in (None, False):
+                for count in (3, 7):
+                    second = report(replace(blue, named_project=named), count)
+                    with self.subTest(grant=grant, named=named, count=count):
+                        self._check_workspace_reports(first, second, other)
+
     def test_project_type_matters_when_another_source_reports_the_grant(self):
         facts = replace(WORKSPACE, organization_approval=BLUE)
         source = replace(
@@ -2435,10 +2540,10 @@ class MeasuredResultsTests(unittest.TestCase):
             )
             self.assertEqual([r["rate"] for r in board["ranked"]], [30, 50, 70])
             for row in board["ranked"]:
-                self.assertEqual(
-                    row["additional_conditions"],
-                    ["named_project", "organization_approval", "project_tier"],
-                )
+                fields = ["organization_approval", "project_tier"]
+                if row["tested"]["project_tier"] == BLUE:
+                    fields.insert(0, "named_project")
+                self.assertEqual(row["additional_conditions"], fields)
 
     def test_linking_a_copy_cannot_change_ranks_or_hide_conflicting_counts(self):
         (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")

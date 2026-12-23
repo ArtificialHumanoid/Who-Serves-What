@@ -581,7 +581,7 @@ Custom rules can add conditions to a path. Preserve the values in
 | Field | What it records |
 | --- | --- |
 | `additional_conditions` | The study's declarations, extra policy checks, and their comparison fields. |
-| `policy_conditions` | Checks the policy requires beyond the sign-in path, including any the study also requires. |
+| `policy_conditions` | All required policy fields, including sign-in facts and any fields the study also requires. |
 | `policy_added_conditions` | Fields added during linking. Subtract this subset from `additional_conditions` to recover the study's declarations. |
 
 For example, if a project rule checks workspace approval, compare both
@@ -592,7 +592,17 @@ comparison, require evidence for the policy and the study. A companion
 field such as the user tier may be unknown if neither requires it.
 A reported grant still needs supporting approval.
 
-Older observations can lack `policy_conditions`. Use recorded additions
+Grouping by a sign-in setting does not establish that its value is
+required. For example, a project run always records retention, which
+some policies leave optional. Save the required fields when linking.
+On replay, check those fields, the study requirements, and the grant
+prerequisites against the saved facts. A link with incomplete evidence
+cannot supply a program or support a displayed measurement. Preserve
+the original URL in the observation.
+
+Older observations can omit required sign-in fields from
+`policy_conditions` or lack the list entirely. Replay cannot recover
+an unrecorded requirement from a newer policy. Use recorded additions
 that the study's declarations and their dependencies cannot explain
 to identify settings for comparison. The record cannot establish every
 check the policy and study shared. If `policy_added_conditions` is also
@@ -608,15 +618,20 @@ program's sources, and their dependencies. For example, if only one
 program checks individual approval, that check cannot split two
 measurements of a different program.
 
-Separate configurations even when the product has no program. First
-group by the policy checks and their dependencies. Within each group,
-compare settings that every source identifies, then settings identified
-by linked sources, and finally those identified by any remaining source.
-Each step keeps the distinctions established by the previous one.
-For example, if every study compares workspace approval, separate
-Blue and Red runs before applying a requirement unique to a Red study.
-Use the same procedure to identify each named program's configurations
-before matching unnamed reports.
+Separate configurations even when the product has no program. Start
+with policy checks. Within each group, identify the reports that
+declare each remaining setting. If every report that declares one
+setting also declares another, and some declare only the latter,
+compare the more widely declared setting first. Among independent
+settings, use those from linked reports first. Repeat within each
+resulting group until every applicable setting has been compared.
+Use the same procedure for each named program before matching
+unnamed reports.
+
+For example, suppose Blue and Red studies specify workspace approval
+and only the Red study specifies individual approval. Separate the
+workspaces before comparing individual approval within Red. A report
+declaring neither setting leaves both sets of declarations unchanged.
 
 Compare an unnamed report with those confirmed settings. Then include
 the fields from all reports that could still join that configuration.
@@ -647,10 +662,13 @@ individual approval relevant. A report that fits A or B also stays
 separate from one that fits B or C. These comparisons leave the
 program unknown and supply no policy link.
 
-For measurements that otherwise describe the same configuration,
-collect the fields across all observations and include their dependencies
-before grouping. One source might name only the organization approval
-while another reports a project grant that requires a named project.
+Compare each grant with its paired approval even if only one is
+declared. Resolve further prerequisites using each run's own grant.
+For example, a workspace run that also reports a Blue or Red project
+grant needs a named project. A Standard grant on another run adds
+no such requirement. Project type always matters for project sign-in
+or when a study explicitly requires it.
+
 If one source requires workspace retention,
 use each observation's retention setting. A source can identify
 retention as relevant even when it omits the rate. Its row remains

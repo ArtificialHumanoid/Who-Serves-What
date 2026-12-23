@@ -116,11 +116,18 @@ class Conditions:
             for check in self._grant_checks(path)
         )
 
-    def _comparison_fields(self, names):
+    @staticmethod
+    def _paired_fields(names):
         """Keep paired facts distinct even when a source names only one."""
         fields = set(names)
         for path in _grant_paths(fields):
             fields.update(_GRANTS[path])
+        return fields
+
+    def _comparison_fields(self, names):
+        """Resolve grant prerequisites for this tested configuration alone."""
+        fields = self._paired_fields(names)
+        for path in _grant_paths(fields):
             fields.update(c.condition for c in self._grant_checks(path))
         return fields
 
@@ -687,6 +694,20 @@ def _matches_daybreak_tier(tier, tested):
     return getattr(tested, grant) == tier
 
 
+def _supports_measurement(result, tested, required):
+    """Apply the same sign-in checks when linking and replaying a measurement."""
+    openai = result.provider == "OpenAI"
+    return (
+        tested.model_access is True
+        and tested._supports_link(required, check_path=openai)
+        and (
+            not openai
+            or result.access_tier not in _TIERS
+            or _matches_daybreak_tier(result.access_tier, tested)
+        )
+    )
+
+
 def link_result(
     result: "rates.Result", *, tested: Conditions, as_of: str, rules=PUBLISHED
 ) -> "rates.Result":
@@ -722,24 +743,22 @@ def link_result(
     # A definite decision requires all sources to agree on the program.
     program = evidence[0].program
     study_fields = result._study_requirements()
-    required = decision.required.union(study_fields)
+    policy = set(decision.required)
+    if result.provider == "OpenAI" and result.access_tier == "Standard":
+        # Standard tier matching requires evidence that Daybreak was off.
+        policy.add("request_enabled")
+    required = policy.union(study_fields)
     if (
         decision.status not in (_STANDARD, _REDUCED)
         or decision.status != result.safeguards
         or (program is not None and not _present(program))
         or (result.program is not None and result.program != program)
         or len({r.source_url for r in evidence}) != 1
-        or not tested._supports_link(required, check_path=result.provider == "OpenAI")
-        or (
-            result.provider == "OpenAI"
-            and result.access_tier in _TIERS
-            and not _matches_daybreak_tier(result.access_tier, tested)
-        )
+        or not _supports_measurement(result, tested, required)
     ):
         return result
     # Record what the policy checks even when the study already requires it.
     # Linking can also add a companion field for a study-only declaration.
-    policy = tested._additional_fields(decision.required)
     compared = tested._comparison_fields(required)
     added = tested._additional_fields(compared) - study_fields
     return replace(
@@ -747,7 +766,7 @@ def link_result(
         program=program,
         tested=tested,
         additional_conditions=tuple(study_fields | added),
-        policy_conditions=tuple(policy) or None,
+        policy_conditions=tuple(policy),
         policy_added_conditions=tuple(added) or None,
         access_rules_url=evidence[0].source_url,
     )

@@ -1016,7 +1016,10 @@ class RateTests(unittest.TestCase):
 
     def test_identical_facts_cannot_join_incompatible_program_choices(self):
         facts = access.Conditions(
-            path="project", individual_approved=True, workspace_approval="Daybreak Blue"
+            path="project",
+            model_access=True,
+            individual_approved=True,
+            workspace_approval="Daybreak Blue",
         )
         left = replace(
             STANDARD,
@@ -1027,9 +1030,17 @@ class RateTests(unittest.TestCase):
         right = replace(
             left, additional_conditions=("workspace_approval",), numerator=7
         )
+        # The policy can require the workspace even if the study did not.
+        linked = replace(
+            right,
+            access_rules_url=STANDARD.access_rules_url,
+            additional_conditions=("workspace_approval", "user_tier"),
+            policy_conditions=("model_access", "workspace_approval"),
+            policy_added_conditions=("workspace_approval", "user_tier"),
+        )
         # Only A and B fit the personal declaration. The workspace declaration
         # has either no candidate or just one candidate in common with it.
-        for workspace_programs in (("C", "D"), ("B", "C")):
+        for workspace_programs in ((), ("C", "D"), ("B", "C")):
             sources = [
                 replace(STANDARD, program=program, tested=tested, numerator=None)
                 for tested, programs in (
@@ -1038,12 +1049,13 @@ class RateTests(unittest.TestCase):
                 )
                 for program in programs
             ]
-            for pair in permutations((left, right)):
-                (board,) = boards(*sources, *pair)
-                self.assertEqual(
-                    [(r["program"], r["numerator"]) for r in board["ranked"]],
-                    [(None, 7), (None, 6)],
-                )
+            for workspace in (right, linked):
+                for pair in permutations((left, workspace)):
+                    (board,) = boards(*sources, *pair)
+                    self.assertEqual(
+                        [(r["program"], r["numerator"]) for r in board["ranked"]],
+                        [(None, 7), (None, 6)],
+                    )
 
     def test_unnamed_reports_must_match_the_link_on_all_shared_conditions(self):
         project = access.Conditions(path="project", individual_approved=True)
