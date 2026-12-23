@@ -1,8 +1,13 @@
 """Read provider sources and validate the shared parts of a discovery report."""
 
+import hashlib
 import re
+from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from http.client import HTTPException
+from itertools import cycle
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
@@ -16,30 +21,179 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 _OPENER = build_opener(_NoRedirect)
+_CAPTURES = ContextVar("captures", default=None)
+_SAVED = ContextVar("saved", default=None)
+# A fenced code block opens with three or more backticks or tildes, also in a
+# quotation or a list item. Text between backticks on one line opens none.
+_FENCE = re.compile(r"(?:[>\s]|([-*+]|\d{1,9}[.)])\s)*(`{3,}(?=[^`]*$)|~{3,})(.*)")
 
 
-def read(url, *, api_key=None):
+def utc_now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def digest(text):
+    """Hash the UTF-8 bytes of a response body."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def page_lines(text):
+    """
+    Split a page into the lines that an editor numbers.
+
+    A line ends at a line feed, a carriage return, or the pair, as in Markdown.
+    `str.splitlines` also breaks at a form feed and at several separators,
+    which would let two table rows share one numbered line.
+    """
+    return re.split(r"\r\n|\r|\n", text)
+
+
+def outside_code(text):
+    """
+    Split a page into its lines, each line of a fenced code block left empty.
+
+    In a sample, a comment can look like a heading and a pipe like a table.
+    """
+    lines, fence = [], None
+    for line in page_lines(text):
+        mark = _FENCE.match(line)
+        lines.append("" if fence or mark else line)
+        if fence is None:
+            fence = mark and mark[2]
+        elif mark and mark[2].startswith(fence) and not (mark[1] or mark[3].strip()):
+            # The line that closes a block starts no list item and holds no text.
+            fence = None
+    return lines
+
+
+def _replayable(capture):
+    """Tell whether a saved capture names its address and holds text or an error."""
+    if not isinstance(capture, dict):
+        return False
+    body = capture.get("error" if "error" in capture else "text")
+    return isinstance(capture.get("url"), str) and isinstance(body, str)
+
+
+def saved_responses(captures):
+    """Group saved captures by address so a replay can serve them in order."""
+    saved = defaultdict(list)
+    for capture in captures:
+        if not _replayable(capture):
+            raise ValueError(
+                "Each saved response needs a url and either text or an error"
+            )
+        saved[capture["url"]].append(capture)
+    return {address: cycle(responses) for address, responses in saved.items()}
+
+
+class _Captures(list):
+    """The responses read in one block, and every table row parsed from them."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows = {}
+
+
+@contextmanager
+def capturing(saved=None):
+    """
+    Record every response read in this block.
+
+    # Parameters
+    - `saved`: the result of `saved_responses`. It replaces the network. Each
+      address serves its saved responses in order and starts over after the
+      last one. A saved capture with an `error` fails that read again.
+
+    # Returns
+    - The list that receives one capture per read, with the address, the
+      retrieval time, the SHA-256 of the body, its size, and its text. A read
+      that fails leaves the address, the time, and the `error` instead, so a
+      replay fails at the same read. Its `rows` maps each table row that
+      `table` read to its cells by heading, which tells a row that a collector
+      rejected from one it missed.
+    """
+    captures = _Captures()
+    recording, replaying = _CAPTURES.set(captures), _SAVED.set(saved)
+    try:
+        yield captures
+    finally:
+        _SAVED.reset(replaying)
+        _CAPTURES.reset(recording)
+
+
+def _replay(address, saved):
+    """Return the next saved text for an address, or the reason it cannot be read."""
+    if address not in saved:
+        return None, f"No saved response for {address}", utc_now()
+    capture = next(saved[address])
+    retrieved_at = capture.get("retrieved_at") or utc_now()
+    if "error" in capture:
+        return None, capture["error"], retrieved_at
+    text = capture["text"]
+    if capture.get("sha256", digest(text)) != digest(text):
+        return None, f"The saved response for {address} fails its hash", retrieved_at
+    return text, None, retrieved_at
+
+
+def _fetch(url, address, api_key, key_header):
+    """Return the text at a URL, or the reason it cannot be read."""
     request = Request(url, headers={"User-Agent": "Who-Serves-What"})
     if api_key:
-        request.add_unredirected_header("Authorization", f"Bearer {api_key}")
+        bearer = key_header == "Authorization"
+        request.add_unredirected_header(
+            key_header, f"Bearer {api_key}" if bearer else api_key
+        )
     try:
         with _OPENER.open(request, timeout=20) as response:
             if response.status != 200:
-                raise CollectionError("Expected a complete HTTP response")
-            return response.read().decode("utf-8")
+                return None, "Expected a complete HTTP response"
+            return response.read().decode("utf-8"), None
     except (OSError, HTTPException, ValueError):
         # A transport exception can contain headers or an opaque pagination token.
-        raise CollectionError(f"Could not read {url.partition('?')[0]}") from None
+        return None, f"Could not read {address}"
+
+
+def read(url, *, api_key=None, key_header="Authorization"):
+    """Read one address as text. A key travels only to the requested host."""
+    address = url.partition("?")[0]
+    saved = _SAVED.get()
+    if saved is None:
+        text, error = _fetch(url, address, api_key, key_header)
+        retrieved_at = utc_now()
+    else:
+        text, error, retrieved_at = _replay(address, saved)
+    captures = _CAPTURES.get()
+    if captures is not None:
+        capture = {"url": address, "retrieved_at": retrieved_at}
+        if error is None:
+            capture.update(
+                sha256=digest(text), bytes=len(text.encode("utf-8")), text=text
+            )
+        else:
+            capture["error"] = error
+        captures.append(capture)
+    if error is not None:
+        raise CollectionError(error)
+    return text
 
 
 def section(text, title):
-    lines = text.splitlines()
+    """
+    Return the lines below a heading, with every sub-heading and its lines.
+
+    A table that a sub-heading splits then counts as two, so `table` fails
+    instead of returning the part above the sub-heading. Code samples are
+    left empty.
+    """
+    lines = outside_code(text)
     starts = [i for i, line in enumerate(lines) if line.strip() == title]
     if len(starts) != 1:
         raise CollectionError(f"Expected one section named {title}")
     start = starts[0] + 1
+    level = title.index(" ")
+    ends = re.compile(rf"#{{1,{level}}}(?!#)")
     end = next(
-        (i for i in range(start, len(lines)) if lines[i].startswith("#")), len(lines)
+        (i for i in range(start, len(lines)) if ends.match(lines[i])), len(lines)
     )
     return "\n".join(lines[start:end])
 
@@ -49,12 +203,10 @@ def table(section, required):
     blocks = [block for block in re.split(r"\n[ \t]*\n", section) if "|" in block]
     if len(blocks) != 1:
         raise CollectionError(f"Expected one {required[0]} table")
-    rows = []
-    for line in blocks[0].strip().splitlines():
-        line = line.strip()
-        if not line.startswith("|") or not line.endswith("|"):
-            raise CollectionError(f"Incomplete {required[0]} table row")
-        rows.append([cell.strip() for cell in line[1:-1].split("|")])
+    lines = [line.strip() for line in page_lines(blocks[0].strip())]
+    if not all(line.startswith("|") and line.endswith("|") for line in lines):
+        raise CollectionError(f"Incomplete {required[0]} table row")
+    rows = [[cell.strip() for cell in line[1:-1].split("|")] for line in lines]
     if len(rows) < 3:
         raise CollectionError("Missing or empty table")
     header, rule, *data = rows
@@ -68,10 +220,13 @@ def table(section, required):
     ):
         raise CollectionError(f"Invalid column headings for {required[0]}")
     indexed = {}
-    for row in data:
+    captures = _CAPTURES.get()
+    for line, row in zip(lines[2:], data):
         if len(row) != len(header) or not all(row) or row[0] in indexed:
             raise CollectionError(f"Invalid or duplicate {required[0]} row")
         indexed[row[0]] = dict(zip(header[1:], row[1:]))
+        if captures is not None:
+            captures.rows[line] = dict(zip(header, row))
     return indexed
 
 
@@ -94,7 +249,7 @@ def table_model_id(text, pattern, seen):
 def report(sources, offerings, review):
     """Return a JSON-compatible report after all requested sources have been read."""
     return {
-        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "checked_at": utc_now(),
         "sources": sources,
         "offerings": offerings,
         "review": review,

@@ -421,16 +421,25 @@ class FireworksTests(unittest.TestCase):
             {"models": [model("beta", "true")]},
             {"models": [model("beta", lora="true")]},
             {"models": [model("beta")], "nextPageToken": "secret-token"},
+            {"models": [model("beta")], "nextPageToken": 5},
             URLError("private test-key secret-token"),
+            # A number too long to convert, nesting too deep to follow, and
+            # a token that cannot be sent are failures of the source as well.
+            '{"models": [], "total": ' + "9" * 5000 + "}",
+            "[" * 100000,
+            {"models": [model("beta")], "nextPageToken": "\ud83d"},
         ]:
             self.pages = {"": first, "secret-token": invalid}
             with (
-                self.subTest(page=invalid),
+                self.subTest(page=str(invalid)[:60]),
                 self.assertRaises(fireworks.CollectionError) as failure,
             ):
                 fireworks.collect(api_key="test-key")
             self.assertNotIn("test-key", str(failure.exception))
             self.assertNotIn("secret-token", str(failure.exception))
+        self.assertEqual(
+            str(failure.exception), "Invalid or repeated Fireworks pagination token"
+        )
 
 
 if __name__ == "__main__":

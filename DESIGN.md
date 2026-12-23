@@ -22,6 +22,16 @@
   - [Collection and attribution](#collection-and-attribution)
     - [Checking the agent scores](#checking-the-agent-scores)
 - [Host sources](#host-sources)
+- [Automated refreshes](#automated-refreshes)
+  - [Records and evidence](#records-and-evidence)
+  - [Accepting a change](#accepting-a-change)
+  - [Changes left to a maintainer](#changes-left-to-a-maintainer)
+  - [Failures and stale sources](#failures-and-stale-sources)
+  - [Publication](#publication)
+  - [Operating the workflow](#operating-the-workflow)
+  - [Artificial Analysis scores](#artificial-analysis-scores)
+  - [Benchmark Heaven’s daily refresh](#benchmark-heavens-daily-refresh)
+  - [Work that remains](#work-that-remains)
 - [Provider comparisons](#provider-comparisons)
   - [Eligibility](#eligibility)
   - [Cost and performance](#cost-and-performance)
@@ -781,6 +791,10 @@ leaderboard without fetching the source, verifying the attribution, or
 saving a record of the run. The [host collectors](#host-sources) check
 adapter support separately.
 
+The [automated refresh](#automated-refreshes) covers the two host catalogs
+and records the evidence for each row. The bundled scores above are still
+entered by hand.
+
 Benchmark Heaven [stages daily updates][refresh]. Its [observation API][observations]
 distinguishes measured, self-reported, and derived scores. Each observation
 records the source URL, dates, hash, and location within the source.
@@ -818,6 +832,403 @@ Accepting an externally trained adapter requires additional evidence.
 | [CoreWeave serverless](src/who_serves_what/coreweave.py) | [CoreWeave’s import guide][cw] gives base IDs, maximum ranks, and upload requirements. | This is first-party evidence for the documented limits. A deployment test would establish whether a specific adapter works. |
 | [Fireworks serverless](src/who_serves_what/fireworks.py) | The [serverless guide][fs] and [compatibility table][ft] cover supported bases, ranks, and target weights. | The optional [List Models API][fa] checks `supportsServerlessLora` for a base. It cannot establish every upload constraint. |
 | Fireworks dedicated | The [deployment guide][fd] and [import rules][fi] cover uploaded adapters. The collector infers candidate bases from the [training table][fm]. | The optional [List Models API][fa] checks `supportsLora`. Confirmation from Fireworks or a successful import and deployment would establish support for the exact base and adapter. |
+
+## Automated refreshes
+
+[`refresh.run`](src/who_serves_what/refresh.py) begins
+[issue #5](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/5).
+It collects the chosen sources, compares each with the last accepted
+snapshot, and returns the next snapshot, a report, and the pages it read.
+It writes nothing. Storing and publishing are separate steps, so every
+run is a dry run until its result is saved.
+
+The [refresh workflow](.github/workflows/refresh.yml) runs it daily and on
+demand for the CoreWeave and Fireworks catalogs. A collector for
+[AA’s coding agent board](#artificial-analysis-scores) runs with the
+caller’s key and stays out of the published copy.
+
+### Records and evidence
+
+A snapshot holds the accepted `data` and the `health` of each source, by
+source name. The data of a source lists its current `records`, the
+`withdrawn` and `frozen` ones, its benchmark `editions`, and when it last
+changed under `accepted_at`. Under `sources` it names the pages that it
+rests on or refers to.
+
+A record keeps the same identity from run to run, so a reordered table
+yields the same records.
+
+| Kind | Identity | Basis |
+| --- | --- | --- |
+| Offering | Host, deployment type, base ID | `documented`, or `inferred` for dedicated deployments on Fireworks |
+| Review item | Host, deployment type, base ID, reason | `documented` |
+| Component score | View, task, benchmark, version, AA’s row ID | `measured` |
+| Index score | View, scope, index, version, AA’s row ID | `derived` |
+
+`self-reported` is reserved for a vendor’s own table. No automated source
+has that basis yet. Fireworks does not name the bases that accept an
+imported adapter on dedicated GPUs, so the collector
+[infers them](#host-sources) from its training table.
+
+An offering quotes each table row with a cell that holds only its base ID, on
+the page that lists the bases for its deployment type. That page is
+CoreWeave’s guide, Fireworks’ serverless guide, or Fireworks’ training page.
+`verified_fields` lists the values that the row states. What another passage
+states has no quote, and [Accepting a change](#accepting-a-change) lists it by
+source. The pages are named under `sources`, and `health` holds the address
+and the hash of each page that the latest confirming run read. This entry
+comes from the run of December 23, 2026.
+
+```json
+{
+  "url": "https://docs.coreweave.com/products/inference/serverless/lora.md",
+  "retrieved_at": "2026-12-23T01:53:22.139624+00:00",
+  "sha256": "90b253a801755a04ce3b8efd70a9426aa9122ad3d9ad94162e99b5740ba54caf",
+  "location": {"line": 108},
+  "quote": "| `Qwen/Qwen3.6-35B-A3B` | 16 |"
+}
+```
+
+A documentation row is located by its line, as an editor numbers lines:
+a line ends at a line feed, a carriage return, or the pair. The collectors
+split a page the same way, so a row they read is a line that can be
+quoted. An API score is located by its page and a JSON pointer such as
+`/data/3/evaluations/1/score`, and its quote is the number as the source
+wrote it. A derived record also keeps its formula and its inputs, each
+with a pointer of its own.
+
+`observed_at` is the time of the run that first accepted the current value.
+A later run that finds the same value leaves the record, its evidence, and
+that time untouched. The line then refers to the page version that the hash
+identifies. A later version of this package that labels or quotes a record
+differently therefore changes the stored record only when its value
+changes. `history` keeps each earlier value with its evidence and the time
+it was replaced or withdrawn. A row that disappears moves to `withdrawn`
+with the date. If it returns, the absence stays in its history.
+
+The snapshot’s `revision` is the SHA-256 of its accepted data in canonical
+JSON. It excludes `health`, which changes on every run, so an unchanged
+rerun keeps its revision. The `checksum` is the SHA-256 of the rest of the
+snapshot, `health` included, so it identifies one run’s copy.
+A snapshot that fails either hash, or lacks the state of a source whose
+data it holds, is refused by `refresh.run`, `refresh.load`, `refresh.save`,
+`refresh.publication`, and `refresh.published`.
+Both hashes detect damage and stale copies. Neither is a signature.
+
+### Accepting a change
+
+1. Collect the source and record every response, a failed read included.
+2. Read each quoted location again in the recorded response. The row or
+   number found there has to equal the quote, and one quoted row has to
+   state every checked field.
+3. Compare identities with the accepted records to stage additions,
+   corrections, and removals. Duplicate identities fail the source. So
+   does an empty result where records existed.
+4. Hold the source if anything is
+   [left to a maintainer](#changes-left-to-a-maintainer).
+5. Collect again after `recheck_after` seconds. The second read has to
+   show the same additions and corrections and the same absences. The
+   workflow waits 60 seconds.
+6. Accept the staged changes. A row that only the second read shows waits
+   for the next run.
+
+Step 2 shares with the collector only the splitting of a page into lines and
+the leaving out of code samples. It splits each quoted row into cells and
+looks for the base ID and every checked value in one row, which catches a
+value taken from another base’s row or from another page. It cannot tell which
+column a value came from, or which table of the page a row belongs to. Both
+rest on the collector and its tests. A review item has no checked field. Its
+evidence is each row with its base ID in a cell, and a base that only an API
+lists has none. Review items are published like offers, to tell readers that
+an offer is unsettled. They do not hold their source or raise an alert. The
+`review` list of a report is separate and names what waits for a maintainer.
+
+An absence is compared with the captured page too. An offer that leaves the
+result is withdrawn if the page that lists the bases for its deployment type
+no longer names the base. It is also withdrawn if the collector read a table
+row for the base and rejected it. Fireworks’ training table can keep a base
+without LoRA, for example. If the collector read no row for the base and the
+page still names it, the layout may have changed instead, so the source
+waits. Any line with the base ID counts, in a table, a list, a sentence, or a
+code sample. A longer ID, such as `Lab/Base-mini` for `Lab/Base`, does not,
+and neither does a display name alone. Each host’s guide uses one base in its
+examples, so the loss of that base waits unless the examples change with the
+table.
+
+An offer whose targets or API flag no longer settle it is withdrawn, and a
+review item takes its place. If a host moves a row to another page, the offer
+is recorded as withdrawn.
+
+A collector reads its table from one named section, which includes the
+sub-headings. If a host divides the table with one, or adds another table to
+the section, the collector finds two tables where it expects one, and the
+source fails. A base that is listed only in another section or on another
+page is not reported.
+
+| Source | Checked against the quoted row or number | Left to the collector’s tests |
+| --- | --- | --- |
+| CoreWeave serverless | Base ID, maximum rank | Upload requirements, which the guide states in prose |
+| Fireworks serverless | Base ID, display name, adapters loaded at once | Rank limits, which combine the table with the import rule. Targets, which come from a second table |
+| Fireworks dedicated | Base ID, display name | Rank limits, which the import rules state in prose |
+| AA scores | Each score and each input of an index | AA’s row ID, the benchmark and its version, and the names of the model release and agent setup |
+
+That a host accepts adapters trained elsewhere comes from sentences in its
+guides. The collector requires those sentences, and the record does not quote
+them.
+
+### Changes left to a maintainer
+
+| Reason | Raised when |
+| --- | --- |
+| `new_edition`, `retired_edition` | A benchmark or index version appears or disappears |
+| `relabelled` | A score keeps its row ID and changes its model release or agent setup, also when it returns after an absence |
+| `identity_changed` | A score with the names of a row that left, in this run or an earlier one, appears under another ID |
+| `still_named` | An offer leaves the result, the collector read no table row for its base, and the page still names the base |
+| `mass_withdrawal` | More than ten of a source’s records, or more than half of them, disappear in one run |
+| `derived_mismatch` | AA’s index differs from the mean of its components by more than rounding allows |
+| `unassigned_benchmark` | The collector has no task for a component benchmark |
+| `unidentified_model`, `ambiguous_labels` | A row has no model name, or two rows share their names |
+
+Each item’s `id` is a hash of its source and its content. Passing the
+`id` in `approved` accepts that item alone. Until every item of a source
+is approved, the source keeps its last accepted data, and the summary
+lists what it proposes.
+
+- The first six reasons describe a change to the accepted data. Their
+  `id` also covers the accepted state that the change departs from, so the
+  same change at a later date needs a new approval.
+- The last four describe the source as it stands, and the `id` lasts while
+  the description does. A `derived_mismatch` names the row, its index, and
+  its components. `ambiguous_labels` names the rows that share the names.
+- An approved edition covers the edition and not the rows it brings. Those
+  are checked like any other addition, against the capture and a second
+  read. Scores of a new edition keep arriving, and an approval tied to
+  them would lapse before a maintainer could give it.
+
+A host’s base ID is what a caller sends to it, so the ID alone identifies
+an offer. A renamed ID is one removal and one addition, and a new display
+name is a correction. The exception is a serverless offer on Fireworks, whose
+targets are found by that name in a second table. A name that changes on only
+one of the two pages withdraws the offer, and a review item takes its place
+until the pages agree. None of these changes waits by itself. The old ID of a
+renamed base counts as a loss, so the limits on losses and `still_named` apply
+to it.
+
+The snapshot keeps an approval in `health` while its item is still raised,
+so an item that stands from day to day is approved once. The approval
+lapses when the item changes or is no longer raised. A run that cannot
+read the source leaves its held items and its approvals as they were, and
+keeps an approval given in that run for one of those items. The report
+lists the approvals each run relied on, and under `unmatched` every id
+that names no item of the sources it collected.
+
+Once a maintainer approves a retired edition, its rows move to `frozen`
+with the date. `refresh.evaluations` still returns them, so a ranking for
+the earlier version stays reproducible. Rows that left the edition in
+earlier runs are dated as withdrawn and are not part of the frozen
+ranking, so an edition that AA retires row by row would freeze incomplete.
+If a retired edition returns, that waits for a maintainer as well. The rows
+it lists again rejoin the accepted ones with their history, and its other
+frozen rows are dated as withdrawn.
+
+A harness version that changes on the same row counts as a correction.
+The earlier score stays in the history with the harness version that
+produced it.
+
+### Failures and stale sources
+
+A source that cannot be read or interpreted fails alone, unless its host
+answers so slowly that the run reaches a [time
+limit](#operating-the-workflow). One that is unavailable, departs from the
+format its collector expects, sends text or a number that cannot be stored,
+fails the evidence check, or is contradicted by the second read keeps its last
+accepted data and dates. `health` records its status, its last confirmation,
+the time its failures began, and the number of consecutive unconfirmed runs. A
+source goes `stale` when no run has confirmed it for `stale_after`, which
+defaults to two days. `alerts` names every source that failed, is held, or is
+stale.
+
+Any other error is a defect in this package. It ends the run before a
+snapshot is returned, so nothing is accepted. `refresh.run` also refuses a
+request before it reads anything: an unknown source, options that do not
+fit a collector, a key that cannot be sent, a wait below zero or above one
+day, an approval that is not text, a saved response without an address, or a
+time that precedes the accepted snapshot. Times are stored in UTC.
+
+### Publication
+
+`refresh.publication` returns the copy for a public address. It omits
+each source whose terms bar redistribution, with its data and its state,
+and names it under `withheld`. `refresh.published` reads a published copy
+and checks both hashes. Given `revision=`, it requires that data. Given
+`checksum=`, it requires that copy, which tells today’s snapshot from
+yesterday’s when no record changed.
+
+The workflow separates collection from publication.
+
+1. A read-only job fetches the last published snapshot, runs the refresh,
+   writes the summary, and keeps the report and the staged snapshot as an
+   artifact for 90 days.
+2. A job with write access checks the copy to publish against the
+   revision and checksum that the first job reported. It commits the copy
+   as `snapshot.json` to the `snapshots` branch, where each commit is a
+   dated snapshot. It stops if the branch moved after the refresh began.
+3. The same job reads the file at the commit’s address and at the branch’s
+   address until both return that copy. It waits up to 2 minutes for the
+   first and 15 minutes for the second.
+4. A last job fails the run if any source needs a maintainer.
+
+A pull request that changes the package or the workflow runs without
+publishing. So does a manual run with `dry_run` and a run from a branch
+other than `Dev`. Every other run publishes, including one that changed
+nothing, so readers can see when each source was last confirmed.
+Publishing runs take turns, because each has to start from the snapshot
+that the previous one published. When several wait, GitHub keeps the
+latest and cancels the others.
+
+`refresh.save` stores the pages a run read under their hashes. It replaces
+each file in one step and writes the snapshot last, so a write that fails
+leaves the earlier snapshot in place. The workflow does not keep the
+pages, because both hosts’ terms restrict copying their content
+([Fireworks][fw-terms], [CoreWeave][cw-aup]). A run reads the Markdown
+pages that each documentation site lists for automated readers
+([CoreWeave][cw-llms], [Fireworks][fw-llms]). It reads six pages, and it
+reads a source’s pages once more when that source changed. The published
+snapshot quotes only the rows that name a base and links to their pages.
+
+### Operating the workflow
+
+- **First publication.** The workflow does not create the `snapshots`
+  branch on its own. Until the branch exists, each scheduled run collects
+  and then fails, and `refresh.published` finds nothing to read. To create
+  the branch, run the workflow by hand from `Dev` with `first_publication`
+  and without `dry_run`. That run publishes only if every source is
+  current. After a deletion, the same input would start a branch without the
+  earlier history, so follow **Repair** first.
+- **Approvals.** The run summary lists each held item with its `id` and
+  what the source proposes. Run the workflow by hand from `Dev`, without
+  `dry_run`, with those ids in `approve`, separated by spaces or commas.
+  From another branch or as a dry run, the summary shows the outcome and
+  nothing is published. The summary names every id that matched no item.
+  An approval that the snapshot keeps needs no further input.
+- **Changed pages.** If a source fails because its page has a new layout, or
+  holds an offer as `still_named` although the host still offers the base,
+  change the collector and its tests. The source keeps its accepted data until
+  then. Approve `still_named` only when the offer is gone, because the
+  approval withdraws it.
+- **Schedule.** GitHub [can delay or drop][gh-schedule] a scheduled run
+  under load. It disables the schedule of a public repository after 60
+  days without repository activity, and its documentation does not say
+  whether this workflow’s own commits count. Nothing outside GitHub
+  notices a run that never started. `health` dates the last confirmation
+  of each source, which lets a reader notice.
+- **Notification.** An alert is a failed run. GitHub [notifies][gh-notify]
+  whoever last changed the schedule in the workflow file, or whoever
+  started a manual run, if that person has notifications for GitHub
+  Actions turned on. After the workflow is disabled and enabled again, the
+  notice goes to whoever enabled it.
+- **Time limits.** A read waits up to 20 seconds for each part of a response,
+  so a host that keeps sending slowly holds up the whole run. The collecting
+  step stops after 12 minutes, the read-back after 20, and the two steps that
+  read or write the `snapshots` branch after 2. A step that reaches its limit
+  fails the run. If GitHub cancels a job instead, for example because its
+  runner stalled, the run ends as cancelled, and a notice for failed runs only
+  does not cover it.
+- **Hand-over.** GitHub [does not always list a new artifact at
+  once][gh-artifact], so the publishing job looks for it twice, a minute
+  apart. If both fail, nothing is published. Run the failed job again. A
+  scheduled run can also be left to the next one, but the inputs of a manual
+  run would be lost.
+- **Read-back.** The push comes before the read-back. If an address still
+  returns an earlier copy when the wait ends, the run fails although the
+  branch holds the new snapshot. The next run starts from that snapshot.
+- **Repair.** Each run starts from the published file. If that file fails
+  its hashes, every run fails until a maintainer commits the last valid
+  `snapshot.json` to the branch again. `git log -- snapshot.json` on
+  `snapshots` lists the candidates. If the branch was deleted, create it
+  again at its last commit, which keeps the history. The log of the last
+  publishing run shows that commit’s full id. If GitHub no longer has the
+  commit, take `publication.json` from the artifact of that run and commit it
+  as `snapshot.json` to a new `snapshots` branch. Use `first_publication` only
+  if neither is left.
+- **Pull requests.** A pull request’s dry run reads the live pages, so it
+  can fail when a source is unavailable.
+- **Anonymous reads.** Every run reads the documentation sites and the
+  published file without a token. A limit on anonymous reads can
+  therefore fail a run before it publishes, or at the read-back after the
+  push.
+- **Withheld sources.** The published copy is the next run’s accepted
+  state. A withheld source would start over in every scheduled run, so
+  the workflow collects none.
+
+### Artificial Analysis scores
+
+AA documents an [API][aa-api] for its coding agent board. The collector
+reads `GET /api/v2/language/agents/coding` with the caller’s own key, which
+has to be a Pro or Commercial key. The project has no key, so the collector
+has run only against simulated responses in the documented format.
+
+AA’s [Data Platform Terms][aa-data], version 1.1 of August 19, 2026,
+license the API’s data for internal use and restrict republishing it.
+`refresh.publication` therefore withholds these records, and the workflow
+does not collect them. Publishing them from this project requires AA’s
+written consent.
+
+The collector takes the index version from `coding_agent_index_version`
+and each component’s edition from its name, such as `Terminal-Bench 4.1`.
+A component without a version in its name takes the index version. The
+row schema documents scores from 0 to 100, while the endpoint’s
+description mentions a scale from 0 to 1. The collector expects 0 to 100.
+It rejects a board whose scores all lie at or below 1, and it sends an
+index that disagrees with its components to review.
+
+### Benchmark Heaven’s daily refresh
+
+This table compares the design with Benchmark Heaven’s
+[daily runbook][bh-daily] as of December 22, 2026.
+
+| | Benchmark Heaven | Who-Serves-What |
+| --- | --- | --- |
+| Schedule | Daily at 05:17 UTC, with a dry-run option | Daily at 06:23 UTC and on demand. Pull requests and library calls are dry runs |
+| Sources | Benchmark boards and provider prices across its registry | Two hosts’ adapter catalogs. AA’s board on demand with the caller’s key |
+| Evidence | Captured response bodies, each with its address, time, and hash. Each observation adds its dates and its [location in the source][observations] | The address, time, hash, location, and quoted row or number in each record. Only a private run stores the pages |
+| Checking a value | Every numeric row is checked against the captured body. A producer model and a critic model from another family review each source’s adapter, and every changed score or vendor claim | Every quoted location is read again in the captured page, and a second read has to agree. No model takes part |
+| Reordered tables | Unique identities survive reordering. Duplicate or missing identities fail | The same for reordering and duplicates. A missing row counts as withdrawn after a second read |
+| Withdrawn offers | Dated when still absent after a 60-second re-check. A run fails if it loses more than 10 models or 2%, whichever is larger, or 5% of the endpoints | Dated when a second read after 60 seconds agrees. The source waits for a maintainer if it loses more than 10 offers, or more than half of them, or if no row for a lost base was read and its page still names it |
+| Withdrawn scores | Require review | Dated when a second read agrees. The same limits on losses apply |
+| Version and method changes | Require review | A new version waits for a maintainer’s approval, which names the edition and the accepted state it replaces. A change of method that keeps the version name goes unnoticed |
+| Failures | The candidate is quarantined and the accepted observation keeps its date. A report tracks each source’s health. Notification follows the second consecutive failure | The source keeps its accepted data and dates. `health` tracks each source. The run fails on the first alert |
+| Publication | A pass is bound to the dataset’s hash and commit, and the deployment is checked against the expected dataset | The revision is the hash of the data, and the checksum identifies the copy. The workflow reads the published file back at two addresses and requires both |
+
+Benchmark Heaven covers far more sources and has models review each
+source’s adapter and every changed score. This project covers two catalogs
+with checks that need no model, and its published snapshot quotes the table
+row behind every offer.
+
+### Work that remains
+
+- The [bundled evaluations](#score-sources) are still entered by hand.
+  AA’s board needs a key and AA’s consent before any automated publication.
+- The collector for AA’s board has not run against the live API.
+- An alert is a failed workflow run. No issue or message is opened, and
+  nothing outside GitHub notices a schedule that stopped.
+- The evidence check does not establish which table of a page a quoted
+  row belongs to. For a score, it compares the number and not the row ID or
+  the benchmark beside it.
+- Rank rules, Fireworks’ targets, CoreWeave’s upload requirements, and the
+  sentences by which a host accepts adapters trained elsewhere have no quote
+  and are not compared with the captured page. When only such a rule changes,
+  both revisions of an offer quote the same row.
+- A base that a host lists only in another section, or on another page, than
+  the one its collector reads is not reported.
+- A benchmark row that leaves its board is withdrawn without review, and the
+  collector does not read AA’s methodology page for a change of method.
+- No source states a date for its page or data, so a record carries only the
+  retrieval time.
+- Refresh frequency, coverage, and manual steps are not yet tracked by
+  source.
+- The workflow does not keep the pages it read. A reader can check a quote
+  against the live page while that page still has the recorded hash.
 
 ## Provider comparisons
 
@@ -939,3 +1350,13 @@ equivalent experiments.
 [fd]: https://docs.fireworks.ai/fine-tuning/deploying-loras
 [fi]: https://docs.fireworks.ai/models/uploading-custom-models
 [fm]: https://docs.fireworks.ai/fine-tuning/models
+[fw-terms]: https://fireworks.ai/terms-of-service
+[cw-aup]: https://docs.coreweave.com/policies/terms-of-service/acceptable-use-policy
+[aa-api]: https://artificialanalysis.ai/data-api/docs
+[aa-data]: https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf
+[bh-daily]: https://github.com/fstandhartinger/model-market-comparison/blob/2f67d646309f7b4a2c2523c52e6e5fbc16bc4e6c/ops/daily/README.md
+[cw-llms]: https://docs.coreweave.com/llms.txt
+[fw-llms]: https://docs.fireworks.ai/llms.txt
+[gh-schedule]: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule
+[gh-notify]: https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs
+[gh-artifact]: https://github.com/actions/download-artifact/issues/505
