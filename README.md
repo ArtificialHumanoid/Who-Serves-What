@@ -458,9 +458,10 @@ the same run.
 
 If several programs match, the leaderboard leaves `program` unset.
 It combines unnamed reports only when the same programs match and
-the reports agree on the relevant settings. For example, two runs
-with different workspace approvals stay separate when the matching
-programs check workspace approval.
+the reports agree on the relevant settings. For example, if both
+programs check workspace approval, a study in a Red workspace cannot
+add an individual approval requirement to runs in a Blue workspace.
+This holds even when the study omits its rate.
 
 For a custom access tier, pass the dated policy in `rules=` and use
 the same tier name in the rule and the study. For example, a custom

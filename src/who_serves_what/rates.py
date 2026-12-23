@@ -311,12 +311,17 @@ def _combine(measurements):
     return best.row
 
 
-def _shared_fields(results, extra=()):
+def _shared_fields(results, extra=(), *, policy_only=False):
     """Combine declarations before resolving dependencies across reports."""
     names = set(extra)
     for result in results:
-        if result.additional_conditions:
-            names.update(result.tested._additional_fields(result.additional_conditions))
+        declared = (
+            result.policy_added_conditions
+            if policy_only
+            else result.additional_conditions
+        )
+        if declared:
+            names.update(result.tested._additional_fields(declared))
 
     # One source may identify an approval while another reports the grant.
     if names:
@@ -329,18 +334,43 @@ def _values(result, names):
     return tuple(getattr(result.tested, name) for name in names)
 
 
+@dataclass(frozen=True)
+class _ProgramSettings:
+    program: str
+    names: tuple[str, ...] = ()
+    values: tuple = ()
+
+    def matches(self, result):
+        return _values(result, self.names) == self.values
+
+
+def _partition(groups, *, policy_only=False, linked_only=False):
+    """Separate confirmed settings before sharing further study requirements."""
+    refined = defaultdict(list)
+    for key, sources in groups.items():
+        evidence = (
+            [r for r in sources if r.access_rules_url] if linked_only else sources
+        )
+        fields = _shared_fields(evidence, key.names, policy_only=policy_only)
+        names = tuple(sorted(fields))
+        for source in sources:
+            settings = _ProgramSettings(key.program, names, _values(source, names))
+            refined[settings].append(source)
+    return refined
+
+
 def _configurations(observations):
     """Compare each group on the same fields, even across policy links."""
-    unresolved = _resolve_programs(observations)
+    resolved = _resolve_programs(observations)
     groups = defaultdict(list)
     extra = defaultdict(set)
     ordered = []
     for settings, row, result in observations:
         # An unknown program alone cannot establish that two runs match.
-        matches = unresolved.get(result, {})
-        key = settings, row["program"], frozenset(matches)
-        for names in matches.values():
-            extra[key].update(names)
+        matches = resolved.get(result, frozenset())
+        key = settings, row["program"], matches
+        for match in matches:
+            extra[key].update(match.names)
         groups[key].append(result)
         ordered.append((key, row, result))
     fields = {
@@ -364,13 +394,15 @@ def _program_evidence(sources, names):
 
 
 def _program_matches(pending, candidates):
-    """Keep the fields used for each match and the programs with original links."""
-    matches = {result: ({}, set()) for result in pending}
-    for program, sources in candidates.items():
+    """Keep matching configurations and the subset with original links."""
+    matches = {result: (set(), set()) for result in pending}
+    for settings, sources in candidates.items():
         # Reports that declare the same fields can reuse the comparison.
         shared = {}
         evidence = {}
         for result, (matching, linked) in matches.items():
+            if not settings.matches(result):
+                continue
             extra = result.additional_conditions or ()
             if extra not in shared:
                 shared[extra] = _shared_fields(
@@ -381,23 +413,26 @@ def _program_matches(pending, candidates):
                 evidence[names] = _program_evidence(sources, names)
             has_link = evidence[names].get(_values(result, names))
             if has_link is not None:
-                matching[program] = names
+                matching.add(settings)
                 if has_link:
-                    linked.add(program)
+                    linked.add(settings)
     return matches
 
 
 def _assign_programs(confirmed, reports):
     """Confirm unique matches and retry after ruling out incompatible reports."""
     unlinked = (result for result in reports if not result.access_rules_url)
-    possible = dict.fromkeys(unlinked, frozenset(confirmed))
+    possible = {
+        result: {settings for settings in confirmed if settings.matches(result)}
+        for result in unlinked
+    }
     while possible:
         # Compare once with just the confirmed sources and once with every
         # report that could still contribute fields to the same program.
-        expanded = {name: sources.copy() for name, sources in confirmed.items()}
-        for result, programs in possible.items():
-            for program in programs:
-                expanded[program].append(result)
+        expanded = {key: sources.copy() for key, sources in confirmed.items()}
+        for result, options in possible.items():
+            for settings in options:
+                expanded[settings].append(result)
 
         with_confirmed = _program_matches(possible, confirmed)
         with_possible = _program_matches(possible, expanded)
@@ -405,13 +440,13 @@ def _assign_programs(confirmed, reports):
         for result, (matches, linked) in with_confirmed.items():
             certain, supported = with_possible[result]
             if len(matches) == 1 and supported:
-                (program,) = supported
-                reports[result]["program"] = program
-                confirmed[program].append(result)
+                (settings,) = supported
+                reports[result]["program"] = settings.program
+                confirmed[settings].append(result)
                 continue
             # A competitor that still matches on every possible field rules
             # out a unique assignment to any other program, even without a link.
-            options = {name for name in linked if certain.keys() <= {name}}
+            options = {key for key in linked if certain <= {key}}
             if options:
                 remaining[result] = options
 
@@ -424,26 +459,35 @@ def _assign_programs(confirmed, reports):
 
 def _resolve_programs(observations):
     """Assign uniquely supported programs and retain the other reports' choices."""
-    candidates = defaultdict(dict)
+    candidates = defaultdict(lambda: defaultdict(list))
     pending = defaultdict(dict)
     for settings, row, result in observations:
         if result.tested is None:
             continue
         if result.program:
-            candidates[settings].setdefault(result.program, []).append(result)
+            candidates[settings][_ProgramSettings(result.program)].append(result)
         else:
             pending[settings][result] = row
 
-    unresolved = {}
+    resolved = {}
     for settings, programs in candidates.items():
         reports = pending[settings]
-        _assign_programs(programs, reports)
+        # A single program can cover several settings. Older links may
+        # identify the fields without marking which ones the policy added.
+        policies = _partition(programs, policy_only=True)
+        linked = _partition(policies, linked_only=True)
+        confirmed = _partition(linked)
+        _assign_programs(confirmed, reports)
         # Only confirmed sources can supply fields after incompatible reports
         # have been excluded. Older links also keep their program unknown.
+        final = _partition(confirmed)
+        for key, sources in final.items():
+            for source in sources:
+                resolved[source] = frozenset((key,))
         unnamed = (result for result, row in reports.items() if row["program"] is None)
-        for result, (matches, _) in _program_matches(unnamed, programs).items():
-            unresolved[result] = matches
-    return unresolved
+        for result, (matches, _) in _program_matches(unnamed, final).items():
+            resolved[result] = frozenset(matches)
+    return resolved
 
 
 def _group_measurements(observations):

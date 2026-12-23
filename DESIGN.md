@@ -597,8 +597,16 @@ program's sources, and their dependencies. For example, if only one
 program checks individual approval, that check cannot split two
 measurements of a different program.
 
-First compare a report with the fields from confirmed sources. Then
-include the fields from all reports that could still join each program.
+Within each program, separate the settings established by the policy
+before sharing study requirements. First group the sources by the
+values of the fields added by linking. Within each group, compare
+the fields declared by the linked sources, including older links
+that do not record which fields the policy added. Then do the same
+for all sources that name the program. Each step keeps the distinctions
+established by the previous one.
+
+Compare an unnamed report with those confirmed settings. Then include
+the fields from all reports that could still join that configuration.
 Assign the report only if the first comparison identifies one program
 and the second still matches an original link for that program. A source
 that names a program without supplying a link can make the choice
@@ -614,15 +622,17 @@ fit alone but exclude each other, keep both unnamed. Preserve the
 original observations for replay. An older linked observation without
 a program keeps its link and its program stays unknown.
 
-For reports that remain unnamed, recompute the matching programs from
-the confirmed sources. Combine reports only when they have the same
-set of candidates and agree on the settings used by those candidates
-and the studies. For example, two programs may both compare workspace
-approval and user tier. Different approvals still identify different
-runs even if neither report identifies which program it used.
-Requiring the same candidate set also keeps a report that fits A or B
-from joining one that fits B or C through their shared candidate.
-These comparisons leave the program unknown and supply no policy link.
+After assignment, include any newly confirmed fields and recompute
+the candidate configurations for the remaining unnamed reports.
+Only reports with the same candidates and the same values for each
+candidate's confirmed settings can share further study requirements.
+For example, suppose programs A and B both check workspace approval.
+A Red workspace study that checks individual approval cannot split
+two Blue workspace measurements, even if all three could belong to
+either program. A study of the same Blue configuration can still make
+individual approval relevant. A report that fits A or B also stays
+separate from one that fits B or C. These comparisons leave the
+program unknown and supply no policy link.
 
 For measurements that otherwise describe the same configuration,
 collect the fields across all observations and include their dependencies

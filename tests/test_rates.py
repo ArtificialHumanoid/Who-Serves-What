@@ -852,6 +852,126 @@ class RateTests(unittest.TestCase):
                             rates.leaderboards(evaluations=[restored]), [board]
                         )
 
+    def test_study_requirements_stay_with_the_matching_program_settings(self):
+        blue = access.Conditions(
+            path="project", workspace_approval="Daybreak Blue", individual_approved=True
+        )
+        red = replace(blue, workspace_approval="Daybreak Red")
+        sources = [
+            replace(
+                STANDARD,
+                program=program,
+                tested=facts,
+                numerator=None,
+                additional_conditions=("workspace_approval", "user_tier"),
+                policy_added_conditions=("workspace_approval", "user_tier"),
+            )
+            for program in ("A", "B")
+            for facts in (blue, red)
+        ]
+        # Both programs cover both approvals. Only the Red study checks
+        # individual approval. The Blue study lacks required retention evidence.
+        old = replace(STANDARD, tested=blue)
+        bare = replace(old, access_rules_url=None)
+        check = replace(
+            bare,
+            tested=red,
+            numerator=None,
+            additional_conditions=("individual_approved",),
+        )
+        named_check = replace(
+            sources[1],
+            additional_conditions=(
+                *sources[1].additional_conditions,
+                "individual_approved",
+            ),
+        )
+        for candidates, first, other, expected in (
+            (sources, old, check, None),
+            (sources[:2], bare, check, "A"),
+            (sources, replace(old, program="A"), named_check, "A"),
+        ):
+            right = replace(
+                first,
+                access_rules_url=None,
+                tested=replace(blue, individual_approved=False),
+                additional_conditions=("retention",),
+            )
+            for count in (first.numerator, 7, None):
+                rows = (*candidates, first, replace(right, numerator=count), other)
+                for order in (rows, rows[::-1]):
+                    with self.subTest(
+                        named=first.program, expected=expected, count=count
+                    ):
+                        (board,) = boards(*order)
+                        if count == 7:
+                            self.assertFalse(board["ranked"])
+                            self.assertEqual(
+                                {
+                                    (r["program"], r["numerator"])
+                                    for r in board["unranked"]
+                                    if r["reason"] == "ambiguous_rate"
+                                },
+                                {(expected, first.numerator), (expected, count)},
+                            )
+                        else:
+                            (row,) = board["ranked"]
+                            self.assertEqual(row["program"], expected)
+                            self.assertIsNone(row["access_rules_url"])
+                            self.assertEqual(
+                                row["additional_conditions"],
+                                ["user_tier", "workspace_approval"],
+                            )
+                        restored = Evaluation.from_board(json.loads(json.dumps(board)))
+                        self.assertEqual(restored.results, order)
+                        self.assertEqual(
+                            rates.leaderboards(evaluations=[restored]), [board]
+                        )
+
+            # The same requirement in Blue really does distinguish the runs.
+            (board,) = boards(
+                *candidates,
+                first,
+                replace(right, numerator=7),
+                replace(other, tested=blue),
+            )
+            self.assertEqual([r["numerator"] for r in board["ranked"]], [7, 6])
+
+    def test_older_named_links_can_establish_distinct_settings(self):
+        facts = access.Conditions(
+            path="project",
+            workspace_approval="Daybreak Red",
+            user_tier="Daybreak Blue",
+            individual_approved=True,
+        )
+        other = replace(facts, user_tier="Daybreak Red")
+        # These links record the approval but do not distinguish policy
+        # additions from the study's own requirements.
+        sources = [
+            replace(
+                STANDARD,
+                program="A",
+                tested=tested,
+                additional_conditions=("workspace_approval",),
+                numerator=None,
+            )
+            for tested in (facts, other)
+        ]
+        check = replace(
+            sources[1],
+            access_rules_url=None,
+            additional_conditions=("individual_approved",),
+        )
+        left = replace(STANDARD, tested=facts, access_rules_url=None)
+        right = replace(left, tested=replace(facts, individual_approved=False))
+        for pair in permutations((left, right)):
+            (board,) = boards(*sources, check, *pair)
+            (row,) = board["ranked"]
+            self.assertEqual(row["program"], "A")
+            self.assertEqual(
+                row["additional_conditions"], ["user_tier", "workspace_approval"]
+            )
+
     def test_only_matching_programs_contribute_fields_to_unnamed_reports(self):
         facts = access.Conditions(
             path="project", workspace_approval="Daybreak Blue", individual_approved=True
