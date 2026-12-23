@@ -1,0 +1,169 @@
+name: Refresh
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Stage and report the changes without publishing them
+        type: boolean
+        default: false
+      approve:
+        description: Review ids to accept, separated by spaces
+        type: string
+        default: ""
+  pull_request:
+    paths:
+      - .github/workflows/refresh.yml
+      - src/who_serves_what/**
+
+permissions:
+  contents: read
+
+concurrency:
+  # Each publishing run has to start from the snapshot the previous one published.
+  group: refresh-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    name: Collect and check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      accepted: ${{ steps.accepted.outputs.commit }}
+      revision: ${{ steps.refresh.outputs.revision }}
+      alerts: ${{ steps.refresh.outputs.alerts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Fetch the last published snapshot
+        id: accepted
+        run: |
+          mkdir accepted
+          status=0
+          git ls-remote --exit-code --heads origin snapshots > /dev/null || status=$?
+          if [ "$status" -eq 0 ]; then
+            git fetch --depth 1 origin snapshots
+            git show FETCH_HEAD:snapshot.json > accepted/snapshot.json
+            echo "commit=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+          elif [ "$status" -ne 2 ]; then
+            # Only a missing branch means that nothing has been published yet.
+            exit "$status"
+          fi
+      - name: Collect, check the evidence, and stage the changes
+        id: refresh
+        env:
+          APPROVE: ${{ inputs.approve }}
+          PYTHONPATH: src
+        run: |
+          python - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import os
+
+          from who_serves_what import refresh
+
+          result = refresh.run(
+              refresh.load("accepted"),
+              approved=os.environ["APPROVE"].split(),
+              recheck_after=60,
+          )
+          refresh.save(result, "refreshed")
+          print(refresh.summary(result["report"]))
+          PY
+          echo "revision=$(jq --raw-output .revision refreshed/report.json)" >> "$GITHUB_OUTPUT"
+          echo "alerts=$(jq '.alerts != []' refreshed/report.json)" >> "$GITHUB_OUTPUT"
+      - name: Keep the report and the staged snapshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: refresh
+          # The fetched pages stay on the runner. Each record quotes its own row.
+          path: |
+            refreshed/report.json
+            refreshed/snapshot.json
+            refreshed/publication.json
+          if-no-files-found: error
+          retention-days: 90
+
+  publish:
+    name: Publish and verify
+    needs: collect
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/Dev' && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    env:
+      ACCEPTED: ${{ needs.collect.outputs.accepted }}
+      REVISION: ${{ needs.collect.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: refresh
+          path: refreshed
+      - name: Publish the snapshot
+        id: publish
+        run: |
+          status=0
+          git ls-remote --exit-code --heads origin snapshots > /dev/null || status=$?
+          if [ "$status" -eq 0 ]; then
+            git fetch --depth 1 origin snapshots
+            if [ "$(git rev-parse FETCH_HEAD)" != "$ACCEPTED" ]; then
+              echo "::error::Another snapshot was published after this refresh began."
+              exit 1
+            fi
+            git worktree add --detach "$RUNNER_TEMP/snapshots" FETCH_HEAD
+          elif [ "$status" -eq 2 ] && [ -z "$ACCEPTED" ]; then
+            git worktree add --orphan -b snapshots "$RUNNER_TEMP/snapshots"
+          else
+            echo "::error::The published snapshot could not be read."
+            exit 1
+          fi
+          cp refreshed/publication.json "$RUNNER_TEMP/snapshots/snapshot.json"
+          cd "$RUNNER_TEMP/snapshots"
+          git add snapshot.json
+          if ! git diff --cached --quiet; then
+            git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit --quiet \
+              --message "Publish revision ${REVISION:0:12}" \
+              --message "Refreshed by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            git push origin HEAD:refs/heads/snapshots
+          fi
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Verify that readers receive this revision
+        env:
+          RAW: https://raw.githubusercontent.com/${{ github.repository }}
+          COMMIT: ${{ steps.publish.outputs.commit }}
+          PYTHONPATH: src
+        run: |
+          python - <<'PY'
+          import os
+
+          from who_serves_what import refresh
+
+          raw, commit, revision = (os.environ[name] for name in ("RAW", "COMMIT", "REVISION"))
+          # The address of the commit is exact. The branch address is cached for minutes.
+          refresh.published(f"{raw}/{commit}/snapshot.json", revision=revision, wait=120)
+          refresh.published(f"{raw}/snapshots/snapshot.json", revision=revision, wait=900)
+          PY
+
+  alert:
+    name: Needs a maintainer
+    needs: [collect, publish]
+    if: always() && needs.collect.outputs.alerts == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fail so that the maintainers are notified
+        run: |
+          echo "::error::A source failed, went stale, or awaits review. See the run summary."
+          exit 1
