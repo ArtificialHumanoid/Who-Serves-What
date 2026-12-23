@@ -708,16 +708,9 @@ def _supports_measurement(result, tested, required):
     )
 
 
-def link_result(
-    result: "rates.Result", *, tested: Conditions, as_of: str, rules=PUBLISHED
-) -> "rates.Result":
-    """Keep the study's tested conditions and policy URL on a matching measurement."""
-    _check_date(as_of)
-    if tested.model_access is not True or (
-        result.tested is not None and result.tested != tested
-    ):
-        return result
-    if result.access_rules_url or not all(
+def _measurement_policy(result, tested, rules, as_of=None):
+    """Check a measurement against the supplied snapshot, including fallbacks."""
+    if not all(
         _present(value)
         for value in (
             result.provider,
@@ -727,7 +720,7 @@ def link_result(
             result.safeguards,
         )
     ):
-        return result
+        return None
     evidence = catalog(
         path=tested.path,
         provider=result.provider,
@@ -738,16 +731,15 @@ def link_result(
         rules=rules,
     )
     if not evidence:
-        return result
+        return None
     decision = _decide(evidence, tested)
     # A definite decision requires all sources to agree on the program.
     program = evidence[0].program
-    study_fields = result._study_requirements()
     policy = set(decision.required)
     if result.provider == "OpenAI" and result.access_tier == "Standard":
         # Standard tier matching requires evidence that Daybreak was off.
         policy.add("request_enabled")
-    required = policy.union(study_fields)
+    required = policy.union(result._study_requirements())
     if (
         decision.status not in (_STANDARD, _REDUCED)
         or decision.status != result.safeguards
@@ -756,17 +748,35 @@ def link_result(
         or len({r.source_url for r in evidence}) != 1
         or not _supports_measurement(result, tested, required)
     ):
+        return None
+    return evidence, policy
+
+
+def link_result(
+    result: "rates.Result", *, tested: Conditions, as_of: str, rules=PUBLISHED
+) -> "rates.Result":
+    """Keep the study's tested conditions and dated policy on a matching measurement."""
+    _check_date(as_of)
+    if result.access_rules_url or (
+        result.tested is not None and result.tested != tested
+    ):
         return result
+    match = _measurement_policy(result, tested, rules, as_of)
+    if match is None:
+        return result
+    evidence, policy = match
     # Record what the policy checks even when the study already requires it.
     # Linking can also add a companion field for a study-only declaration.
-    compared = tested._comparison_fields(required)
+    study_fields = result._study_requirements()
+    compared = tested._comparison_fields(policy.union(study_fields))
     added = tested._additional_fields(compared) - study_fields
     return replace(
         result,
-        program=program,
+        program=evidence[0].program,
         tested=tested,
         additional_conditions=tuple(study_fields | added),
         policy_conditions=tuple(policy),
+        policy_rules=evidence,
         policy_added_conditions=tuple(added) or None,
         access_rules_url=evidence[0].source_url,
     )

@@ -458,8 +458,13 @@ the same run.
 
 If several programs match, the leaderboard leaves `program` unset.
 It combines unnamed reports only when the same programs match and
-the reports agree on the relevant settings. The leaderboard also
-checks settings for products such as Codex that have no program.
+the reports agree on the relevant settings. If a study explicitly
+names a program, that statement can make another study's choice
+ambiguous even without a link. An inferred name cannot supply that
+independent evidence.
+
+The leaderboard also checks settings for products such as Codex
+that have no program.
 For example, when a project rule checks workspace approval, a study
 in a Red workspace cannot add an individual approval requirement
 to runs in a Blue workspace. The same distinction holds when the
@@ -503,10 +508,13 @@ Even a source with a missing rate can identify retention
 as relevant. Its own row stays unranked. Different retention settings
 keep separate rows.
 The board's `observations` keep each source's facts, field declarations,
-and policy link for `rates.Evaluation.from_board`. If a required fact
-is missing on replay, the leaderboard omits the unsupported link
-from both ranked and unranked rows. For instance, a missing retention
-setting prevents linking only when the study or the policy requires it.
+and policy link for `rates.Evaluation.from_board`. New links also save
+the matching dated rules in `policy_rules`. Replay applies those rules
+to the saved facts. If the evidence is incomplete or the rules now
+give a different safeguards status, the link loses its influence on
+grouping and program assignment and disappears from the displayed
+rows. The source observation keeps its original URL. Older records
+without saved rules support only the checks their fields establish.
 
 ## Find hosts for your adapter
 

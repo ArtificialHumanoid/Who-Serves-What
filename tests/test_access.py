@@ -1183,7 +1183,9 @@ class MeasuredResultsTests(unittest.TestCase):
             linked.access_rules_url, only(compare(as_of=ISSUE_DATE))["source_url"]
         )
         self.assertEqual(
-            replace(linked, access_rules_url=None, policy_conditions=None),
+            replace(
+                linked, access_rules_url=None, policy_conditions=None, policy_rules=None
+            ),
             replace(self.measured, tested=WORKSPACE),
         )
         study = replace(self.study, results=(linked,))
@@ -1608,7 +1610,15 @@ class MeasuredResultsTests(unittest.TestCase):
                         linked = access.link_result(
                             self.measured, tested=facts, as_of=CHECKED, rules=sources
                         )
-                        self.assertEqual(linked, expected)
+                        self.assertEqual(
+                            linked, replace(expected, policy_rules=sources)
+                        )
+                        study = replace(self.study, results=(linked,))
+                        (board,) = rates.leaderboards(evaluations=[study])
+                        self.assertEqual(
+                            rates.Evaluation.from_board(json.loads(json.dumps(board))),
+                            study,
+                        )
 
     def test_an_unconditional_check_cannot_establish_a_policy_link(self):
         (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
@@ -2033,6 +2043,7 @@ class MeasuredResultsTests(unittest.TestCase):
         self.assertEqual(only(board, "ranked")["access_rules_url"], rule.source_url)
 
         older = json.loads(json.dumps(board))
+        only(older, "observations").pop("policy_rules")
         only(older, "observations").pop("policy_conditions")
         restored = rates.Evaluation.from_board(older)
         (replay,) = rates.leaderboards(evaluations=[restored])
@@ -2048,6 +2059,13 @@ class MeasuredResultsTests(unittest.TestCase):
 
     def test_replay_requires_the_same_project_facts_as_the_original_link(self):
         facts = replace(PROJECT, organization_approval=RED, retention="standard")
+        changes = (
+            ("request_enabled", False),
+            ("retention", "zdr_unvalidated"),
+            ("organization_approval", BLUE),
+            ("named_project", False),
+            ("model_access", False),
+        )
         for product in (CODEX, API):
             for rule in access.catalog(**product, path="project", as_of=CHECKED):
                 run = replace(
@@ -2060,14 +2078,18 @@ class MeasuredResultsTests(unittest.TestCase):
                 study = replace(self.study, source_date=CHECKED, results=(linked,))
                 (board,) = rates.leaderboards(evaluations=[study])
                 required = {check.condition for check in rule.requirements}
-                for field in sorted(required | {"retention"}):
+                missing = [(name, None) for name in sorted(required | {"retention"})]
+                for field, value in (*missing, *changes):
                     with self.subTest(
-                        product=rule.product, model=rule.model_version, field=field
+                        product=rule.product,
+                        model=rule.model_version,
+                        field=field,
+                        value=value,
                     ):
-                        missing = replace(facts, **{field: None})
-                        fresh = access.link_result(run, tested=missing, as_of=CHECKED)
+                        tested = replace(facts, **{field: value})
+                        fresh = access.link_result(run, tested=tested, as_of=CHECKED)
                         saved = json.loads(json.dumps(board))
-                        only(saved, "observations")["tested"][field] = None
+                        only(saved, "observations")["tested"][field] = value
                         restored = rates.Evaluation.from_board(saved)
                         (replay,) = rates.leaderboards(evaluations=[restored])
                         self.assertEqual(
@@ -2075,6 +2097,80 @@ class MeasuredResultsTests(unittest.TestCase):
                             fresh.access_rules_url,
                         )
                         self.assertEqual(replay["observations"], saved["observations"])
+
+    def test_replay_uses_the_saved_custom_rules_and_their_fallbacks(self):
+        (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
+        retention = access.Requirement(
+            "retention", ("standard",), "standard_safeguards"
+        )
+        rule = replace(base, requirements=(*base.requirements, retention))
+        facts = replace(PROJECT, retention="standard")
+        run = replace(self.measured, product=rule.product, tested=facts)
+        linked = access.link_result(run, tested=facts, as_of=CHECKED, rules=[rule])
+        study = replace(self.study, results=(linked, replace(run, numerator=7)))
+        (board,) = rates.leaderboards(evaluations=[study])
+        self.assertFalse(board["ranked"])
+        saved = json.loads(json.dumps(board))
+        observation = saved["observations"][0]
+        self.assertEqual(
+            observation["policy_rules"], json.loads(json.dumps([asdict(rule)]))
+        )
+        for source in saved["observations"]:
+            source["tested"]["retention"] = "zdr_validated"
+        restored = rates.Evaluation.from_board(saved)
+        (replay,) = rates.leaderboards(evaluations=[restored])
+        self.assertEqual([r["program"] for r in replay["ranked"]], [rule.program, None])
+        self.assertFalse(any(r["access_rules_url"] for r in replay["ranked"]))
+        self.assertEqual(replay["observations"], saved["observations"])
+        # Older records still check recorded field names and grant prerequisites.
+        older = json.loads(json.dumps(saved))
+        older["observations"][0].pop("policy_rules")
+        (legacy,) = rates.leaderboards(evaluations=[rates.Evaluation.from_board(older)])
+        self.assertFalse(legacy["ranked"])
+        observation["policy_rules"] = []
+        with self.assertRaises(ValueError):
+            rates.Evaluation.from_board(saved)
+
+    def test_an_invalid_link_cannot_give_a_study_priority_when_grouping(self):
+        blue = replace(
+            PROJECT, workspace_approval=BLUE, user_tier=BLUE, individual_approved=True
+        )
+        red = replace(blue, workspace_approval=RED)
+        base = replace(
+            self.measured, additional_conditions=("workspace_approval",), tested=blue
+        )
+        first = access.link_result(base, tested=blue, as_of=CHECKED)
+        other = replace(
+            base, tested=red, additional_conditions=("individual_approved",)
+        )
+        third = access.link_result(other, tested=red, as_of=CHECKED)
+        missing = replace(red, individual_approved=None)
+        fresh = access.link_result(
+            replace(other, tested=missing), tested=missing, as_of=CHECKED
+        )
+        self.assertTrue(third.access_rules_url)
+        self.assertIsNone(fresh.access_rules_url)
+        for count in (3, 7):
+            different = replace(blue, individual_approved=False)
+            second = access.link_result(
+                replace(base, tested=different, numerator=count),
+                tested=different,
+                as_of=CHECKED,
+            )
+            for reported in (5, None):
+                last = replace(third, numerator=reported)
+                study = replace(self.study, results=(first, second, last))
+                (board,) = rates.leaderboards(evaluations=[study])
+                board["observations"][2]["tested"]["individual_approved"] = None
+                restored = rates.Evaluation.from_board(json.loads(json.dumps(board)))
+                (replay,) = rates.leaderboards(evaluations=[restored])
+                expected = replace(
+                    study, results=(first, second, replace(fresh, numerator=reported))
+                )
+                (control,) = rates.leaderboards(evaluations=[expected])
+                self.assertEqual(replay["ranked"], control["ranked"])
+                self.assertEqual(replay["unranked"], control["unranked"])
+                self.assertEqual(replay["observations"], board["observations"])
 
     def test_a_link_missing_required_facts_cannot_supply_a_program(self):
         run = replace(self.measured, product=API["product"], tested=PROJECT)

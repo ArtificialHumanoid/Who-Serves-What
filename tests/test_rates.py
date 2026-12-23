@@ -1085,6 +1085,144 @@ class RateTests(unittest.TestCase):
             (unranked,) = board["unranked"]
             self.assertEqual(unranked["program"], linked.program)
 
+    def test_inferred_programs_use_the_same_workspace_groups_as_named_ones(self):
+        blue = access.Conditions(
+            path="project", workspace_approval="Daybreak Blue", individual_approved=True
+        )
+        red = replace(blue, workspace_approval="Daybreak Red")
+        first = replace(STANDARD, program="first", tested=blue)
+        other = replace(first, tested=red, numerator=None)
+        # Only the unnamed studies identify the workspace as relevant.
+        workspace = replace(
+            first,
+            program=None,
+            access_rules_url=None,
+            numerator=None,
+            additional_conditions=("workspace_approval",),
+        )
+        local = replace(
+            workspace,
+            tested=red,
+            additional_conditions=("workspace_approval", "individual_approved"),
+        )
+        for count, required in (
+            (first.numerator, ("workspace_approval",)),
+            (7, ("workspace_approval",)),
+            (7, None),
+            (None, ("workspace_approval", "retention")),
+        ):
+            report = replace(
+                workspace,
+                tested=replace(blue, individual_approved=False),
+                numerator=count,
+                additional_conditions=required,
+            )
+            for rows in permutations((first, other, workspace, local, report)):
+                (board,) = boards(*rows)
+                for known in (workspace, local):
+                    (named,) = boards(
+                        *(
+                            replace(r, program=first.program) if r is known else r
+                            for r in rows
+                        )
+                    )
+                    self.assertEqual(board["ranked"], named["ranked"])
+                    self.assertEqual(board["unranked"], named["unranked"])
+                if count == 7:
+                    self.assertFalse(board["ranked"])
+                    self.assertEqual(
+                        {
+                            r["numerator"]
+                            for r in board["unranked"]
+                            if r["reason"] == "ambiguous_rate"
+                        },
+                        {first.numerator, count},
+                    )
+                else:
+                    (row,) = board["ranked"]
+                    self.assertEqual(row["program"], first.program)
+                    self.assertEqual(
+                        row["access_rules_url"],
+                        first.access_rules_url if count else None,
+                    )
+
+    def test_only_reported_programs_can_supply_new_competing_evidence(self):
+        blue = access.Conditions(
+            path="project", workspace_approval="Daybreak Blue", individual_approved=True
+        )
+        red = replace(blue, workspace_approval="Daybreak Red")
+        first = replace(STANDARD, program="first", tested=blue)
+        second = replace(first, program="second", tested=red)
+        workspace = replace(
+            first,
+            program=None,
+            access_rules_url=None,
+            numerator=None,
+            additional_conditions=("workspace_approval",),
+        )
+        personal = replace(
+            workspace,
+            additional_conditions=("workspace_approval", "individual_approved"),
+        )
+        third = replace(
+            workspace,
+            additional_conditions=None,
+            tested=replace(blue, individual_approved=False),
+        )
+        (inferred,) = boards(first, second, workspace, personal, third)
+        self.assertEqual(
+            [r["program"] for r in inferred["unranked"]], ["first", "first", "second"]
+        )
+        # Only an explicit statement establishes that the second program
+        # also covers Blue. The personal check still distinguishes the reports.
+        (reported,) = boards(
+            first, second, workspace, personal, replace(third, program="second")
+        )
+        self.assertEqual(
+            [r["program"] for r in reported["unranked"]], [None, "first", "second"]
+        )
+
+    def test_a_rejected_declaration_cannot_enable_an_inferred_program(self):
+        blue = access.Conditions(
+            path="project", workspace_approval="Daybreak Blue", individual_approved=True
+        )
+        red = replace(blue, workspace_approval="Daybreak Red")
+        first = replace(STANDARD, program="first", tested=blue)
+        second = replace(first, tested=red)
+        check = replace(
+            first,
+            access_rules_url=None,
+            program=None,
+            additional_conditions=("workspace_approval", "individual_approved"),
+            numerator=None,
+        )
+        # This source fails the individual check. Its workspace declaration
+        # cannot narrow that check to Blue for the other reports.
+        rejected = replace(
+            check,
+            tested=replace(blue, individual_approved=False),
+            additional_conditions=("workspace_approval",),
+        )
+        target = replace(
+            check,
+            tested=replace(red, individual_approved=False),
+            additional_conditions=None,
+            numerator=7,
+        )
+        for pending in permutations((check, rejected, target)):
+            (board,) = boards(first, second, *pending)
+            (control,) = boards(
+                first,
+                second,
+                *(
+                    replace(r, program=first.program) if r is check else r
+                    for r in pending
+                ),
+            )
+            self.assertEqual(board["ranked"], control["ranked"])
+            self.assertEqual(board["unranked"], control["unranked"])
+            self.assertIsNone(board["ranked"][0]["program"])
+
     def test_rejected_report_cannot_split_other_measurements(self):
         facts = access.Conditions(
             path="project", individual_approved=True, workspace_approval="Daybreak Blue"

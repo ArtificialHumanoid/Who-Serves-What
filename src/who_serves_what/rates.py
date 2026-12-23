@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 from dataclasses import KW_ONLY, asdict, dataclass, fields, replace
 from fractions import Fraction
+from functools import cached_property
 from math import ceil, floor
 
 from . import access
@@ -47,6 +48,7 @@ class Result:
     additional_conditions: tuple[str, ...] | None = None
     policy_conditions: tuple[str, ...] | None = None
     policy_added_conditions: tuple[str, ...] | None = None
+    policy_rules: "tuple[access.Rule, ...] | None" = None
     access_rules_url: str | None = None
     numerator: int | None = None
     denominator: int | None = None
@@ -68,6 +70,13 @@ class Result:
                     "Supply tested conditions and a sequence of field names"
                 )
             object.__setattr__(self, field, self.tested._study_fields(names))
+        if self.policy_rules is not None and (
+            not self.policy_conditions
+            or not isinstance(self.policy_rules, tuple)
+            or not self.policy_rules
+            or not all(isinstance(r, access.Rule) for r in self.policy_rules)
+        ):
+            raise ValueError("Supply the policy conditions and matching access rules")
         if self.policy_conditions or self.policy_added_conditions:
             # Policy checks on the sign-in path are already grouped by value.
             extra = self.tested._additional_fields(self.policy_conditions or ())
@@ -108,15 +117,36 @@ class Result:
             self.policy_added_conditions or ()
         )
 
+    @cached_property
+    def _matches_snapshot(self):
+        # Results and their rules are immutable. Check the snapshot only once
+        # even if several rounds of program matching use the same result.
+        match = access._measurement_policy(self, self.tested, self.policy_rules)
+        return (
+            match == (self.policy_rules, set(self.policy_conditions))
+            and self.program == self.policy_rules[0].program
+            and self.access_rules_url == self.policy_rules[0].source_url
+        )
+
     def _linkable(self):
+        if self.policy_rules:
+            return self._matches_snapshot
         required = self._study_requirements()
         if self.policy_conditions:
             required.update(self.policy_conditions)
             return access._supports_measurement(self, self.tested, required)
         return not required or self.tested._supports_link(required)
 
+    def _has_link(self):
+        return bool(self.access_rules_url) and self._linkable()
+
     def _row(self):
-        row = asdict(self)
+        # The rules belong to source observations. A displayed row can
+        # combine measurements from several different sources.
+        row = {f.name: getattr(self, f.name) for f in fields(self)}
+        row["policy_rules"] = None
+        if self.tested is not None:
+            row["tested"] = asdict(self.tested)
         for field in _CONDITION_FIELDS:
             if row[field]:
                 row[field] = list(row[field])
@@ -124,12 +154,18 @@ class Result:
 
     def _observation(self):
         """Keep the source precision and encode rational percentages as integer pairs."""
-        return dict(self._row(), rate=_reported_value(self.rate))
+        row = dict(self._row(), rate=_reported_value(self.rate))
+        if self.policy_rules:
+            row["policy_rules"] = [rule._observation() for rule in self.policy_rules]
+        return row
 
     @classmethod
     def _from_observation(cls, row):
         if row.get("tested") is not None:
             row = {**row, "tested": access.Conditions(**row["tested"])}
+        if row.get("policy_rules") is not None:
+            rules = tuple(access.Rule._from_observation(r) for r in row["policy_rules"])
+            row = {**row, "policy_rules": rules}
         rate = row["rate"]
         if isinstance(rate, list):
             if len(rate) != 2 or any(type(n) is not int for n in rate) or rate[1] <= 0:
@@ -330,6 +366,8 @@ def _policy_fields(results):
     """Keep policy checks independent of the fields each study declared."""
     names = set()
     for result in results:
+        if not result._has_link():
+            continue
         if result.policy_conditions:
             names.update(result.tested._additional_fields(result.policy_conditions))
         elif result.policy_added_conditions:
@@ -355,7 +393,7 @@ def _scope_fields(sources, known):
     for index, source in enumerate(sources):
         for name in _study_fields(source).difference(known):
             declarations[name].add(index)
-            if source.access_rules_url:
+            if source._has_link():
                 linked.add(name)
 
     # If every study checking X also checks Y, and some check Y alone,
@@ -437,79 +475,84 @@ def _configurations(observations):
         yield (key, config), list(config.names), row, result
 
 
-def _program_evidence(sources, names):
-    """Index named settings, including those reported without a link."""
-    evidence = {}
-    for source in sources:
-        if source.program:
-            values = _values(source, names)
-            linked = bool(source.access_rules_url) and source._linkable()
-            evidence[values] = linked or evidence.get(values, False)
-    return evidence
-
-
-def _program_matches(pending, candidates):
-    """Keep matching configurations and the subset with original links."""
+def _program_matches(pending, candidates, choices=None):
+    """Test each report within the configuration it would join."""
     matches = {result: (set(), set()) for result in pending}
-    for settings, sources in candidates.items():
-        # Reports that declare the same fields can reuse the comparison.
-        shared = set(settings.names)
-        for source in sources:
-            shared.update(_study_fields(source))
-        evidence = {}
+    options = choices or {}
+    for candidate, sources in candidates.items():
+        additions = [r for r, keys in options.items() if candidate in keys]
+        combined = [*sources, *additions]
+        groups = _confirmed_settings({candidate: combined}) if additions else {}
+        together = {r: group for group in groups.values() for r in group}
         for result, (matching, linked) in matches.items():
-            if not settings.matches(result):
+            if not candidate.matches(result):
                 continue
-            # An unnamed link may have its own policy checks.
-            extra = result.tested._additional_fields(result.additional_conditions or ())
-            fields = shared.union(extra)
-            names = tuple(sorted(result.tested._comparison_fields(fields)))
-            if names not in evidence:
-                evidence[names] = _program_evidence(sources, names)
-            has_link = evidence[names].get(_values(result, names))
-            if has_link is not None:
-                matching.add(settings)
-                if has_link:
-                    linked.add(settings)
+            # The report's own declarations can make another study's checks
+            # local to one workspace. Include them before testing the match.
+            group = together.get(result)
+            if group is None:
+                trial = _confirmed_settings({candidate: [*combined, result]})
+                group = next(group for group in trial.values() if result in group)
+            # Inferred reports contribute fields but cannot establish a program.
+            named = [source for source in group if source.program]
+            if named:
+                matching.add(candidate)
+                if any(source._has_link() for source in named):
+                    linked.add(candidate)
     return matches
 
 
 def _assign_programs(confirmed, reports):
     """Confirm unique matches and retry after ruling out incompatible reports."""
-    unlinked = (result for result in reports if not result.access_rules_url)
-    possible = {
-        result: {settings for settings in confirmed if settings.matches(result)}
-        for result in unlinked
-    }
+
+    def choices():
+        return {
+            result: set(confirmed)
+            for result, row in reports.items()
+            if not result._has_link() and row["program"] is None
+        }
+
+    possible = choices()
     while possible:
         # Compare once with just the confirmed sources and once with every
         # report that could still contribute fields to the same program.
-        expanded = {key: sources.copy() for key, sources in confirmed.items()}
-        for result, options in possible.items():
-            for settings in options:
-                expanded[settings].append(result)
-
         with_confirmed = _program_matches(possible, confirmed)
-        with_possible = _program_matches(possible, expanded)
+        with_possible = _program_matches(possible, confirmed, possible)
         remaining = {}
+        proposed = {}
         for result, (matches, linked) in with_confirmed.items():
             certain, supported = with_possible[result]
-            if len(matches) == 1 and supported:
-                (settings,) = supported
-                reports[result]["program"] = settings.program
-                confirmed[settings].append(result)
-                continue
             # A competitor that still matches on every possible field rules
             # out a unique assignment to any other program, even without a link.
-            options = {key for key in linked if certain <= {key}}
+            options = {key for key in linked & possible[result] if certain <= {key}}
             if options:
                 remaining[result] = options
+                if len(matches) == 1 and matches == certain and supported:
+                    proposed[result] = options
 
-        # Each round confirms a report or removes at least one possibility.
-        # If neither happened, the remaining reports are ambiguous.
-        if remaining == possible:
+        # Check the proposed assignments together, without declarations
+        # from reports that will stay unnamed. Each retry drops a proposal.
+        while proposed and proposed != possible:
+            checked = _program_matches(proposed, confirmed, proposed)
+            accepted = {
+                r: keys for r, keys in proposed.items() if checked[r] == (keys, keys)
+            }
+            if accepted == proposed:
+                break
+            proposed = accepted
+
+        # A newly confirmed declaration may narrow an earlier requirement to
+        # another workspace. Reconsider every unassigned report in that case.
+        if proposed:
+            for result, (settings,) in proposed.items():
+                reports[result]["program"] = settings.program
+                confirmed[settings].append(result)
+            possible = choices()
+        elif remaining == possible:
             break
-        possible = remaining
+        else:
+            # Without new assignments, each round removes a possibility.
+            possible = remaining
 
 
 def _resolve_programs(observations):
@@ -527,11 +570,10 @@ def _resolve_programs(observations):
     resolved = {}
     for settings, programs in candidates.items():
         reports = pending[settings]
-        confirmed = _confirmed_settings(programs)
-        _assign_programs(confirmed, reports)
+        _assign_programs(programs, reports)
         # Only confirmed sources can supply fields after incompatible reports
         # have been excluded. Older links also keep their program unknown.
-        final = _confirmed_settings(confirmed)
+        final = _confirmed_settings(programs)
         for key, sources in final.items():
             for source in sources:
                 resolved[source] = frozenset((key,))
@@ -547,15 +589,18 @@ def _group_measurements(observations):
     incomplete = set()
     for configuration, names, row, result in _configurations(observations):
         linkable = result._linkable()
+        row["policy_conditions"] = None
+        row["policy_added_conditions"] = None
         if "reason" in row:
             # A report without a rate applies to the entire configuration.
             if not linkable:
                 row["access_rules_url"] = None
+                row["additional_conditions"] = (
+                    sorted(result._study_requirements()) or None
+                )
                 incomplete.add(configuration)
             continue
         row["additional_conditions"] = names or None
-        row["policy_conditions"] = None
-        row["policy_added_conditions"] = None
         groups[configuration].append((row, linkable))
     for configuration, group in groups.items():
         complete = configuration not in incomplete

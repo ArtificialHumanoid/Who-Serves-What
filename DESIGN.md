@@ -584,6 +584,12 @@ Custom rules can add conditions to a path. Preserve the values in
 | `policy_conditions` | All required policy fields, including sign-in facts and any fields the study also requires. |
 | `policy_added_conditions` | Fields added during linking. Subtract this subset from `additional_conditions` to recover the study's declarations. |
 
+Each linked observation also stores the matching dated rules in
+`policy_rules`. Include the original ordered requirements, accepted
+values, fallbacks, and source details from each agreeing rule. A
+combined row can have several sources, so keep each snapshot with
+its source observation.
+
 For example, if a project rule checks workspace approval, compare both
 the approval and the user tier. If the study already names the approval,
 only the tier needs adding. If it names both, linking adds neither.
@@ -595,12 +601,17 @@ A reported grant still needs supporting approval.
 Grouping by a sign-in setting does not establish that its value is
 required. For example, a project run always records retention, which
 some policies leave optional. Save the required fields when linking.
-On replay, check those fields, the study requirements, and the grant
-prerequisites against the saved facts. A link with incomplete evidence
-cannot supply a program or support a displayed measurement. Preserve
-the original URL in the observation.
+On replay, run the original rules on the saved facts and verify the
+study requirements, grant prerequisites, program, source URL, and
+safeguards. For example, a known request setting of `False` fails to
+support a measurement claiming reduced refusals under the bundled
+Blue rules. An unsupported link gives its source no priority when
+grouping, supplies no program, and stays off the displayed rows.
+Preserve the original URL and rules in the observation.
 
-Older observations can omit required sign-in fields from
+Older observations without `policy_rules` can still establish which
+fields must be present and which grants need approval. They can
+omit required sign-in fields from
 `policy_conditions` or lack the list entirely. Replay cannot recover
 an unrecorded requirement from a newer policy. Use recorded additions
 that the study's declarations and their dependencies cannot explain
@@ -633,21 +644,30 @@ and only the Red study specifies individual approval. Separate the
 workspaces before comparing individual approval within Red. A report
 declaring neither setting leaves both sets of declarations unchanged.
 
-Compare an unnamed report with those confirmed settings. Then include
-the fields from all reports that could still join that configuration.
-Assign the report only if the first comparison identifies one program
-and the second still matches an original link for that program. A source
+For each candidate program, group the unnamed report with the
+confirmed sources. Include the report's own declarations before
+deciding which settings apply. Repeat with all reports that could
+still join that program. Propose an assignment only if both comparisons
+identify the same unique program with a supporting link. A source
 that names a program without supplying a link can make the choice
 ambiguous. An inferred match can add comparison fields but cannot
-provide independent evidence of a program.
+provide independent evidence of a program. For example, suppose the
+only source naming program B tested a Red workspace. If another
+source explicitly names B in Blue, a Blue report may now have two
+possible programs. An inference alone cannot establish B in Blue.
 
-Apply the assignments together, then repeat without the fields of
-rejected reports. For example, a confirmed workspace approval can rule
-out the only report that checks individual approval. Recheck the
-remaining reports without that condition before combining counts.
-Stop when no assignments or possibilities change. If two reports each
-fit alone but exclude each other, keep both unnamed. Preserve the
-original observations for replay. An older linked observation without
+Check the proposed assignments together after excluding the other
+reports. Drop any assignment that lost support and repeat until all
+remaining proposals still have evidence. Apply them together and
+reconsider every unnamed report. For example, a confirmed workspace
+approval can rule out the only report that checks individual approval.
+Recheck the remaining reports without that condition before combining
+counts.
+Each assignment reduces the number of unnamed reports. Between
+assignments, each retry removes a possibility. Stop when neither
+changes. If two reports each fit alone but exclude each other,
+keep both unnamed. Preserve the original observations for replay.
+An older linked observation without
 a program keeps its link and its program stays unknown.
 
 After assignment, include any newly confirmed fields and recompute
