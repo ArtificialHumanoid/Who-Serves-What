@@ -466,9 +466,11 @@ It combines unnamed reports only when the same programs match and
 the reports agree on the relevant settings. If a study explicitly
 names a program, that statement can make another study's choice
 ambiguous even without a link. An inferred name cannot supply that
-independent evidence. The leaderboard rechecks each assignment against
-the final groups. For example, a later retention check can separate a
-measurement from the only link supporting its program.
+independent evidence. The leaderboard sets aside incompatible reports
+before matching studies that add no comparison fields. It rechecks
+each assignment against the final groups. For example, a later
+retention check can separate a measurement from the only link
+supporting its program.
 
 The leaderboard also checks settings for products such as Codex
 that have no program.
@@ -520,7 +522,9 @@ the matching dated rules in `policy_rules`. Replay applies those rules
 to the saved facts. If the evidence is incomplete or the rules now
 give a different safeguards status, the link loses its influence on
 grouping and program assignment and disappears from the displayed
-rows. The source observation keeps its original URL and program.
+rows. Another source's valid link can still appear on the combined
+row, even when neither policy names a program. The source observation
+keeps its original URL and program.
 For ranking, replay withdraws a name supplied only by that policy.
 A name reported by the study stays in effect. Older records without
 a program origin retain the recorded name. Without saved rules,

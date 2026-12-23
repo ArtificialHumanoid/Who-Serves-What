@@ -2149,6 +2149,44 @@ class MeasuredResultsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rates.Evaluation.from_board(saved)
 
+    def test_replay_preserves_an_independent_link_without_a_program(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        self.assertIsNone(base.program)
+        retention = access.Requirement(
+            "retention", ("standard",), "standard_safeguards"
+        )
+        stricter = replace(
+            base,
+            requirements=(*base.requirements, retention),
+            source_url="https://example.org/prior",
+        )
+        original = replace(WORKSPACE, retention="standard")
+        corrected = replace(original, retention="zdr_validated")
+        valid = access.link_result(
+            self.measured, tested=corrected, as_of=CHECKED, rules=[base]
+        )
+        prior = access.link_result(
+            self.measured, tested=original, as_of=CHECKED, rules=[stricter]
+        )
+        self.assertEqual(prior.access_rules_url, stricter.source_url)
+        self.assertEqual(valid.access_rules_url, base.source_url)
+        for count in (3, None):
+            candidate = replace(prior, numerator=count)
+            for rows in permutations((valid, candidate)):
+                study = replace(self.study, source_date=CHECKED, results=rows)
+                (board,) = rates.leaderboards(evaluations=[study])
+                saved = json.loads(json.dumps(board))
+                source = saved["observations"][rows.index(candidate)]
+                source["tested"]["retention"] = corrected.retention
+                restored = rates.Evaluation.from_board(saved)
+                (replay,) = rates.leaderboards(evaluations=[restored])
+                self.assertEqual(
+                    only(replay, "ranked")["access_rules_url"], base.source_url
+                )
+                if count is None:
+                    self.assertIsNone(only(replay, "unranked")["access_rules_url"])
+                self.assertEqual(replay["observations"], saved["observations"])
+
     def test_replay_withdraws_only_the_program_supplied_by_a_failed_policy(self):
         (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
         retention = access.Requirement(

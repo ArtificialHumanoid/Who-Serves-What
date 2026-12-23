@@ -1223,6 +1223,84 @@ class RateTests(unittest.TestCase):
             self.assertEqual(board["unranked"], control["unranked"])
             self.assertIsNone(board["ranked"][0]["program"])
 
+    def test_a_rejected_declaration_cannot_hide_a_unique_program_match(self):
+        blue = access.Conditions(
+            path="workspace",
+            organization_approval="Daybreak Blue",
+            individual_approved=False,
+            retention="standard",
+        )
+        red = replace(blue, organization_approval="Daybreak Red")
+        organization = ("organization_approval",)
+        first = replace(
+            STANDARD,
+            program="first",
+            tested=blue,
+            numerator=1,
+            additional_conditions=(*organization, "individual_approved"),
+        )
+        other = replace(STANDARD, program="first", tested=red, numerator=2)
+        second = replace(
+            STANDARD,
+            program="second",
+            tested=replace(red, individual_approved=True),
+            numerator=3,
+            additional_conditions=organization,
+        )
+        # This report matches neither program. Its declaration cannot narrow
+        # the first program's individual approval check to Blue.
+        rejected = replace(
+            second,
+            program=None,
+            access_rules_url=None,
+            numerator=None,
+            tested=replace(blue, individual_approved=True),
+        )
+        # If the individual check comes from a pending report and no second
+        # program exists, dropping the rejected report must also withdraw the
+        # tentative match between the Red measurement and the first program.
+        plain = replace(first, additional_conditions=None)
+        check = replace(first, program=None, access_rules_url=None, numerator=None)
+        measurement = replace(
+            rejected,
+            tested=second.tested,
+            numerator=7,
+            additional_conditions=("retention",),
+        )
+        for pending in permutations((check, rejected, measurement)):
+            (board,) = boards(plain, other, *pending)
+            self.assertEqual(
+                [(r["numerator"], r["program"]) for r in board["ranked"]],
+                [(7, None), (2, "first"), (1, "first")],
+            )
+
+        # With the second program available, the same measurement can join
+        # only that program, with or without its own retention check.
+        for fields in (None, ("retention",)):
+            for count in (3, 7):
+                target = replace(
+                    measurement, numerator=count, additional_conditions=fields
+                )
+                ranked = [(2, "first"), (1, "first")]
+                unranked = {(None, None, "missing_rate")}
+                if count == 3:
+                    ranked.insert(0, (3, "second"))
+                else:
+                    unranked.update((n, "second", "ambiguous_rate") for n in (3, 7))
+                for rows in permutations((first, other, second, rejected, target)):
+                    (board,) = boards(*rows)
+                    self.assertEqual(
+                        [(r["numerator"], r["program"]) for r in board["ranked"]],
+                        ranked,
+                    )
+                    self.assertEqual(
+                        {
+                            (r["numerator"], r["program"], r["reason"])
+                            for r in board["unranked"]
+                        },
+                        unranked,
+                    )
+
     def test_rejected_report_cannot_split_other_measurements(self):
         facts = access.Conditions(
             path="project", individual_approved=True, workspace_approval="Daybreak Blue"
@@ -1382,6 +1460,7 @@ class RateTests(unittest.TestCase):
             organization_approval="Daybreak Blue",
             individual_approved=True,
             retention="zdr_validated",
+            named_project=True,
         )
         red = replace(
             blue, organization_approval="Daybreak Red", individual_approved=False
@@ -1405,22 +1484,26 @@ class RateTests(unittest.TestCase):
         report = replace(
             check, tested=replace(check.tested, individual_approved=False), numerator=7
         )
-        for rows in permutations((first, second, retention, organization, report)):
-            (board,) = boards(*rows)
-            self.assertEqual(
-                [(r["numerator"], r["program"]) for r in board["ranked"]],
-                [(7, None), (6, "shared"), (4, "shared")],
-            )
-            self.assertEqual(
-                {
-                    tuple(r["additional_conditions"]): r["program"]
-                    for r in board["unranked"]
-                },
-                {
-                    retention.additional_conditions: None,
-                    organization.additional_conditions: "shared",
-                },
-            )
+        # A project check shared by the two organizations cannot preserve
+        # an earlier match once the organization itself rules it out.
+        for fields in (None, ("named_project",)):
+            target = replace(report, additional_conditions=fields)
+            for rows in permutations((first, second, retention, organization, target)):
+                (board,) = boards(*rows)
+                self.assertEqual(
+                    [(r["numerator"], r["program"]) for r in board["ranked"]],
+                    [(7, None), (6, "shared"), (4, "shared")],
+                )
+                self.assertEqual(
+                    {
+                        tuple(r["additional_conditions"]): r["program"]
+                        for r in board["unranked"]
+                    },
+                    {
+                        retention.additional_conditions: None,
+                        organization.additional_conditions: "shared",
+                    },
+                )
 
     def test_newly_confirmed_fields_can_rule_out_another_report_in_turn(self):
         facts = access.Conditions(
@@ -1485,13 +1568,19 @@ class RateTests(unittest.TestCase):
             additional_conditions=("individual_approved",),
             numerator=8,
         )
-        for rows in permutations((linked, workspace, individual)):
-            (board,) = boards(*rows)
-            self.assertEqual(
-                [(r["numerator"], r["program"]) for r in board["ranked"]],
-                [(8, None), (7, None), (6, linked.program)],
-            )
-            self.assertFalse(board["unranked"])
+        # A third report contributes no checks to the dispute. Once the two
+        # incompatible declarations are set aside, it has a unique match.
+        copy = replace(
+            individual, additional_conditions=None, numerator=linked.numerator
+        )
+        for extra in ((), (copy,)):
+            for rows in permutations((linked, workspace, individual, *extra)):
+                (board,) = boards(*rows)
+                self.assertEqual(
+                    [(r["numerator"], r["program"]) for r in board["ranked"]],
+                    [(8, None), (7, None), (6, linked.program)],
+                )
+                self.assertFalse(board["unranked"])
 
     def test_programs_remain_distinct_without_matching_policy_evidence(self):
         facts = access.Conditions(path="project", model_access=True)

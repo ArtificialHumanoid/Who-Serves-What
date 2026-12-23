@@ -622,8 +622,11 @@ Preserve the original URL and rules in the observation.
 For a linked program, store `policy_added_program` as `True` when
 the policy supplied the name and `False` when the study named it.
 Leave it unset for links without a program and older observations
-with unknown origin. If the link fails on replay, use the study's
-own declarations for ranking. Remove a policy-supplied name before
+with unknown origin. If a link fails on replay, use the study's own
+declarations for ranking, even when the policy has no program name.
+For example, if only the failed policy required standard retention,
+it cannot block a valid link from another source that allows the
+recorded retention setting. Remove a policy-supplied name before
 matching the report against other programs. Retain an explicit name
 or one of unknown origin. If this recovers an exact copy of another
 report, count it once and preserve both source observations.
@@ -663,13 +666,17 @@ and only the Red study specifies individual approval. Separate the
 workspaces before comparing individual approval within Red. A report
 declaring neither setting leaves both sets of declarations unchanged.
 
-For each candidate program, group the unnamed report with the
-confirmed sources. Include the report's own declarations before
-deciding which settings apply. Repeat with all reports that could
-still join that program. Propose an assignment only if both comparisons
-identify the same unique program with a supporting link. A source
-that names a program without supplying a link can make the choice
-ambiguous. An inferred match can add comparison fields but cannot
+When an unnamed report adds comparison fields, group it with the
+confirmed sources of each candidate program. Include the report's own
+declarations before deciding which settings apply. Repeat with all
+reports that could still join that program. A competing program
+that matches only in the second comparison can depend on a report
+that will be rejected. Keep the original candidate for another round.
+Propose an assignment only if both comparisons identify the same
+unique program with a supporting link.
+
+A source that names a program without supplying a link can make the
+choice ambiguous. An inferred match can add comparison fields but cannot
 provide independent evidence of a program. For example, suppose the
 only source naming program B tested a Red workspace. If another
 source explicitly names B in Blue, a Blue report may now have two
@@ -693,9 +700,13 @@ support or becomes ambiguous, exclude that program for that report
 and start again from the original sources. Each restart removes at
 least one possible pairing. Commit the assignments only when every
 report still has a unique match backed by a link in its final group.
-Preserve the original observations for replay.
-An older linked observation without
-a program keeps its link and its program stays unknown.
+
+An unlinked report that adds no comparison fields cannot change
+another report's matches. Match it directly against the final groups
+and assign a program only if a single group matches and has a
+supporting link. An older linked observation without a program keeps
+its link and its program stays unknown. Preserve the original
+observations for replay.
 
 After assignment, include any newly confirmed fields and recompute
 the candidate configurations for the remaining unnamed reports.

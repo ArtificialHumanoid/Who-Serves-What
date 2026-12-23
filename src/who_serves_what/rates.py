@@ -148,8 +148,8 @@ class Result:
         return bool(self.access_rules_url) and self._linkable()
 
     def _for_comparison(self):
-        """Recover the study's own report if the named policy no longer applies."""
-        if self.policy_added_program is None or self._has_link():
+        """Recover the study's own report when its policy link fails."""
+        if not self.access_rules_url or self._linkable():
             return self
         return replace(
             self,
@@ -536,13 +536,15 @@ def _infer_programs(programs, choices):
         remaining = {}
         proposed = {}
         for result, (matches, linked) in with_confirmed.items():
-            certain, supported = with_possible[result]
-            # A competitor that still matches on every possible field rules
-            # out a unique assignment to any other program, even without a link.
-            options = {key for key in linked & possible[result] if certain <= {key}}
+            together, supported = with_possible[result]
+            # A competitor that appears only with pending declarations may
+            # disappear when a report is rejected. Keep the original choice
+            # for the next round, but require agreement before assigning it.
+            common = matches & together
+            options = {key for key in linked & possible[result] if common <= {key}}
             if options:
                 remaining[result] = options
-                if len(matches) == 1 and matches == certain and supported:
+                if len(matches) == 1 and matches == together and supported:
                     proposed[result] = options
 
         # Check the proposed assignments together, without declarations
@@ -571,7 +573,11 @@ def _infer_programs(programs, choices):
 
 def _assign_programs(programs, reports):
     """Commit assignments only while each has a unique link in its final group."""
-    choices = {r: set(programs) for r in reports if not r._has_link()}
+    # Only declarations can change another report's matches. Leave reports
+    # that add no fields until the final configurations are known.
+    choices = {
+        r: set(programs) for r in reports if not r._has_link() and _study_fields(r)
+    }
     while True:
         assigned = _infer_programs(programs, choices)
         checked = _program_matches(assigned, programs, assigned)
@@ -613,7 +619,15 @@ def _resolve_programs(observations):
             for source in sources:
                 resolved[source] = frozenset((key,))
         unnamed = (result for result, row in reports.items() if row["program"] is None)
-        for result, (matches, _) in _program_matches(unnamed, final).items():
+        for result, (matches, linked) in _program_matches(unnamed, final).items():
+            if (
+                len(matches) == 1
+                and linked
+                and not result._has_link()
+                and not _study_fields(result)
+            ):
+                (key,) = matches
+                reports[result]["program"] = key.program
             resolved[result] = frozenset(matches)
     return resolved
 
