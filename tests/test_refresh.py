@@ -2373,9 +2373,9 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(
             snapshot["health"]["coreweave"]["runs"],
             [
-                {"at": at, "status": status, "previously_confirmed_at": previous}
-                for at, status, previous in (
-                    (DAY[0], "updated", None),
+                {"at": at, "status": status, "unconfirmed_since": since}
+                for at, status, since in (
+                    (DAY[0], "updated", DAY[0]),
                     (DAY[1], "current", DAY[0]),
                     (DAY[2], "failed", DAY[1]),
                     (DAY[4], "updated", DAY[1]),
@@ -2446,17 +2446,31 @@ class InventoryTests(unittest.TestCase):
                     (runs["recorded"], runs["confirmed"], runs["longest_gap_hours"]),
                     (2, confirmed, longest),
                 )
+            # Before its first confirmation, a source waits since its first run.
+            snapshot = self.after((0, renamed), (1, renamed))
+            for day, guide, longest in (
+                (2, renamed, 48.0),
+                (3, cw.GUIDE_TEXT, 72.0),
+                (4, cw.GUIDE_TEXT, 72.0),
+                (5, cw.GUIDE_TEXT, 24.0),
+            ):
+                snapshot = self.after((day, guide), snapshot=snapshot)
+                runs = self.entries(snapshot)["coreweave"]["runs"]
+                self.assertEqual(
+                    (runs["recorded"], runs["longest_gap_hours"]), (2, longest)
+                )
         # The same holds for a snapshot from before the record was kept.
-        snapshot = self.after((0, cw.GUIDE_TEXT))
-        state = {**snapshot["health"]["coreweave"]}
-        del state["runs"]
-        earlier = resealed(snapshot, health={"coreweave": state})
-        for guide in (renamed, cw.GUIDE_TEXT):
-            entry = self.entries(self.after((3, guide), snapshot=earlier))["coreweave"]
-            self.assertEqual(
-                (entry["runs"]["recorded"], entry["runs"]["longest_gap_hours"]),
-                (1, 72.0),
-            )
+        for first in (cw.GUIDE_TEXT, renamed):
+            snapshot = self.after((0, first))
+            state = {**snapshot["health"]["coreweave"]}
+            del state["runs"]
+            earlier = resealed(snapshot, health={"coreweave": state})
+            for guide in (renamed, cw.GUIDE_TEXT):
+                later = self.after((3, guide), snapshot=earlier)
+                runs = self.entries(later)["coreweave"]["runs"]
+                self.assertEqual(
+                    (runs["recorded"], runs["longest_gap_hours"]), (1, 72.0)
+                )
 
     def test_a_held_run_is_recorded_and_confirms_nothing(self):
         snapshot = self.after((0, cw.GUIDE_TEXT), (1, MOVED))
@@ -2516,7 +2530,7 @@ class InventoryTests(unittest.TestCase):
                 {
                     "at": DAY[1],
                     "status": "current",
-                    "previously_confirmed_at": DAY[0],
+                    "unconfirmed_since": DAY[0],
                 }
             ],
         )

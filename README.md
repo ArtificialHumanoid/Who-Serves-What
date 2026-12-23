@@ -719,7 +719,8 @@ for source in refresh.inventory(refresh.published()):
 ```
 
 - `refreshed` is the intended frequency: `daily`, `on_demand`, or `by_hand`.
-  `reason` says why a source is not daily.
+  `reason` says why a source is not daily. A source that your version of the
+  package does not know is `unknown` and has no counts.
 - `runs` counts up to 30 recorded runs and says how many confirmed the source,
   how many of those changed it, and the longest time without a confirmation. It
   is `None` for a source without a recorded run, such as a table entered by hand.

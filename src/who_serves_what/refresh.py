@@ -829,7 +829,10 @@ def run(
                 {
                     "at": now,
                     "status": status,
-                    "previously_confirmed_at": state.get("confirmed_at"),
+                    # A source without any confirmation waits since its first run.
+                    "unconfirmed_since": state.get("confirmed_at")
+                    or state.get("failing_since")
+                    or now,
                 },
             ][-_RUNS_RECORDED:],
         }
@@ -1101,15 +1104,10 @@ def _frequency(runs):
     """Measure how often the recorded runs confirmed a source and changed it."""
     if not runs:
         return None
-    since = runs[0]["at"]
-    # Each run ends a wait since the confirmation before it, which can be older
-    # than the record. Without one, the wait began with the first recorded run.
-    waits = [
-        _instant(run["at"]) - _instant(run["previously_confirmed_at"] or since)
-        for run in runs
-    ]
+    # A wait can have begun before the first of these runs. It counts in full.
+    waits = [_instant(run["at"]) - _instant(run["unconfirmed_since"]) for run in runs]
     return {
-        "since": since,
+        "since": runs[0]["at"],
         "recorded": len(runs),
         "confirmed": sum(run["status"] in _CONFIRMED for run in runs),
         "changed": sum(run["status"] == "updated" for run in runs),
