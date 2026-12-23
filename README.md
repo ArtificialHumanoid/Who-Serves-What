@@ -12,6 +12,10 @@ for choosing a host based on adapter compatibility.
 [Benchmark Heaven](https://benchmarkheaven.com/) compares model performance
 and inference costs.
 
+A [daily refresh](#refresh-the-data) records each host’s offerings with the
+evidence for every row, so you can read the last accepted snapshot without
+contacting a host.
+
 For example, a host can offer your exact base model and still reject your
 rank-32 adapter if its serverless deployment caps the rank at 16.
 
@@ -586,6 +590,126 @@ South generates more output tokens per second (100). Both timings stay
   still count. See [how the comparison works](DESIGN.md#provider-comparisons)
   for the exact bill, precision rules, and exclusions.
 
+## Refresh the data
+
+`refresh.run` collects CoreWeave and Fireworks, compares the result with the
+snapshot you last accepted, and returns the next one. It writes no files, so
+each call is a dry run until you store what it returns.
+
+```python
+from who_serves_what import refresh
+
+accepted = refresh.load("data")  # None before the first run
+result = refresh.run(accepted, recheck_after=60)
+print(refresh.summary(result["report"]))
+refresh.save(result, "data")
+```
+
+- `result["snapshot"]` holds every offering with the evidence for it: the
+  page’s address, the retrieval time, the SHA-256 of the page, the line,
+  and the quoted row. `observed_at` gives the time the current value was
+  first accepted. `history` keeps each earlier value with its own evidence.
+- `result["report"]` lists the additions, corrections, removals, and
+  failures for each source. `alerts` names every source that failed, awaits
+  review, or has gone unconfirmed for longer than `stale_after`, which
+  defaults to two days.
+- `result["bodies"]` maps each hash to the page that was read.
+  `refresh.save` stores those pages under `evidence/`.
+
+A change is accepted only after two checks. Every quoted row is read again
+in the captured page and has to state the value. A second read,
+`recheck_after` seconds later, has to show the same change. A source that
+fails a check, changes its format, or is unavailable keeps its last accepted
+data and dates, and the snapshot counts the failure. Store the result in
+either case.
+
+An unchanged rerun or a reordered table leaves the records, their dates, and
+the snapshot’s `revision` as they were. A withdrawn offer moves to
+`withdrawn` with the date and keeps its history if it returns.
+
+Some changes wait for a maintainer: a new or retired benchmark edition, a
+row that changes its name or its identifier, and a source that loses most of
+its rows at once. The report lists each one under `review` with an `id`.
+Run again with `approved=[...]` to accept those items.
+[DESIGN.md](DESIGN.md#automated-refreshes) describes each rule.
+
+### Read the published snapshot
+
+The [refresh workflow](.github/workflows/refresh.yml) runs every day and on
+demand. It publishes the snapshot on the `snapshots` branch and reads it
+back to check that readers receive the same revision.
+
+```python
+from who_serves_what import rankings, refresh
+
+snapshot = refresh.published()
+reports = refresh.reports(snapshot)
+board = rankings.leaderboard(
+    "terminal", "Terminal-Bench", "2.1",
+    reports=reports.values(), hosts=["CoreWeave", "Fireworks"],
+)
+```
+
+`refresh.published` raises `CollectionError` if the data differs from the
+revision the snapshot states. Pass `revision=` to require a particular one.
+`refresh.reports` returns one collector report per host for `leaderboards`
+and `providers.compare`. Each report’s `checked_at` is the last time the
+source confirmed its offerings, so compare it with today’s date.
+`snapshot["health"]` also shows whether the latest run failed or is waiting
+for review.
+
+### Replay a saved run
+
+`refresh.captured` returns the pages of a stored run. Pass them as `replay`
+to repeat that run offline from the snapshot it started with.
+
+```python
+before = refresh.load("data")
+result = refresh.run(before, recheck_after=60)
+refresh.save(result, "data")
+
+again = refresh.run(
+    before, replay=refresh.captured("data"), now=result["report"]["checked_at"]
+)
+assert again["snapshot"]["data"] == result["snapshot"]["data"]
+```
+
+### Artificial Analysis scores
+
+`artificial_analysis.collect` reads the AA Coding Agent Index and its
+component scores from AA’s [Data API](https://artificialanalysis.ai/data-api/docs).
+The endpoint requires a Pro or Commercial key. The collector follows the
+documented format and has not yet been run with a live key.
+
+```python
+import os
+
+from who_serves_what import rankings, refresh
+
+result = refresh.run(
+    refresh.load("data"),
+    sources={
+        "coreweave": {},
+        "fireworks": {},
+        "artificial_analysis": {"api_key": os.environ["ARTIFICIAL_ANALYSIS_API_KEY"]},
+    },
+)
+board = rankings.leaderboard(
+    scope="coding", view="index",
+    evaluations=refresh.evaluations(result["snapshot"]),
+)
+```
+
+Each score keeps the decimal text AA sent and the JSON pointer it came from.
+The index is marked `derived` and keeps its formula and inputs.
+
+AA’s [Data Platform Terms](https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf)
+license the data for internal use and restrict republishing it.
+`refresh.publication` therefore leaves AA’s records out of the copy meant
+for a public address and names the source under `withheld`. The refresh
+workflow does not collect them. Credit Artificial Analysis wherever you show
+its scores.
+
 ## Supply another comparison
 
 Use one `Evaluation` per source, version, and set of comparable settings.
@@ -647,6 +771,8 @@ terms or your permission to send those inputs.
 
 After installation, run `python -m unittest discover -s tests`. The tests
 use simulated responses and need neither a network connection nor a key.
+The refresh tests replay a corrected value, a reordered table, a withdrawn
+offer, a changed format, an unavailable source, and a publication mismatch.
 Install NumPy with `python -m pip install numpy` to include the tests for
 fractions built from fixed-width integers.
 

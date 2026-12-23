@@ -19,6 +19,15 @@
   - [Collection and attribution](#collection-and-attribution)
     - [Checking the agent scores](#checking-the-agent-scores)
 - [Host sources](#host-sources)
+- [Automated refreshes](#automated-refreshes)
+  - [Records and evidence](#records-and-evidence)
+  - [Accepting a change](#accepting-a-change)
+  - [Changes left to a maintainer](#changes-left-to-a-maintainer)
+  - [Failures and stale sources](#failures-and-stale-sources)
+  - [Publication](#publication)
+  - [Artificial Analysis scores](#artificial-analysis-scores)
+  - [Benchmark Heaven’s daily refresh](#benchmark-heavens-daily-refresh)
+  - [Work that remains](#work-that-remains)
 - [Provider comparisons](#provider-comparisons)
   - [Eligibility](#eligibility)
   - [Cost and performance](#cost-and-performance)
@@ -409,6 +418,10 @@ leaderboard without fetching the source, verifying the attribution, or
 saving a record of the run. The [host collectors](#host-sources) check
 adapter support separately.
 
+The [automated refresh](#automated-refreshes) covers the two host catalogs
+and records the evidence for each row. The bundled scores above are still
+entered by hand.
+
 Benchmark Heaven [stages daily updates][refresh]. Its [observation API][observations]
 distinguishes measured, self-reported, and derived scores. Each observation
 records the source URL, dates, hash, and location within the source.
@@ -446,6 +459,209 @@ Accepting an externally trained adapter requires additional evidence.
 | [CoreWeave serverless](src/who_serves_what/coreweave.py) | [CoreWeave’s import guide][cw] gives base IDs, maximum ranks, and upload requirements. | This is first-party evidence for the documented limits. A deployment test would establish whether a specific adapter works. |
 | [Fireworks serverless](src/who_serves_what/fireworks.py) | The [serverless guide][fs] and [compatibility table][ft] cover supported bases, ranks, and target weights. | The optional [List Models API][fa] checks `supportsServerlessLora` for a base. It cannot establish every upload constraint. |
 | Fireworks dedicated | The [deployment guide][fd] and [import rules][fi] cover uploaded adapters. The collector infers candidate bases from the [training table][fm]. | The optional [List Models API][fa] checks `supportsLora`. Confirmation from Fireworks or a successful import and deployment would establish support for the exact base and adapter. |
+
+## Automated refreshes
+
+[`refresh.run`](src/who_serves_what/refresh.py) begins
+[issue #5](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/5).
+It collects the chosen sources, compares each with the last accepted
+snapshot, and returns the next snapshot, a report, and the pages it read.
+It writes nothing. Storing and publishing are separate steps, so every
+run is a dry run until its result is saved.
+
+The [refresh workflow](.github/workflows/refresh.yml) runs it daily and on
+demand for the CoreWeave and Fireworks catalogs. A collector for
+[AA’s coding agent board](#artificial-analysis-scores) runs with the
+caller’s key and stays out of the published copy.
+
+### Records and evidence
+
+A record keeps the same identity from run to run, so a reordered table
+yields the same records.
+
+| Kind | Identity | Basis |
+| --- | --- | --- |
+| Offering | Host, deployment type, base ID | `documented` |
+| Review item | Host, deployment type, base ID, reason | `documented` |
+| Component score | View, task, benchmark, version, AA’s row ID | `measured` |
+| Index score | View, scope, index, version, AA’s row ID | `derived` |
+
+`self-reported` is reserved for a vendor’s own table. No automated source
+has that basis yet.
+
+Each record lists every location that establishes it. This entry comes
+from the run of December 23, 2026.
+
+```json
+{
+  "url": "https://docs.coreweave.com/products/inference/serverless/lora.md",
+  "retrieved_at": "2026-12-23T01:53:22.139624+00:00",
+  "sha256": "90b253a801755a04ce3b8efd70a9426aa9122ad3d9ad94162e99b5740ba54caf",
+  "location": {"line": 108},
+  "quote": "| `Qwen/Qwen3.6-35B-A3B` | 16 |"
+}
+```
+
+A documentation row is located by its line. An API score is located by a
+JSON pointer such as `/data/3/evaluations/1/score`, and its quote is the
+number as the source wrote it. A derived record also keeps its formula and
+its inputs, each with a pointer of its own.
+
+`observed_at` is the time the current value was first accepted. A later
+run that finds the same value leaves the record, its evidence, and that
+time untouched. The line then refers to the page version that the hash
+identifies. `health` lists the hash of each page from the latest
+confirming run. `history` keeps each earlier value with its evidence and
+the time it was replaced or withdrawn. A row that disappears moves to
+`withdrawn` with the date. If it returns, the absence stays in its history.
+
+The snapshot’s `revision` is the SHA-256 of its accepted data in canonical
+JSON. It excludes `health`, which changes on every run, so an unchanged
+rerun keeps its revision.
+
+### Accepting a change
+
+1. Collect the source and record every response.
+2. Read each quoted location again in the recorded response. The row or
+   number found there has to equal the quote and state the checked fields.
+3. Compare identities with the accepted records to stage additions,
+   corrections, and removals. Duplicate identities fail the source. So
+   does an empty result where records existed.
+4. Hold the source if anything is
+   [left to a maintainer](#changes-left-to-a-maintainer).
+5. Collect again after `recheck_after` seconds. The second read has to
+   show the same additions and corrections and the same absences. The
+   workflow waits 60 seconds.
+6. Accept the staged changes. A row that only the second read shows waits
+   for the next run.
+
+Step 2 uses none of the collector’s parsing. It splits the quoted row into
+cells and looks for the value among them, which catches a value taken
+from another row or page. It cannot tell which column a value came from.
+
+| Source | Checked against the quoted row or number | Left to the collector’s tests |
+| --- | --- | --- |
+| CoreWeave serverless | Base ID, maximum rank | Upload requirements, which the guide states in prose |
+| Fireworks serverless | Base ID, display name, adapters loaded at once | Rank limits, which combine the table with the import rule. Targets, which come from a second table |
+| Fireworks dedicated | Base ID, display name | Rank limits, which the import rules state in prose |
+| AA scores | Each score and each input of an index | The names of the model release and agent setup |
+
+### Changes left to a maintainer
+
+| Reason | Raised when |
+| --- | --- |
+| `new_edition`, `retired_edition` | A benchmark or index version appears or disappears |
+| `relabelled` | A row keeps its ID and changes its model release or agent setup |
+| `identity_changed` | A row disappears and a row with the same names appears under another ID |
+| `mass_withdrawal` | More than half of a source’s records disappear in one run |
+| `derived_mismatch` | AA’s index differs from the mean of its components by more than rounding allows |
+| `unassigned_benchmark` | The collector has no task for a component benchmark |
+| `unidentified_model`, `ambiguous_labels` | A row has no model name, or two rows share their names |
+
+Each item’s `id` is a hash of its content. Passing the `id` in `approved`
+accepts that item alone, so an approval cannot carry over to another
+edition or another set of rows. Until then the source keeps its last
+accepted data.
+
+Once a maintainer approves a retired edition, its rows move to `frozen`
+with the date. `refresh.evaluations` still returns them, so a ranking for
+the earlier version stays reproducible. A harness version that changes on
+the same row counts as a correction. The earlier score stays in the
+history with the harness version that produced it.
+
+### Failures and stale sources
+
+Each source fails alone. A source that is unavailable, changes its format,
+fails the evidence check, or is contradicted by the second read keeps its
+last accepted data and dates. `health` records its status, its last
+confirmation, the time its failures began, and the number of consecutive
+unconfirmed runs. A source goes `stale` when no run has confirmed it for
+`stale_after`, which defaults to two days. `alerts` names every source
+that failed, is held, or is stale.
+
+### Publication
+
+`refresh.publication` returns the copy for a public address. It omits
+each source whose terms bar redistribution and names it under `withheld`.
+`refresh.published` reads a published copy, recomputes the revision from
+the data, and compares it with the expected revision.
+
+The workflow separates collection from publication.
+
+1. A read-only job fetches the last published snapshot, runs the refresh,
+   writes the summary, and keeps the report and the staged snapshot as an
+   artifact for 90 days.
+2. A job with write access commits `snapshot.json` to the `snapshots`
+   branch, where each commit is a dated snapshot. It stops if the branch
+   moved after the refresh began.
+3. The same job reads the file at the commit’s address and at the branch’s
+   address until both return the expected revision.
+4. A last job fails the run if any source needs a maintainer.
+
+A pull request that changes the package or the workflow runs without
+publishing, as does a manual run with `dry_run`. A maintainer accepts held
+items by running the workflow with their ids in `approve`. Every other
+run publishes, including one that changed nothing, so readers can see
+when each source was last confirmed.
+
+`refresh.save` stores the pages a run read under their hashes. The
+workflow does not keep them, because both hosts’ terms restrict copying
+their content ([Fireworks][fw-terms], [CoreWeave][cw-aup]). A run reads
+the Markdown pages that each documentation site offers to automated
+readers. It reads six pages, and it reads a source’s pages once more when
+that source changed. The published snapshot quotes the one row behind
+each record and links to its page.
+
+### Artificial Analysis scores
+
+AA documents an [API][aa-api] for its coding agent board. The collector
+reads `GET /api/v2/language/agents/coding` with the caller’s own key, which
+has to be a Pro or Commercial key. The project has no key, so the collector
+has run only against simulated responses in the documented format.
+
+AA’s [Data Platform Terms][aa-data], version 1.1 of August 19, 2026,
+license the API’s data for internal use and restrict republishing it.
+`refresh.publication` therefore withholds these records, and the workflow
+does not collect them. Publishing them from this project requires AA’s
+written consent.
+
+The collector takes the index version from `coding_agent_index_version`
+and each component’s edition from its name, such as `Terminal-Bench 4.1`.
+A component without a version in its name takes the index version. The
+row schema documents scores from 0 to 100, while the endpoint’s
+description mentions a scale from 0 to 1. The collector expects 0 to 100.
+It rejects a board whose scores all lie at or below 1, and it sends an
+index that disagrees with its components to review.
+
+### Benchmark Heaven’s daily refresh
+
+This table compares the design with Benchmark Heaven’s
+[daily runbook][bh-daily] as of December 22, 2026.
+
+| | Benchmark Heaven | Who-Serves-What |
+| --- | --- | --- |
+| Schedule | Daily at 05:17 UTC, with a dry-run option | Daily at 06:23 UTC and on demand. Pull requests and library calls are dry runs |
+| Sources | Benchmark boards and provider prices across its registry | Two hosts’ adapter catalogs. AA’s board on demand with the caller’s key |
+| Evidence | Captured response bodies, each with its address, time, hash, and size | The address, time, hash, location, and quoted row or number in each record. Only a private run stores the pages |
+| Checking a value | Every numeric row is checked against the captured body. A producer model and a critic model from another family review each source’s adapter | Every quoted location is read again in the captured page, and a second read has to agree. No model takes part |
+| Reordered tables | Unique identities survive reordering. Duplicate or missing identities fail | The same, by record identity |
+| Withdrawn offers | Dated when still absent after a 60-second re-check | The same. Losing most of a source at once waits for a maintainer |
+| Version and method changes | Require review | Wait for a maintainer’s approval of that exact change |
+| Failures | The candidate is quarantined and the accepted observation keeps its date. A report tracks each source’s health. Notification follows the second consecutive failure | The source keeps its accepted data and dates. `health` tracks each source. The run fails on the first alert |
+| Publication | A pass is bound to the dataset’s hash and commit, and the deployment is checked against the expected dataset | The revision is the hash of the data. The workflow reads the published file back at two addresses |
+
+Benchmark Heaven covers far more sources and has models review each
+source’s adapter. This project covers two catalogs with checks that need
+no model, and its snapshot quotes the row behind every fact.
+
+### Work that remains
+
+- The [bundled evaluations](#score-sources) are still entered by hand.
+  AA’s board needs a key and AA’s consent before any automated publication.
+- The collector for AA’s board has not run against the live API.
+- An alert is a failed workflow run. No issue or message is opened.
+- The workflow does not keep the pages it read. A reader can check a quote
+  against the live page while that page still has the recorded hash.
 
 ## Provider comparisons
 
@@ -564,3 +780,8 @@ equivalent experiments.
 [fd]: https://docs.fireworks.ai/fine-tuning/deploying-loras
 [fi]: https://docs.fireworks.ai/models/uploading-custom-models
 [fm]: https://docs.fireworks.ai/fine-tuning/models
+[fw-terms]: https://fireworks.ai/terms-of-service
+[cw-aup]: https://docs.coreweave.com/policies/terms-of-service/acceptable-use-policy
+[aa-api]: https://artificialanalysis.ai/data-api/docs
+[aa-data]: https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf
+[bh-daily]: https://github.com/fstandhartinger/model-market-comparison/blob/2f67d646309f7b4a2c2523c52e6e5fbc16bc4e6c/ops/daily/README.md
