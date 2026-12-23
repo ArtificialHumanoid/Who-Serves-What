@@ -59,8 +59,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
+      # A step that reaches its limit fails the run. A job that reaches its own
+      # limit is cancelled, and a notice for failed runs only leaves that out.
       - name: Fetch the last published snapshot
         id: accepted
+        timeout-minutes: 2
         run: |
           mkdir accepted
           # Only a missing branch means that nothing has been published yet.
@@ -77,6 +80,7 @@ jobs:
           fi
       - name: Collect, check the evidence, and stage the changes
         id: refresh
+        timeout-minutes: 12
         env:
           APPROVE: ${{ inputs.approve }}
           PYTHONPATH: src
@@ -141,7 +145,18 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
+      # GitHub does not always list a new artifact at once, so look twice.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: download
+        continue-on-error: true
+        with:
+          name: refresh
+          path: refreshed
+      - name: Wait before the second look for the artifact
+        if: steps.download.outcome == 'failure'
+        run: sleep 60
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.download.outcome == 'failure'
         with:
           name: refresh
           path: refreshed
@@ -164,6 +179,7 @@ jobs:
           PY
       - name: Publish the snapshot
         id: publish
+        timeout-minutes: 2
         env:
           ALERTS: ${{ needs.collect.outputs.alerts }}
           FIRST_PUBLICATION: ${{ inputs.first_publication }}
@@ -189,7 +205,7 @@ jobs:
             git worktree add --detach "$RUNNER_TEMP/snapshots" FETCH_HEAD
           elif [ -n "$ACCEPTED" ] || [ "$FIRST_PUBLICATION" != "true" ]; then
             # Only a maintainer starts a branch without the history of an earlier one.
-            echo "::error::The snapshots branch is missing. To create it, run this workflow by hand with first_publication."
+            echo "::error::The snapshots branch is missing. To create it, run this workflow by hand with first_publication. If it was deleted, see Repair in DESIGN.md first."
             exit 1
           elif [ "$ALERTS" != "false" ]; then
             echo "::error::The first publication needs every source to be current. See the run summary."
@@ -207,13 +223,15 @@ jobs:
               --message "Publish revision ${REVISION:0:12}" \
               --message "Refreshed by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             commit=$(git rev-parse HEAD)
-            # The checkout keeps its credentials for the main working tree.
+            # Push from the checkout, so that the push does not depend on the
+            # credentials reaching a linked worktree.
             git -C "$GITHUB_WORKSPACE" push origin "$commit:refs/heads/snapshots"
           fi
           commit=$(git rev-parse HEAD)
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - name: Verify that readers receive this copy
         id: readers
+        timeout-minutes: 20
         env:
           RAW: https://raw.githubusercontent.com/${{ github.repository }}
           COMMIT: ${{ steps.publish.outputs.commit }}
