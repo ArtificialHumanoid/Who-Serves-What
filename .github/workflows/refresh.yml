@@ -13,6 +13,10 @@ on:
         description: Review ids to accept, separated by spaces
         type: string
         default: ""
+      first_publication:
+        description: Create the snapshots branch if it is missing
+        type: boolean
+        default: false
   pull_request:
     paths:
       - .github/workflows/refresh.yml
@@ -22,8 +26,9 @@ permissions:
   contents: read
 
 concurrency:
-  # Each publishing run has to start from the snapshot the previous one published.
-  group: refresh-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  # Each publishing run has to start from the snapshot the previous one
+  # published, so those runs take turns. Every other run is on its own.
+  group: refresh-${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/Dev' && !inputs.dry_run && 'publish' || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -34,8 +39,16 @@ jobs:
     outputs:
       accepted: ${{ steps.accepted.outputs.commit }}
       revision: ${{ steps.refresh.outputs.revision }}
+      checksum: ${{ steps.refresh.outputs.checksum }}
       alerts: ${{ steps.refresh.outputs.alerts }}
     steps:
+      - name: Require the publishing branch for a scheduled run
+        # A schedule runs on the default branch. Under another name it would
+        # collect every day and publish nothing.
+        if: github.event_name == 'schedule' && github.ref != 'refs/heads/Dev'
+        run: |
+          echo "::error::Scheduled refreshes publish from Dev. Name the new default branch in this workflow."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -47,11 +60,12 @@ jobs:
         run: |
           mkdir accepted
           status=0
-          git ls-remote --exit-code --heads origin snapshots > /dev/null || status=$?
+          git ls-remote --exit-code origin refs/heads/snapshots > /dev/null || status=$?
           if [ "$status" -eq 0 ]; then
-            git fetch --depth 1 origin snapshots
+            git fetch --depth 1 origin refs/heads/snapshots
             git show FETCH_HEAD:snapshot.json > accepted/snapshot.json
-            echo "commit=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+            commit=$(git rev-parse FETCH_HEAD)
+            echo "commit=$commit" >> "$GITHUB_OUTPUT"
           elif [ "$status" -ne 2 ]; then
             # Only a missing branch means that nothing has been published yet.
             exit "$status"
@@ -75,8 +89,15 @@ jobs:
           refresh.save(result, "refreshed")
           print(refresh.summary(result["report"]))
           PY
-          echo "revision=$(jq --raw-output .revision refreshed/report.json)" >> "$GITHUB_OUTPUT"
-          echo "alerts=$(jq '.alerts != []' refreshed/report.json)" >> "$GITHUB_OUTPUT"
+          # The publishing job checks the copy it publishes against these values.
+          revision=$(jq --exit-status --raw-output .revision refreshed/publication.json)
+          checksum=$(jq --exit-status --raw-output .checksum refreshed/publication.json)
+          alerts=$(jq '.alerts != []' refreshed/report.json)
+          {
+            echo "revision=$revision"
+            echo "checksum=$checksum"
+            echo "alerts=$alerts"
+          } >> "$GITHUB_OUTPUT"
       - name: Keep the report and the staged snapshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -100,6 +121,7 @@ jobs:
     env:
       ACCEPTED: ${{ needs.collect.outputs.accepted }}
       REVISION: ${{ needs.collect.outputs.revision }}
+      CHECKSUM: ${{ needs.collect.outputs.checksum }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -109,25 +131,55 @@ jobs:
         with:
           name: refresh
           path: refreshed
+      - name: Check the copy to publish
+        id: checked
+        env:
+          PYTHONPATH: src
+        run: |
+          mkdir "$RUNNER_TEMP/checked"
+          cp refreshed/publication.json "$RUNNER_TEMP/checked/snapshot.json"
+          python - <<'PY'
+          import os
+
+          from who_serves_what import refresh
+
+          snapshot = refresh.load(os.path.join(os.environ["RUNNER_TEMP"], "checked"))
+          for name in ("revision", "checksum"):
+              if snapshot[name] != os.environ[name.upper()]:
+                  raise SystemExit(f"The copy to publish has another {name} than the one collected.")
+          PY
       - name: Publish the snapshot
         id: publish
+        env:
+          FIRST_PUBLICATION: ${{ inputs.first_publication }}
         run: |
+          checked="$RUNNER_TEMP/checked/snapshot.json"
           status=0
-          git ls-remote --exit-code --heads origin snapshots > /dev/null || status=$?
+          git ls-remote --exit-code origin refs/heads/snapshots > /dev/null || status=$?
           if [ "$status" -eq 0 ]; then
-            git fetch --depth 1 origin snapshots
-            if [ "$(git rev-parse FETCH_HEAD)" != "$ACCEPTED" ]; then
+            git fetch --depth 1 origin refs/heads/snapshots
+            head=$(git rev-parse FETCH_HEAD)
+            if [ "$head" != "$ACCEPTED" ]; then
+              if git show FETCH_HEAD:snapshot.json | cmp --silent - "$checked"; then
+                # This job ran before and its push arrived, so only the check remains.
+                echo "commit=$head" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
               echo "::error::Another snapshot was published after this refresh began."
               exit 1
             fi
             git worktree add --detach "$RUNNER_TEMP/snapshots" FETCH_HEAD
-          elif [ "$status" -eq 2 ] && [ -z "$ACCEPTED" ]; then
+          elif [ "$status" -eq 2 ] && [ -z "$ACCEPTED" ] && [ "$FIRST_PUBLICATION" = "true" ]; then
             git worktree add --orphan -b snapshots "$RUNNER_TEMP/snapshots"
+          elif [ "$status" -eq 2 ]; then
+            # A branch that was deleted is not created again with its history gone.
+            echo "::error::The snapshots branch is missing. To create it, run this workflow by hand with first_publication."
+            exit 1
           else
             echo "::error::The published snapshot could not be read."
             exit 1
           fi
-          cp refreshed/publication.json "$RUNNER_TEMP/snapshots/snapshot.json"
+          cp "$checked" "$RUNNER_TEMP/snapshots/snapshot.json"
           cd "$RUNNER_TEMP/snapshots"
           git add snapshot.json
           if ! git diff --cached --quiet; then
@@ -138,8 +190,10 @@ jobs:
               --message "Refreshed by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             git push origin HEAD:refs/heads/snapshots
           fi
-          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Verify that readers receive this revision
+          commit=$(git rev-parse HEAD)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: Verify that readers receive this copy
+        id: readers
         env:
           RAW: https://raw.githubusercontent.com/${{ github.repository }}
           COMMIT: ${{ steps.publish.outputs.commit }}
@@ -150,10 +204,11 @@ jobs:
 
           from who_serves_what import refresh
 
-          raw, commit, revision = (os.environ[name] for name in ("RAW", "COMMIT", "REVISION"))
+          raw, commit = os.environ["RAW"], os.environ["COMMIT"]
+          expected = {name: os.environ[name.upper()] for name in ("revision", "checksum")}
           # The address of the commit is exact. The branch address is cached for minutes.
-          refresh.published(f"{raw}/{commit}/snapshot.json", revision=revision, wait=120)
-          refresh.published(f"{raw}/snapshots/snapshot.json", revision=revision, wait=900)
+          refresh.published(f"{raw}/{commit}/snapshot.json", **expected, wait=120)
+          refresh.published(f"{raw}/refs/heads/snapshots/snapshot.json", **expected, wait=900)
           PY
 
   alert:
@@ -163,7 +218,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Fail so that the maintainers are notified
+      - name: Fail the run so that GitHub sends its notification
         run: |
           echo "::error::A source failed, went stale, or awaits review. See the run summary."
           exit 1
