@@ -1,0 +1,1907 @@
+{
+  "checksum": "071d25b4c8793938e4c351bf92cb07ba81e30726050af855671c0057ea10a65c",
+  "data": {
+    "coreweave": {
+      "accepted_at": "2026-12-23T17:11:00.263191+00:00",
+      "editions": [],
+      "frozen": [],
+      "records": [
+        {
+          "basis": "documented",
+          "evidence": [
+            {
+              "location": {
+                "line": 108
+              },
+              "quote": "| `Qwen/Qwen3.6-35B-A3B` | 16 |",
+              "retrieved_at": "2026-12-23T17:11:00.428125+00:00",
+              "sha256": "90b253a801755a04ce3b8efd70a9426aa9122ad3d9ad94162e99b5740ba54caf",
+              "url": "https://docs.coreweave.com/products/inference/serverless/lora.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "CoreWeave",
+            "serverless",
+            "Qwen/Qwen3.6-35B-A3B"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "Qwen/Qwen3.6-35B-A3B",
+            "base_name": "Qwen3.6-35B-A3B",
+            "deployment": "serverless",
+            "host": "CoreWeave",
+            "max_loaded_adapters": null,
+            "max_rank": 16,
+            "min_rank": null,
+            "targets": null,
+            "upload_requirements": {
+              "artifact_type": "lora",
+              "base_model_field": "wandb.base_model",
+              "explicit_version": true,
+              "format": "PEFT",
+              "storage_region": "coreweave-us"
+            }
+          },
+          "verified_fields": [
+            "base_id",
+            "max_rank"
+          ]
+        },
+        {
+          "basis": "documented",
+          "evidence": [
+            {
+              "location": {
+                "line": 107
+              },
+              "quote": "| `Qwen/Qwen3.8-27B` | 32 |",
+              "retrieved_at": "2026-12-23T17:11:00.428125+00:00",
+              "sha256": "90b253a801755a04ce3b8efd70a9426aa9122ad3d9ad94162e99b5740ba54caf",
+              "url": "https://docs.coreweave.com/products/inference/serverless/lora.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "CoreWeave",
+            "serverless",
+            "Qwen/Qwen3.8-27B"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "Qwen/Qwen3.8-27B",
+            "base_name": "Qwen3.8-27B",
+            "deployment": "serverless",
+            "host": "CoreWeave",
+            "max_loaded_adapters": null,
+            "max_rank": 32,
+            "min_rank": null,
+            "targets": null,
+            "upload_requirements": {
+              "artifact_type": "lora",
+              "base_model_field": "wandb.base_model",
+              "explicit_version": true,
+              "format": "PEFT",
+              "storage_region": "coreweave-us"
+            }
+          },
+          "verified_fields": [
+            "base_id",
+            "max_rank"
+          ]
+        },
+        {
+          "basis": "documented",
+          "evidence": [
+            {
+              "location": {
+                "line": 104
+              },
+              "quote": "| `google/gemma-4-26B-A4B-it` | 16 |",
+              "retrieved_at": "2026-12-23T17:11:00.428125+00:00",
+              "sha256": "90b253a801755a04ce3b8efd70a9426aa9122ad3d9ad94162e99b5740ba54caf",
+              "url": "https://docs.coreweave.com/products/inference/serverless/lora.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "CoreWeave",
+            "serverless",
+            "google/gemma-4-26B-A4B-it"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "google/gemma-4-26B-A4B-it",
+            "base_name": "gemma-4-26B-A4B-it",
+            "deployment": "serverless",
+            "host": "CoreWeave",
+            "max_loaded_adapters": null,
+            "max_rank": 16,
+            "min_rank": null,
+            "targets": null,
+            "upload_requirements": {
+              "artifact_type": "lora",
+              "base_model_field": "wandb.base_model",
+              "explicit_version": true,
+              "format": "PEFT",
+              "storage_region": "coreweave-us"
+            }
+          },
+          "verified_fields": [
+            "base_id",
+            "max_rank"
+          ]
+        },
+        {
+          "basis": "documented",
+          "evidence": [
+            {
+              "location": {
+                "line": 105
+              },
+              "quote": "| `meta-llama/Llama-3.1-8B-Instruct` | 16 |",
+              "retrieved_at": "2026-12-23T17:11:00.428125+00:00",
+              "sha256": "90b253a801755a04ce3b8efd70a9426aa9122ad3d9ad94162e99b5740ba54caf",
+              "url": "https://docs.coreweave.com/products/inference/serverless/lora.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "CoreWeave",
+            "serverless",
+            "meta-llama/Llama-3.1-8B-Instruct"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "meta-llama/Llama-3.1-8B-Instruct",
+            "base_name": "Llama-3.1-8B-Instruct",
+            "deployment": "serverless",
+            "host": "CoreWeave",
+            "max_loaded_adapters": null,
+            "max_rank": 16,
+            "min_rank": null,
+            "targets": null,
+            "upload_requirements": {
+              "artifact_type": "lora",
+              "base_model_field": "wandb.base_model",
+              "explicit_version": true,
+              "format": "PEFT",
+              "storage_region": "coreweave-us"
+            }
+          },
+          "verified_fields": [
+            "base_id",
+            "max_rank"
+          ]
+        },
+        {
+          "basis": "documented",
+          "evidence": [
+            {
+              "location": {
+                "line": 106
+              },
+              "quote": "| `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B` | 16 |",
+              "retrieved_at": "2026-12-23T17:11:00.428125+00:00",
+              "sha256": "90b253a801755a04ce3b8efd70a9426aa9122ad3d9ad94162e99b5740ba54caf",
+              "url": "https://docs.coreweave.com/products/inference/serverless/lora.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "CoreWeave",
+            "serverless",
+            "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B",
+            "base_name": "NVIDIA-Nemotron-3.5-Lightning-30B-A3B",
+            "deployment": "serverless",
+            "host": "CoreWeave",
+            "max_loaded_adapters": null,
+            "max_rank": 16,
+            "min_rank": null,
+            "targets": null,
+            "upload_requirements": {
+              "artifact_type": "lora",
+              "base_model_field": "wandb.base_model",
+              "explicit_version": true,
+              "format": "PEFT",
+              "storage_region": "coreweave-us"
+            }
+          },
+          "verified_fields": [
+            "base_id",
+            "max_rank"
+          ]
+        }
+      ],
+      "sources": {
+        "guide": "https://docs.coreweave.com/products/inference/serverless/lora"
+      },
+      "withdrawn": []
+    },
+    "fireworks": {
+      "accepted_at": "2026-12-23T17:11:00.263191+00:00",
+      "editions": [],
+      "frozen": [],
+      "records": [
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 29
+              },
+              "quote": "| Beam-1.0-501B-A23B-NVFP4 | `accounts/fireworks/models/beam-1p0-501b-a23b-nvfp4` | — | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/beam-1p0-501b-a23b-nvfp4"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/beam-1p0-501b-a23b-nvfp4",
+            "base_name": "Beam-1.0-501B-A23B-NVFP4",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 33
+              },
+              "quote": "| DeepSeek-V4-Flash-0731 | `accounts/fireworks/models/deepseek-v4-flash-0731` | — | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/deepseek-v4-flash-0731"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/deepseek-v4-flash-0731",
+            "base_name": "DeepSeek-V4-Flash-0731",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 30
+              },
+              "quote": "| DeepSeek V4.1 Flash | `accounts/fireworks/models/deepseek-v4p1-flash` | — | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/deepseek-v4p1-flash"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/deepseek-v4p1-flash",
+            "base_name": "DeepSeek V4.1 Flash",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 31
+              },
+              "quote": "| DeepSeek V4.1 Flash 1017 | `accounts/fireworks/models/deepseek-v4p1-flash-1017` | Yes (262,144 tokens) | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/deepseek-v4p1-flash-1017"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/deepseek-v4p1-flash-1017",
+            "base_name": "DeepSeek V4.1 Flash 1017",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 32
+              },
+              "quote": "| DeepSeek V4.1 Flash 1214 | `accounts/fireworks/models/deepseek-v4p1-flash-1214` | Yes (524,288 tokens) | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/deepseek-v4p1-flash-1214"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+            "base_name": "DeepSeek V4.1 Flash 1214",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 34
+              },
+              "quote": "| Gemma 4 26B A4B IT | `accounts/fireworks/models/gemma-4-26b-a4b-it` | — | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/gemma-4-26b-a4b-it"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/gemma-4-26b-a4b-it",
+            "base_name": "Gemma 4 26B A4B IT",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 35
+              },
+              "quote": "| Gemma 4 31B IT | `accounts/fireworks/models/gemma-4-31b-it` | — | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/gemma-4-31b-it"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/gemma-4-31b-it",
+            "base_name": "Gemma 4 31B IT",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 36
+              },
+              "quote": "| GLM 5.2 FP8 | `accounts/fireworks/models/glm-5p2-fp8` | — | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/glm-5p2-fp8"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/glm-5p2-fp8",
+            "base_name": "GLM 5.2 FP8",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 38
+              },
+              "quote": "| GLM-5.3 | `accounts/fireworks/models/glm-5p3` | — | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/glm-5p3"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/glm-5p3",
+            "base_name": "GLM-5.3",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 37
+              },
+              "quote": "| GLM 5.3 Flash | `accounts/fireworks/models/glm-5p3-flash` | Yes (200,064 tokens) | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/glm-5p3-flash"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/glm-5p3-flash",
+            "base_name": "GLM 5.3 Flash",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 39
+              },
+              "quote": "| Inkling 2 Small | `accounts/fireworks/models/inkling-2-small` | Yes (262,144 tokens) | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/inkling-2-small"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/inkling-2-small",
+            "base_name": "Inkling 2 Small",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 40
+              },
+              "quote": "| Kimi K3 | `accounts/fireworks/models/kimi-k3` | Yes (196,608 tokens) | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/kimi-k3"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/kimi-k3",
+            "base_name": "Kimi K3",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 41
+              },
+              "quote": "| Kimi K3.1 Pro | `accounts/fireworks/models/kimi-k3p1-pro` | Yes (262,144 tokens) | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/kimi-k3p1-pro"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/kimi-k3p1-pro",
+            "base_name": "Kimi K3.1 Pro",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 42
+              },
+              "quote": "| Llama 3.1 8B Instruct | `accounts/fireworks/models/llama-v3p1-8b-instruct` | — | LoRA | — |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/llama-v3p1-8b-instruct"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+            "base_name": "Llama 3.1 8B Instruct",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 43
+              },
+              "quote": "| Ministral 3 3B Instruct 2512 | `accounts/fireworks/models/ministral-3-3b-instruct-2512` | — | LoRA | — |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/ministral-3-3b-instruct-2512"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/ministral-3-3b-instruct-2512",
+            "base_name": "Ministral 3 3B Instruct 2512",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 44
+              },
+              "quote": "| Mistral Small 24B Instruct 2501 | `accounts/fireworks/models/mistral-small-24b-instruct-2501` | — | LoRA | — |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/mistral-small-24b-instruct-2501"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/mistral-small-24b-instruct-2501",
+            "base_name": "Mistral Small 24B Instruct 2501",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 45
+              },
+              "quote": "| Muse Glimmer 30B | `accounts/fireworks/models/muse-glimmer-30b` | Yes (131,072 tokens) | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/muse-glimmer-30b"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/muse-glimmer-30b",
+            "base_name": "Muse Glimmer 30B",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 46
+              },
+              "quote": "| Muse Spark Open | `accounts/fireworks/models/muse-spark-open-nvfp4` | Yes (262,144 tokens) | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/muse-spark-open-nvfp4"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/muse-spark-open-nvfp4",
+            "base_name": "Muse Spark Open",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 48
+              },
+              "quote": "| NVIDIA Nemotron 3 Super 120B A12B BF16 | `accounts/fireworks/models/nemotron-3-super-120b-a12b-bf16` | — | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/nemotron-3-super-120b-a12b-bf16"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/nemotron-3-super-120b-a12b-bf16",
+            "base_name": "NVIDIA Nemotron 3 Super 120B A12B BF16",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 49
+              },
+              "quote": "| NVIDIA Nemotron 3 Ultra BF16 | `accounts/fireworks/models/nemotron-3-ultra-bf16` | — | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/nemotron-3-ultra-bf16"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/nemotron-3-ultra-bf16",
+            "base_name": "NVIDIA Nemotron 3 Ultra BF16",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 47
+              },
+              "quote": "| Nemotron Lightning 3.5 30B A3B | `accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b` | — | LoRA | — |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
+            "base_name": "Nemotron Lightning 3.5 30B A3B",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 51
+              },
+              "quote": "| NVIDIA Nemotron Nano 3 30B A3B | `accounts/fireworks/models/nemotron-nano-3-30b-a3b` | — | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/nemotron-nano-3-30b-a3b"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/nemotron-nano-3-30b-a3b",
+            "base_name": "NVIDIA Nemotron Nano 3 30B A3B",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 50
+              },
+              "quote": "| NVIDIA Nemotron 3.5 Super VL 120B A12B BF16 | `accounts/fireworks/models/nvidia-nemotron-3p5-super-vl-120b-a12b-bf16` | Yes (262,144 tokens) | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/nvidia-nemotron-3p5-super-vl-120b-a12b-bf16"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/nvidia-nemotron-3p5-super-vl-120b-a12b-bf16",
+            "base_name": "NVIDIA Nemotron 3.5 Super VL 120B A12B BF16",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 52
+              },
+              "quote": "| Qwen 3 0.6B | `accounts/fireworks/models/qwen3-0p6b` | — | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/qwen3-0p6b"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/qwen3-0p6b",
+            "base_name": "Qwen 3 0.6B",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 53
+              },
+              "quote": "| Qwen 3 14B | `accounts/fireworks/models/qwen3-14b` | — | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/qwen3-14b"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/qwen3-14b",
+            "base_name": "Qwen 3 14B",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 54
+              },
+              "quote": "| Qwen 3 32B | `accounts/fireworks/models/qwen3-32b` | — | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/qwen3-32b"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/qwen3-32b",
+            "base_name": "Qwen 3 32B",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 55
+              },
+              "quote": "| Qwen 3 4B | `accounts/fireworks/models/qwen3-4b` | — | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/qwen3-4b"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/qwen3-4b",
+            "base_name": "Qwen 3 4B",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 56
+              },
+              "quote": "| Qwen 3 4B Instruct 2507 | `accounts/fireworks/models/qwen3-4b-instruct-2507` | — | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/qwen3-4b-instruct-2507"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/qwen3-4b-instruct-2507",
+            "base_name": "Qwen 3 4B Instruct 2507",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 57
+              },
+              "quote": "| Qwen 3 8B | `accounts/fireworks/models/qwen3-8b` | — | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/qwen3-8b"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/qwen3-8b",
+            "base_name": "Qwen 3 8B",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 58
+              },
+              "quote": "| Qwen 3-VL-8B-Instruct | `accounts/fireworks/models/qwen3-vl-8b-instruct` | — | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/qwen3-vl-8b-instruct"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/qwen3-vl-8b-instruct",
+            "base_name": "Qwen 3-VL-8B-Instruct",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 59
+              },
+              "quote": "| Qwen 3.5 27B | `accounts/fireworks/models/qwen3p5-27b` | — | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/qwen3p5-27b"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/qwen3p5-27b",
+            "base_name": "Qwen 3.5 27B",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 60
+              },
+              "quote": "| Qwen 3.5 9B | `accounts/fireworks/models/qwen3p5-9b` | — | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/qwen3p5-9b"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/qwen3p5-9b",
+            "base_name": "Qwen 3.5 9B",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 61
+              },
+              "quote": "| Qwen 3.6 27B | `accounts/fireworks/models/qwen3p6-27b` | — | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/qwen3p6-27b"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/qwen3p6-27b",
+            "base_name": "Qwen 3.6 27B",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 62
+              },
+              "quote": "| Qwen 3.6-35B-A3B | `accounts/fireworks/models/qwen3p6-35b-a3b` | Yes (262,144 tokens) | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/qwen3p6-35b-a3b"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/qwen3p6-35b-a3b",
+            "base_name": "Qwen 3.6-35B-A3B",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 63
+              },
+              "quote": "| Qwen 3.8 27B | `accounts/fireworks/models/qwen3p8-27b` | Yes (131,072 tokens) | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/qwen3p8-27b"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/qwen3p8-27b",
+            "base_name": "Qwen 3.8 27B",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "inferred",
+          "evidence": [
+            {
+              "location": {
+                "line": 64
+              },
+              "quote": "| Qwen 4 35B A3B | `accounts/fireworks/models/qwen4-35b-a3b` | Yes (262,144 tokens) | LoRA | LoRA |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "dedicated",
+            "accounts/fireworks/models/qwen4-35b-a3b"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/qwen4-35b-a3b",
+            "base_name": "Qwen 4 35B A3B",
+            "deployment": "dedicated",
+            "host": "Fireworks",
+            "max_loaded_adapters": null,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": null
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name"
+          ]
+        },
+        {
+          "basis": "documented",
+          "evidence": [
+            {
+              "location": {
+                "line": 37
+              },
+              "quote": "| GLM 5.3 Flash | `accounts/fireworks/models/glm-5p3-flash` | 64 | 3 |",
+              "retrieved_at": "2026-12-23T17:12:00.685208+00:00",
+              "sha256": "a77e8cffa3f1ccca7a364eba99bbf9c38bed0a972e24c4fb179c9d018f32452f",
+              "url": "https://docs.fireworks.ai/serverless/specialized-model-inference/overview.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "serverless",
+            "accounts/fireworks/models/glm-5p3-flash"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/glm-5p3-flash",
+            "base_name": "GLM 5.3 Flash",
+            "deployment": "serverless",
+            "host": "Fireworks",
+            "max_loaded_adapters": 3,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": {
+              "Attention": "supported",
+              "Attention indexer": "ignored",
+              "Dense MLP layers": "supported",
+              "Routed experts, per-expert layout": "blocked",
+              "Routed experts, shared-outer layout": "supported",
+              "Shared expert": "supported"
+            }
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name",
+            "max_loaded_adapters"
+          ]
+        },
+        {
+          "basis": "documented",
+          "evidence": [
+            {
+              "location": {
+                "line": 38
+              },
+              "quote": "| Kimi K3 | `accounts/fireworks/models/kimi-k3` | 64 | 3 |",
+              "retrieved_at": "2026-12-23T17:12:00.685208+00:00",
+              "sha256": "a77e8cffa3f1ccca7a364eba99bbf9c38bed0a972e24c4fb179c9d018f32452f",
+              "url": "https://docs.fireworks.ai/serverless/specialized-model-inference/overview.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "serverless",
+            "accounts/fireworks/models/kimi-k3"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/kimi-k3",
+            "base_name": "Kimi K3",
+            "deployment": "serverless",
+            "host": "Fireworks",
+            "max_loaded_adapters": 3,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": {
+              "Attention": "supported",
+              "Attention indexer": "unspecified",
+              "Dense MLP layers": "blocked",
+              "Routed experts, per-expert layout": "blocked",
+              "Routed experts, shared-outer layout": "blocked",
+              "Shared expert": "supported"
+            }
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name",
+            "max_loaded_adapters"
+          ]
+        },
+        {
+          "basis": "documented",
+          "evidence": [
+            {
+              "location": {
+                "line": 39
+              },
+              "quote": "| Muse Glimmer 30B | `accounts/fireworks/models/muse-glimmer-30b` | 64 | 3 |",
+              "retrieved_at": "2026-12-23T17:12:00.685208+00:00",
+              "sha256": "a77e8cffa3f1ccca7a364eba99bbf9c38bed0a972e24c4fb179c9d018f32452f",
+              "url": "https://docs.fireworks.ai/serverless/specialized-model-inference/overview.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "offering",
+            "Fireworks",
+            "serverless",
+            "accounts/fireworks/models/muse-glimmer-30b"
+          ],
+          "kind": "offering",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "adapter_support": "external",
+            "base_id": "accounts/fireworks/models/muse-glimmer-30b",
+            "base_name": "Muse Glimmer 30B",
+            "deployment": "serverless",
+            "host": "Fireworks",
+            "max_loaded_adapters": 3,
+            "max_rank": 64,
+            "min_rank": 4,
+            "targets": {
+              "Attention": "supported",
+              "Attention indexer": "unspecified",
+              "Dense MLP layers": "supported",
+              "Routed experts, per-expert layout": "unspecified",
+              "Routed experts, shared-outer layout": "unspecified",
+              "Shared expert": "unspecified"
+            }
+          },
+          "verified_fields": [
+            "base_id",
+            "base_name",
+            "max_loaded_adapters"
+          ]
+        },
+        {
+          "basis": "documented",
+          "evidence": [
+            {
+              "location": {
+                "line": 36
+              },
+              "quote": "| DeepSeek V4.1 Flash 1017 | `accounts/fireworks/models/deepseek-v4p1-flash-1017` | 64 | 3 |",
+              "retrieved_at": "2026-12-23T17:12:00.685208+00:00",
+              "sha256": "a77e8cffa3f1ccca7a364eba99bbf9c38bed0a972e24c4fb179c9d018f32452f",
+              "url": "https://docs.fireworks.ai/serverless/specialized-model-inference/overview.md"
+            },
+            {
+              "location": {
+                "line": 31
+              },
+              "quote": "| DeepSeek V4.1 Flash 1017 | `accounts/fireworks/models/deepseek-v4p1-flash-1017` | Yes (262,144 tokens) | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "review",
+            "Fireworks",
+            "serverless",
+            "accounts/fireworks/models/deepseek-v4p1-flash-1017",
+            "targets_unconfirmed"
+          ],
+          "kind": "review",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "base_id": "accounts/fireworks/models/deepseek-v4p1-flash-1017",
+            "deployment": "serverless",
+            "reason": "targets_unconfirmed"
+          },
+          "verified_fields": []
+        },
+        {
+          "basis": "documented",
+          "evidence": [
+            {
+              "location": {
+                "line": 40
+              },
+              "quote": "| Qwen 3.8 27B | `accounts/fireworks/models/qwen3p8-27b` | 64 | 3 |",
+              "retrieved_at": "2026-12-23T17:12:00.685208+00:00",
+              "sha256": "a77e8cffa3f1ccca7a364eba99bbf9c38bed0a972e24c4fb179c9d018f32452f",
+              "url": "https://docs.fireworks.ai/serverless/specialized-model-inference/overview.md"
+            },
+            {
+              "location": {
+                "line": 63
+              },
+              "quote": "| Qwen 3.8 27B | `accounts/fireworks/models/qwen3p8-27b` | Yes (131,072 tokens) | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "review",
+            "Fireworks",
+            "serverless",
+            "accounts/fireworks/models/qwen3p8-27b",
+            "targets_unconfirmed"
+          ],
+          "kind": "review",
+          "observed_at": "2026-12-23T17:11:00.263191+00:00",
+          "value": {
+            "base_id": "accounts/fireworks/models/qwen3p8-27b",
+            "deployment": "serverless",
+            "reason": "targets_unconfirmed"
+          },
+          "verified_fields": []
+        }
+      ],
+      "sources": {
+        "compatibility": "https://docs.fireworks.ai/models/serving-compatibility#what-loads-on-smi",
+        "dedicated_bases": "https://docs.fireworks.ai/fine-tuning/models#model-ids",
+        "dedicated_deployment": "https://docs.fireworks.ai/fine-tuning/deploying-loras",
+        "dedicated_import": "https://docs.fireworks.ai/models/uploading-custom-models#importing-trained-models",
+        "guide": "https://docs.fireworks.ai/serverless/specialized-model-inference/overview"
+      },
+      "withdrawn": []
+    }
+  },
+  "format": 1,
+  "health": {
+    "coreweave": {
+      "approved": [],
+      "captures": [
+        {
+          "bytes": 11596,
+          "retrieved_at": "2026-12-23T17:11:00.428125+00:00",
+          "sha256": "90b253a801755a04ce3b8efd70a9426aa9122ad3d9ad94162e99b5740ba54caf",
+          "url": "https://docs.coreweave.com/products/inference/serverless/lora.md"
+        }
+      ],
+      "checked_at": "2026-12-23T17:11:00.263191+00:00",
+      "confirmed_at": "2026-12-23T17:11:00.263191+00:00",
+      "error": null,
+      "failing_since": null,
+      "failures": 0,
+      "review": [],
+      "stale": false,
+      "status": "current"
+    },
+    "fireworks": {
+      "approved": [],
+      "captures": [
+        {
+          "bytes": 23784,
+          "retrieved_at": "2026-12-23T17:12:00.685208+00:00",
+          "sha256": "a77e8cffa3f1ccca7a364eba99bbf9c38bed0a972e24c4fb179c9d018f32452f",
+          "url": "https://docs.fireworks.ai/serverless/specialized-model-inference/overview.md"
+        },
+        {
+          "bytes": 11875,
+          "retrieved_at": "2026-12-23T17:12:00.786795+00:00",
+          "sha256": "2d4ca70098dcf19fd12b8b6971db19314f19fc9c0b30fbc95e26952f3c37d6f9",
+          "url": "https://docs.fireworks.ai/models/serving-compatibility.md"
+        },
+        {
+          "bytes": 22506,
+          "retrieved_at": "2026-12-23T17:12:00.880041+00:00",
+          "sha256": "6e9a831b028068608bd01ce288ca89b83c5ed002ba0c1bf4e510ab8ce654a093",
+          "url": "https://docs.fireworks.ai/models/uploading-custom-models.md"
+        },
+        {
+          "bytes": 21685,
+          "retrieved_at": "2026-12-23T17:12:00.982339+00:00",
+          "sha256": "8bfc925cd4a89ff0ffa4a8136690a98244c8c57b868b2d6cb696c88b2f38d1c3",
+          "url": "https://docs.fireworks.ai/fine-tuning/deploying-loras.md"
+        },
+        {
+          "bytes": 6796,
+          "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+          "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+          "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+        }
+      ],
+      "checked_at": "2026-12-23T17:11:00.263191+00:00",
+      "confirmed_at": "2026-12-23T17:11:00.263191+00:00",
+      "error": null,
+      "failing_since": null,
+      "failures": 0,
+      "review": [],
+      "stale": false,
+      "status": "current"
+    }
+  },
+  "revision": "4f07254c7d262fcde3d2956d5a4fa416659e3d8c90a611f183be5c61236f01af",
+  "withheld": {}
+}
