@@ -8,9 +8,12 @@ You can also [compare compatible hosts](#compare-hosts-for-a-workload)
 by cost, time to first token, and output speed for your workload.
 It offers a Python alternative to
 [Benchmark Heaven’s provider explorer](https://benchmarkheaven.com/provider-explorer)
-for choosing a host based on adapter compatibility.
+for choosing a host by adapter compatibility, which the explorer does not cover.
 [Benchmark Heaven](https://benchmarkheaven.com/) compares model performance
-and inference costs.
+and inference costs. [Every Eval Ever](https://evalevalai.com/every_eval_ever/)
+collects published evaluation results in one format and lists no hosts.
+[DESIGN.md](DESIGN.md#comparison-with-benchmark-heaven-and-every-eval-ever)
+compares the three projects.
 
 A [daily refresh](#refresh-the-data) records each host’s offerings with the
 evidence for every row, so you can read the last accepted snapshot without
@@ -699,9 +702,6 @@ refresh was missed. [DESIGN.md](DESIGN.md#operating-the-workflow) covers
 the first publication, which creates the branch, as well as approvals and
 repair.
 
-### Replay a saved run
-
-`refresh.captured` returns what a stored run read, in order. A read that
 ### See how each source is tracked
 
 `refresh.inventory` lists every source with how often it is refreshed, what it
@@ -728,8 +728,13 @@ for source in refresh.inventory(refresh.published()):
   maintainer compared every entry with the source.
 
 The summary of each run ends with the same list as a table.
-[DESIGN.md](DESIGN.md#tracking-by-source) shows it.
+[DESIGN.md](DESIGN.md#tracking-by-source) shows it and compares it with
+[how Benchmark Heaven and Every Eval Ever track their
+sources](DESIGN.md#how-sources-are-tracked).
 
+### Replay a saved run
+
+`refresh.captured` returns what a stored run read, in order. A read that
 failed is included, so the replay fails at the same read. Pass the result
 as `replay` to repeat that run offline from the snapshot it started with.
 If you gave the run `sources`, `approved`, or `stale_after`, pass the same
