@@ -1,5 +1,5 @@
 {
-  "checksum": "071d25b4c8793938e4c351bf92cb07ba81e30726050af855671c0057ea10a65c",
+  "checksum": "2519963f70135bd1c6280f7008b582519d4b7c76665b7cd0a8b92bd98fd0654b",
   "data": {
     "coreweave": {
       "accepted_at": "2026-12-23T17:11:00.263191+00:00",
@@ -1844,13 +1844,13 @@
       "captures": [
         {
           "bytes": 11596,
-          "retrieved_at": "2026-12-23T17:11:00.428125+00:00",
+          "retrieved_at": "2026-12-23T17:13:57.691318+00:00",
           "sha256": "90b253a801755a04ce3b8efd70a9426aa9122ad3d9ad94162e99b5740ba54caf",
           "url": "https://docs.coreweave.com/products/inference/serverless/lora.md"
         }
       ],
-      "checked_at": "2026-12-23T17:11:00.263191+00:00",
-      "confirmed_at": "2026-12-23T17:11:00.263191+00:00",
+      "checked_at": "2026-12-23T17:13:57.532513+00:00",
+      "confirmed_at": "2026-12-23T17:13:57.532513+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
@@ -1863,37 +1863,37 @@
       "captures": [
         {
           "bytes": 23784,
-          "retrieved_at": "2026-12-23T17:12:00.685208+00:00",
+          "retrieved_at": "2026-12-23T17:13:57.860265+00:00",
           "sha256": "a77e8cffa3f1ccca7a364eba99bbf9c38bed0a972e24c4fb179c9d018f32452f",
           "url": "https://docs.fireworks.ai/serverless/specialized-model-inference/overview.md"
         },
         {
           "bytes": 11875,
-          "retrieved_at": "2026-12-23T17:12:00.786795+00:00",
+          "retrieved_at": "2026-12-23T17:13:57.986344+00:00",
           "sha256": "2d4ca70098dcf19fd12b8b6971db19314f19fc9c0b30fbc95e26952f3c37d6f9",
           "url": "https://docs.fireworks.ai/models/serving-compatibility.md"
         },
         {
           "bytes": 22506,
-          "retrieved_at": "2026-12-23T17:12:00.880041+00:00",
+          "retrieved_at": "2026-12-23T17:13:58.093796+00:00",
           "sha256": "6e9a831b028068608bd01ce288ca89b83c5ed002ba0c1bf4e510ab8ce654a093",
           "url": "https://docs.fireworks.ai/models/uploading-custom-models.md"
         },
         {
           "bytes": 21685,
-          "retrieved_at": "2026-12-23T17:12:00.982339+00:00",
+          "retrieved_at": "2026-12-23T17:13:58.215845+00:00",
           "sha256": "8bfc925cd4a89ff0ffa4a8136690a98244c8c57b868b2d6cb696c88b2f38d1c3",
           "url": "https://docs.fireworks.ai/fine-tuning/deploying-loras.md"
         },
         {
           "bytes": 6796,
-          "retrieved_at": "2026-12-23T17:12:01.085935+00:00",
+          "retrieved_at": "2026-12-23T17:13:58.328848+00:00",
           "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
           "url": "https://docs.fireworks.ai/fine-tuning/models.md"
         }
       ],
-      "checked_at": "2026-12-23T17:11:00.263191+00:00",
-      "confirmed_at": "2026-12-23T17:11:00.263191+00:00",
+      "checked_at": "2026-12-23T17:13:57.532513+00:00",
+      "confirmed_at": "2026-12-23T17:13:57.532513+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
