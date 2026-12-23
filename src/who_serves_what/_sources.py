@@ -1,8 +1,13 @@
 """Read provider sources and validate the shared parts of a discovery report."""
 
+import hashlib
 import re
+from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from http.client import HTTPException
+from itertools import cycle
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
@@ -16,20 +21,94 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 _OPENER = build_opener(_NoRedirect)
+_CAPTURES = ContextVar("captures", default=None)
+_SAVED = ContextVar("saved", default=None)
 
 
-def read(url, *, api_key=None):
-    request = Request(url, headers={"User-Agent": "Who-Serves-What"})
-    if api_key:
-        request.add_unredirected_header("Authorization", f"Bearer {api_key}")
+def utc_now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def digest(text):
+    """Hash the UTF-8 bytes of a response body."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def saved_responses(captures):
+    """Group saved captures by address so a replay can serve them in order."""
+    saved = defaultdict(list)
+    for capture in captures:
+        saved[capture["url"]].append(capture)
+    return {address: cycle(responses) for address, responses in saved.items()}
+
+
+@contextmanager
+def capturing(saved=None):
+    """
+    Record every response read in this block.
+
+    # Parameters
+    - `saved`: the result of `saved_responses`. It replaces the network. Each
+      address serves its saved responses in order and starts over after the
+      last one.
+
+    # Returns
+    - The list that receives one capture per read, with the address, the
+      retrieval time, the SHA-256 of the body, its size, and its text.
+    """
+    captures = []
+    recording, replaying = _CAPTURES.set(captures), _SAVED.set(saved)
     try:
-        with _OPENER.open(request, timeout=20) as response:
-            if response.status != 200:
-                raise CollectionError("Expected a complete HTTP response")
-            return response.read().decode("utf-8")
-    except (OSError, HTTPException, ValueError):
-        # A transport exception can contain headers or an opaque pagination token.
-        raise CollectionError(f"Could not read {url.partition('?')[0]}") from None
+        yield captures
+    finally:
+        _SAVED.reset(replaying)
+        _CAPTURES.reset(recording)
+
+
+def _replay(address, saved):
+    if address not in saved:
+        raise CollectionError(f"No saved response for {address}")
+    capture = next(saved[address])
+    text = capture["text"]
+    if capture.get("sha256", digest(text)) != digest(text):
+        raise CollectionError(f"The saved response for {address} fails its hash")
+    return text, capture.get("retrieved_at") or utc_now()
+
+
+def read(url, *, api_key=None, key_header="Authorization"):
+    """Read one address as text. A key travels only to the requested host."""
+    address = url.partition("?")[0]
+    saved = _SAVED.get()
+    if saved is not None:
+        text, retrieved_at = _replay(address, saved)
+    else:
+        request = Request(url, headers={"User-Agent": "Who-Serves-What"})
+        if api_key:
+            bearer = key_header == "Authorization"
+            request.add_unredirected_header(
+                key_header, f"Bearer {api_key}" if bearer else api_key
+            )
+        try:
+            with _OPENER.open(request, timeout=20) as response:
+                if response.status != 200:
+                    raise CollectionError("Expected a complete HTTP response")
+                text = response.read().decode("utf-8")
+        except (OSError, HTTPException, ValueError):
+            # A transport exception can contain headers or an opaque pagination token.
+            raise CollectionError(f"Could not read {address}") from None
+        retrieved_at = utc_now()
+    captures = _CAPTURES.get()
+    if captures is not None:
+        captures.append(
+            {
+                "url": address,
+                "retrieved_at": retrieved_at,
+                "sha256": digest(text),
+                "bytes": len(text.encode("utf-8")),
+                "text": text,
+            }
+        )
+    return text
 
 
 def section(text, title):
@@ -94,7 +173,7 @@ def table_model_id(text, pattern, seen):
 def report(sources, offerings, review):
     """Return a JSON-compatible report after all requested sources have been read."""
     return {
-        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "checked_at": utc_now(),
         "sources": sources,
         "offerings": offerings,
         "review": review,
