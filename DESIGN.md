@@ -389,12 +389,12 @@ send the same value for GPT-6 Sol and Astra and receive different
 treatment. For Codex, `program` is unset. The caller supplies the
 effective request state for the selected client.
 
-For the OpenAI tiers covered here, a conditional Responses API rule
-must name the program for its tier. The Standard tier uses `standard`.
-Blue and Red use `daybreak_blue`. A missing API program needs review.
-A program that conflicts with the product or tier also needs review,
-as does a Standard rule claiming reduced refusals. These rules cannot
-validate a measurement.
+Every conditional OpenAI Responses API rule must name a program.
+Standard uses `standard`. Blue and Red use `daybreak_blue`. A custom
+tier can name its own program. A missing or blank program, a program
+that conflicts with a built-in tier or product, and a Standard rule
+claiming reduced refusals all need review. None can validate a
+measurement. An unconditional denial needs no program.
 
 Each `Requirement` names a condition, its accepted values, and the
 outcome if it fails. Apply the requirements in order. Reordering or
@@ -471,10 +471,14 @@ Compare only the values that can reach each check. If no value can
 pass, use that check's fallback for every request that reaches it.
 Later checks and the rule's success outcome remain in the source
 record. They cannot change the decision or add study requirements.
-Check reachability again after adding shared grant prerequisites.
+Recheck the minimums after adding shared grant prerequisites.
 For example, a rule that accepts only Blue approval cannot pass the
-approval check for a Red grant. A subsequent project type check then
-has no bearing on linking or grouping.
+approval check implied by a Red project grant. A project type check
+after that approval is unreachable. On the Blue project path, restore
+the mandatory named-project check in its usual position. On a workspace
+path with an additional project grant, the unreachable check adds no
+study requirement. The same rules apply when the source states the
+Red approval explicitly.
 
 For an unreported grant, check the prerequisites of each tier that
 could pass the rule. Suppose a workspace rule also requires a Blue

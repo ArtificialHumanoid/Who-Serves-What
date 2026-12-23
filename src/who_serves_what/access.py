@@ -176,6 +176,9 @@ class Requirement:
         possible, passing = self._narrow(remaining)
         return passing != possible
 
+    def _restricted_to(self, passing):
+        return self if passing == self.accepts else replace(self, accepts=passing)
+
 
 @dataclass(frozen=True, kw_only=True)
 class Rule:
@@ -218,8 +221,8 @@ class Rule:
         ]
         return row
 
-    def _ordered_requirements(self):
-        """Order the source checks and supply the selected path's minimum checks."""
+    def _effective_requirements(self):
+        """Complete the rule and keep the study fields its reachable checks require."""
         # A check that cannot fail must not displace a mandatory check.
         # Match the original predicate before narrowing its accepted values.
         supplied = {
@@ -227,7 +230,7 @@ class Rule:
             for check, _ in _reachable_checks(self.requirements)
         }
         if not supplied:
-            return ()
+            return (), set(), None
 
         first = (_MODEL_ACCESS,)
         grants = ()
@@ -242,14 +245,23 @@ class Rule:
             for index, grant in enumerate(grants, start=len(prefix)):
                 if grant._predicate() not in explicit:
                     checks.insert(index, grant)
-            if not explicit:
-                return checks
-            # An inferred approval can make a later grant unreachable, or vice
-            # versa. Each retry removes at least one match from the source.
-            reachable = {check._predicate() for check, _ in _reachable_checks(checks)}
-            if explicit <= reachable:
-                return checks
-            explicit.intersection_update(reachable)
+            # Include prerequisites of stricter grants before deciding which
+            # source checks can stand in for the selected path's minimums.
+            reachable, required = _complete_grants(checks)
+            matched = {check._predicate() for check, _ in reachable}
+            if explicit <= matched:
+                break
+            # Each retry restores at least one mandatory check.
+            explicit.intersection_update(matched)
+
+        fallback = None
+        last, passing = reachable[-1]
+        if not passing:
+            # No value can pass this check. Its fallback replaces success.
+            reachable.pop()
+            fallback = last.otherwise, last.condition
+        checks = tuple(check._restricted_to(values) for check, values in reachable)
+        return checks, required & {check.condition for check in checks}, fallback
 
     @classmethod
     def _from_observation(cls, row):
@@ -324,28 +336,13 @@ def _reachable_checks(ordered):
         remaining[check.condition] = passing
 
 
-def _narrow_checks(ordered):
-    """Restrict each check to values that passed all earlier checks."""
-    checks = []
-    fallback = None
-    for check, passing in _reachable_checks(ordered):
-        if not passing:
-            # The earlier check already identifies this field. No later
-            # check or grant prerequisite can affect the outcome.
-            fallback = check.otherwise, check.condition
-            break
-        if passing != check.accepts:
-            check = replace(check, accepts=passing)
-        checks.append(check)
-    return checks, {check.condition: check.accepts for check in checks}, fallback
-
-
-def _effective_requirements(ordered):
-    """Complete shared prerequisites and keep the source's own study fields."""
-    checks, remaining, fallback = _narrow_checks(ordered)
-    required = remaining.keys()
-    if fallback is not None:
-        return tuple(checks), required, fallback
+def _complete_grants(ordered):
+    """Return reachable checks and the fields required before inferring grants."""
+    reachable = list(_reachable_checks(ordered))
+    remaining = {check.condition: passing for check, passing in reachable}
+    if not all(remaining.values()):
+        # An unavoidable fallback prevents any further grant checks.
+        return reachable, remaining.keys()
 
     # Fill gaps in a partially stated sequence, such as a named project
     # without its organization approval. A different fallback makes the
@@ -353,19 +350,20 @@ def _effective_requirements(ordered):
     shared = tuple(_grant_prerequisites(remaining))
     missing = {check for check in shared if check._can_fail(remaining)}
     if not missing:
-        return tuple(checks), required, None
+        return reachable, remaining.keys()
+    checks = [check for check, _ in reachable]
     index = len(checks)
     for check in reversed(shared):
         if check in missing:
             checks.insert(index, check)
             missing.remove(check)
-        elif checks[index - 1] == check and all(
-            other.otherwise == check.otherwise for other in missing
-        ):
-            index -= 1
-    # Inferred prerequisites can also narrow a previous source check.
-    checks, reachable, fallback = _narrow_checks(checks)
-    return tuple(checks), required & reachable.keys(), fallback
+        else:
+            previous, passing = reachable[index - 1]
+            if previous._restricted_to(passing) == check and all(
+                other.otherwise == check.otherwise for other in missing
+            ):
+                index -= 1
+    return list(_reachable_checks(checks)), remaining.keys()
 
 
 def _daybreak(product, path, tier, needs_red, check_retention):
@@ -503,14 +501,14 @@ def _check_policy(rule, checks):
     exclusion = _unsupported_path(rule.product, rule.path, rule.access_tier)
     if exclusion:
         return _UNAVAILABLE, exclusion
-    if rule.access_tier not in _TIERS:
-        return None
     if rule.access_tier == "Standard" and rule.safeguards == _REDUCED:
         return _UNKNOWN, "conflicting_rules"
+    if checks and rule.product == "Responses API" and not _present(rule.program):
+        return _UNKNOWN, "missing_evidence"
+    if rule.access_tier not in _TIERS:
+        return None
     if checks and rule.product in ("Codex", "Responses API"):
         program = _openai_program(rule.product, rule.access_tier)
-        if program is not None and not _present(rule.program):
-            return _UNKNOWN, "missing_evidence"
         if rule.program != program:
             return _UNKNOWN, "conflicting_rules"
     return None
@@ -527,17 +525,16 @@ def _decide(evidence, conditions):
     policies = set()
     required = set()
     for rule in evidence:
-        ordered = rule._ordered_requirements()
+        checks, fields, fallback = rule._effective_requirements()
         if (
             not _present(rule.source_url)
             or rule.checked_on is None
             or rule.safeguards is None
-            or (not ordered and rule.safeguards != _UNAVAILABLE)
+            or (not checks and rule.safeguards != _UNAVAILABLE)
         ):
             return _Decision(_UNKNOWN, "missing_evidence")
         # Keep each source's study requirements. Inferred prerequisites
         # depend on which grants the study actually reports.
-        checks, fields, fallback = _effective_requirements(ordered)
         required.update(fields)
         # An unavoidable fallback replaces the success outcome and prevents
         # the final grant checks. Validate the source's program either way.

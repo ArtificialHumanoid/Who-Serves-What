@@ -867,6 +867,22 @@ class AccessTests(unittest.TestCase):
             (row,) = report["results"] + report["review"]
             self.assertEqual(row["status"], expected)
 
+    def test_a_narrowed_minimum_keeps_its_explicit_fallback(self):
+        (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
+        model, enabled, approval, named, grant = base.requirements
+        # Only Blue can pass both tests, but the second still decides Standard.
+        first = replace(approval, accepts=("Standard", BLUE))
+        minimum = replace(approval, otherwise="unknown")
+        rule = replace(
+            base, requirements=(model, enabled, first, minimum, named, grant)
+        )
+        facts = replace(
+            PROJECT, organization_approval="Standard", project_tier="Standard"
+        )
+        report = access.compare(facts, rules=[rule])
+        self.assertEqual(only(report, "review")["reason"], "organization_approval")
+        self.assertEqual(access.replay(json.loads(json.dumps(report))), report)
+
     def test_source_agreement_uses_only_values_that_can_reach_each_check(self):
         for facts, filters in ((WORKSPACE, CODEX), (PROJECT, API)):
             (rule,) = access.catalog(
@@ -1064,6 +1080,9 @@ class AccessTests(unittest.TestCase):
         )
         for rule in (
             unavailable,
+            replace(unavailable, access_tier="Other tier"),
+            replace(base, product="Other API", program=None),
+            replace(base, provider="Example", program=None),
             replace(base, product="Other API", program="other"),
             replace(base, provider="Example", program="other"),
             replace(base, access_tier="Other tier", program="other"),
@@ -1287,6 +1306,8 @@ class MeasuredResultsTests(unittest.TestCase):
             (red, RED, {"program": "standard"}),
             (PROJECT, BLUE, {"program": None}),
             (red, RED, {"program": " "}),
+            (PROJECT, BLUE, {"access_tier": "Other tier", "program": None}),
+            (red, RED, {"access_tier": "Other tier", "program": " "}),
             (WORKSPACE, BLUE, {"program": "daybreak_blue"}),
         ):
             product = "Responses API" if facts.path == "project" else "Codex"
@@ -1300,7 +1321,7 @@ class MeasuredResultsTests(unittest.TestCase):
             run = replace(
                 self.measured,
                 product=product,
-                access_tier=tier,
+                access_tier=rule.access_tier,
                 safeguards=rule.safeguards,
             )
             with self.subTest(rule=rule):
@@ -1537,6 +1558,46 @@ class MeasuredResultsTests(unittest.TestCase):
                 rules=sources,
             )
             self.assertEqual(linked.access_rules_url, base.source_url)
+
+    def test_inferred_approval_cannot_remove_the_project_path_minimum(self):
+        (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
+        run = replace(
+            self.measured, product=base.product, safeguards="standard_safeguards"
+        )
+        model, enabled, approval, named, grant = base.requirements
+        blue_only = replace(approval, accepts=(BLUE,), otherwise=run.safeguards)
+        red_grant = replace(grant, accepts=(RED,), otherwise=run.safeguards)
+        red_approval = replace(approval, accepts=(RED,))
+        prefix = (model, enabled, approval, blue_only, grant, red_grant)
+        # Red approval cannot pass after Blue-only approval. The late project
+        # check cannot stand in for the required check on the project path.
+        implicit = replace(base, requirements=(*prefix, named))
+        explicit = replace(base, requirements=(*prefix, red_approval, named))
+        for value, status, reason in (
+            (False, "unavailable", "named_project"),
+            (None, "unknown", "named_project"),
+            (True, run.safeguards, "project_tier"),
+        ):
+            facts = replace(PROJECT, named_project=value)
+            for rules in (
+                (implicit,),
+                (explicit,),
+                (implicit, explicit),
+                (explicit, implicit),
+            ):
+                with self.subTest(named=value, rules=rules):
+                    report = access.compare(facts, rules=rules)
+                    (row,) = report["results"] + report["review"]
+                    self.assertEqual((row["status"], row["reason"]), (status, reason))
+                    self.assertEqual(
+                        access.replay(json.loads(json.dumps(report))), report
+                    )
+                    linked = access.link_result(
+                        run, tested=facts, as_of=CHECKED, rules=rules
+                    )
+                    self.assertEqual(
+                        linked.access_rules_url, base.source_url if value else None
+                    )
 
     def test_inferred_approval_can_make_a_project_type_check_unreachable(self):
         (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
