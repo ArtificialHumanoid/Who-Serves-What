@@ -699,17 +699,25 @@ def _matches_daybreak_tier(tier, tested):
     return getattr(tested, grant) == tier
 
 
-def _supports_measurement(result, tested, required):
+def _supports_measurement(result, tested, required, *, require_model_access=True):
     """Apply the same sign-in checks when linking and replaying a measurement."""
     openai = result.provider == "OpenAI"
-    return (
-        tested.model_access is True
-        and tested._supports_link(required, check_path=openai)
-        and (
-            not openai
-            or result.access_tier not in _TIERS
-            or _matches_daybreak_tier(result.access_tier, tested)
-        )
+    # Third-party studies can cite a source without reporting model access.
+    # A recorded denial always contradicts a link.
+    if tested.model_access is False or (
+        tested.model_access is None and (openai or require_model_access)
+    ):
+        return False
+    if not tested._supports_link(required, check_path=openai):
+        return False
+    if not openai:
+        return True
+    if _unsupported_path(result.product, tested.path, result.access_tier):
+        return False
+    if result.access_tier not in _TIERS:
+        return True
+    return _matches_daybreak_tier(result.access_tier, tested) and (
+        result.safeguards != _REDUCED or tested.request_enabled is True
     )
 
 

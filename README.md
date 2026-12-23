@@ -467,10 +467,12 @@ the reports agree on the relevant settings. If a study explicitly
 names a program, that statement can make another study's choice
 ambiguous even without a link. An inferred name cannot supply that
 independent evidence. The leaderboard sets aside incompatible reports
-before matching studies that add no comparison fields to a program.
-For example, repeating a policy's retention requirement leaves that
-program's grouping unchanged. The same declaration can rule out another
-program that leaves retention optional.
+before matching studies that repeat an existing requirement. For
+example, if a policy or a study in the same group already checks
+retention alone, repeating that check leaves the grouping unchanged.
+If every study checking retention also checks approval, a retention-only
+report can make retention apply more widely. The same report can rule
+out another program that tested a different retention setting.
 
 The leaderboard rechecks each assignment against the final groups. A later
 retention check can separate a measurement from the only link
@@ -526,14 +528,17 @@ the matching dated rules in `policy_rules`. Replay applies those rules
 to the saved facts. If the evidence is incomplete or the rules now
 give a different safeguards status, the link loses its influence on
 grouping and program assignment and disappears from the displayed
-rows. Another source's valid link can still appear on the combined
-row, even when neither policy names a program. The source observation
-keeps its original URL and program.
+rows. Correcting the sign-in path also withdraws a link to a rule for
+the original path. Another source's valid link can still appear on the
+combined row, even when neither policy names a program. The source
+observation keeps its original URL and program.
 For ranking, replay withdraws a name supplied only by that policy.
 A name reported by the study stays in effect. Older records without
 a program origin retain the recorded name. Without saved rules,
 replay can perform only the checks the recorded fields establish.
-For example, if an older link added retention to the comparison,
+An explicit denial of model access or a project grant above the
+organization's approval invalidates an older Daybreak link even
+when linking added no fields. If an older link added retention,
 the link still requires a known retention setting. When a grant
 changes, replay uses the recorded checks to update the displayed
 requirements, including on rows with a missing rate.

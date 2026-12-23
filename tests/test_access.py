@@ -2106,6 +2106,37 @@ class MeasuredResultsTests(unittest.TestCase):
                         )
                         self.assertEqual(replay["observations"], saved["observations"])
 
+    def test_correcting_the_sign_in_path_invalidates_only_the_link(self):
+        facts = replace(
+            WORKSPACE,
+            individual_approved=True,
+            organization_approval=BLUE,
+            named_project=True,
+            project_tier=BLUE,
+            retention="standard",
+        )
+        for original, corrected in permutations(
+            ("workspace", "project", "individual"), 2
+        ):
+            before = replace(facts, path=original)
+            after = replace(facts, path=corrected)
+            run = replace(
+                self.measured, tested=before, additional_conditions=("retention",)
+            )
+            linked = access.link_result(run, tested=before, as_of=CHECKED)
+            self.assertTrue(linked.access_rules_url)
+            other = replace(self.measured, tested=after, numerator=7)
+            study = replace(self.study, results=(linked, other))
+            (saved,) = rates.leaderboards(evaluations=[study])
+            saved["observations"][0]["tested"]["path"] = corrected
+            restored = rates.Evaluation.from_board(json.loads(json.dumps(saved)))
+            (replay,) = rates.leaderboards(evaluations=[restored])
+            expected = replace(study, results=(replace(run, tested=after), other))
+            (fresh,) = rates.leaderboards(evaluations=[expected])
+            self.assertEqual(replay["ranked"], fresh["ranked"])
+            self.assertEqual(replay["unranked"], fresh["unranked"])
+            self.assertEqual(replay["observations"], saved["observations"])
+
     def test_replay_uses_the_saved_custom_rules_and_their_fallbacks(self):
         (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
         retention = access.Requirement(
@@ -2722,6 +2753,59 @@ class MeasuredResultsTests(unittest.TestCase):
                 self.assertEqual(
                     only(replay, "observations")["access_rules_url"], rule.source_url
                 )
+
+    def test_older_links_recheck_access_and_grants_on_the_sign_in_path(self):
+        (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
+        extra = access.Requirement("individual_approved", (True,), "unavailable")
+        custom = replace(base, requirements=(*base.requirements, extra))
+        facts = replace(PROJECT, organization_approval=RED, individual_approved=True)
+        run = replace(self.measured, product=base.product, tested=facts)
+        for rule, declared in (
+            (base, None),
+            (custom, None),
+            (custom, ("individual_approved",)),
+        ):
+            linked = access.link_result(
+                replace(run, additional_conditions=declared),
+                tested=facts,
+                as_of=CHECKED,
+                rules=[rule],
+            )
+            self.assertEqual(linked.access_rules_url, rule.source_url)
+            for field, value in (
+                ("model_access", False),
+                ("model_access", None),
+                ("request_enabled", False),
+                ("path", "individual"),
+                ("named_project", False),
+                ("organization_approval", "Standard"),
+                ("project_tier", RED),
+            ):
+                corrected = replace(facts, **{field: value})
+                other = replace(run, tested=corrected, numerator=7)
+                saved = self._board_with_older_link(linked, other)
+                source = saved["observations"][0]
+                source["tested"] = asdict(corrected)
+                restored = rates.Evaluation.from_board(saved)
+                (replay,) = rates.leaderboards(evaluations=[restored])
+                self.assertEqual(
+                    [(r["program"], r["access_rules_url"]) for r in replay["ranked"]],
+                    [(base.program, None), (None, None)],
+                )
+                self.assertEqual(
+                    replay["observations"][0]["access_rules_url"], rule.source_url
+                )
+
+    def test_older_links_can_support_standard_safeguards_on_a_disabled_request(self):
+        facts = replace(WORKSPACE, request_enabled=False)
+        run = replace(self.measured, safeguards="standard_safeguards")
+        linked = access.link_result(run, tested=facts, as_of=CHECKED)
+        self.assertTrue(linked.access_rules_url)
+        restored = rates.Evaluation.from_board(self._board_with_older_link(linked))
+        (board,) = rates.leaderboards(evaluations=[restored])
+        self.assertEqual(
+            only(board, "ranked")["access_rules_url"], linked.access_rules_url
+        )
 
     def test_an_older_link_without_its_required_fact_cannot_assign_a_program(self):
         (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")

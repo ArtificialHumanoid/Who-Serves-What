@@ -972,6 +972,25 @@ class RateTests(unittest.TestCase):
                 row["additional_conditions"], ["user_tier", "workspace_approval"]
             )
 
+    def test_a_third_party_citation_can_omit_access_but_cannot_contradict_it(self):
+        facts = access.Conditions(path="project", retention="standard")
+        for policy, available, supported in (
+            (None, None, True),
+            (None, False, False),
+            (("retention",), None, False),
+            (("retention",), True, True),
+        ):
+            source = replace(
+                STANDARD,
+                policy_conditions=policy,
+                tested=replace(facts, model_access=available),
+            )
+            (board,) = boards(source)
+            self.assertEqual(
+                board["ranked"][0]["access_rules_url"],
+                source.access_rules_url if supported else None,
+            )
+
     def test_only_matching_programs_contribute_fields_to_unnamed_reports(self):
         facts = access.Conditions(
             path="project", workspace_approval="Daybreak Blue", individual_approved=True
@@ -1583,6 +1602,12 @@ class RateTests(unittest.TestCase):
                 self.assertFalse(board["unranked"])
 
     def test_repeating_a_policy_field_cannot_change_a_program_match(self):
+        self._check_repeated_retention(("retention",), ("retention",))
+
+    def test_repeating_a_study_field_cannot_change_a_program_match(self):
+        self._check_repeated_retention(("model_access",), None)
+
+    def _check_repeated_retention(self, policy, added):
         facts = access.Conditions(
             path="workspace",
             model_access=True,
@@ -1596,8 +1621,8 @@ class RateTests(unittest.TestCase):
             tested=facts,
             program="first",
             additional_conditions=retention,
-            policy_conditions=retention,
-            policy_added_conditions=retention,
+            policy_conditions=policy,
+            policy_added_conditions=added,
         )
         # Either declaration fits alone. Together they exclude both reports.
         personal = replace(
@@ -1632,6 +1657,8 @@ class RateTests(unittest.TestCase):
                 )
                 self.assertEqual(board["ranked"], bare["ranked"])
                 self.assertEqual(board["unranked"], bare["unranked"])
+                restored = Evaluation.from_board(json.loads(json.dumps(board)))
+                self.assertEqual(rates.leaderboards(evaluations=[restored]), [board])
                 expected = 2 if count == linked.numerator else 1
                 self.assertEqual(board["ranked"][-1]["position"], expected)
                 self.assertEqual(
@@ -1657,6 +1684,48 @@ class RateTests(unittest.TestCase):
         ):
             (board,) = boards(linked, second, personal, organization, report)
             self.assertEqual([row["program"] for row in board["ranked"]], expected)
+
+    def test_repeating_only_part_of_a_study_can_change_the_grouping(self):
+        facts = access.Conditions(
+            path="workspace", retention="standard", individual_approved=False
+        )
+        first = replace(
+            STANDARD,
+            tested=facts,
+            program="first",
+            additional_conditions=("retention", "individual_approved"),
+        )
+        other = replace(
+            first,
+            tested=replace(facts, retention="zdr_validated", individual_approved=True),
+            additional_conditions=None,
+            numerator=2,
+        )
+        # Each report alone makes its own check apply first. The other
+        # check then applies only to the first study's configuration.
+        pending = []
+        for count, field in enumerate(first.additional_conditions, start=3):
+            report = replace(
+                STANDARD,
+                access_rules_url=None,
+                tested=replace(facts, **{field: getattr(other.tested, field)}),
+                additional_conditions=(field,),
+                numerator=count,
+            )
+            (board,) = boards(first, other, report)
+            self.assertEqual(
+                [(r["program"], r["reason"]) for r in board["unranked"]],
+                [(first.program, "ambiguous_rate")] * 2,
+            )
+            pending.append(report)
+
+        # Together the checks apply equally. Neither report matches.
+        for rows in permutations((first, other, *pending)):
+            (board,) = boards(*rows)
+            self.assertEqual(
+                {r["numerator"]: r["program"] for r in board["ranked"]},
+                {first.numerator: first.program, 2: first.program, 3: None, 4: None},
+            )
 
     def test_programs_remain_distinct_without_matching_policy_evidence(self):
         facts = access.Conditions(path="project", model_access=True)

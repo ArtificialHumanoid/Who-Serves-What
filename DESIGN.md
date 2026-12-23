@@ -619,6 +619,12 @@ Blue rules. An unsupported link gives its source no priority when
 grouping, supplies no program, and stays off the displayed rows.
 Preserve the original URL and rules in the observation.
 
+Validate the saved field lists using the path in the original rules.
+For example, a workspace rule can omit workspace approval from
+`additional_conditions` because the workspace path already compares it.
+If the study corrects its path to a project, the saved list is still
+well formed. The workspace rule no longer supports the measurement.
+
 For a linked program, store `policy_added_program` as `True` when
 the policy supplied the name and `False` when the study named it.
 Leave it unset for links without a program and older observations
@@ -643,6 +649,13 @@ field can be absent when a reported value explains its inclusion.
 For instance, a known workspace approval can explain a missing user
 tier. If both are unknown, the link lacks supporting evidence and
 cannot supply a program match.
+
+Check recorded model access and grant prerequisites even when the
+study supplied every field. For example, a Blue project grant requires
+a named project and sufficient organization approval. A disabled
+Daybreak request can support standard safeguards but cannot support
+reduced refusals. An older third-party citation can omit model access
+if it records no policy checks. An explicit denial invalidates the link.
 
 The record cannot establish every check the policy and study shared.
 If `policy_added_conditions` is also
@@ -705,8 +718,20 @@ counts.
 Each round assigns another report or removes a possibility. If two
 reports each fit alone but exclude each other, keep both unnamed.
 
-Once those rounds stop, recheck every assignment with all the
-accepted declarations in place. A later check can split an earlier
+Once those rounds stop, try the remaining reports against the groups
+they would join. A policy check is already fixed. For study checks,
+look for declarations in the same group that together cover the
+report's fields without requiring any other study fields. For example,
+if separate studies check retention and approval, reporting both
+together repeats existing checks. If every study that checks retention
+also checks approval, checking retention alone can change which
+measurements need approval. Keep that distinction local to each
+program. A competing program still counts even when the report would
+introduce a new check there. Accept a repeated declaration only on a
+unique match with a supporting link.
+
+Recheck every assignment with all accepted declarations in place.
+A later check can split an earlier
 group. For example, a retention requirement can separate a measurement
 from the only linked source naming its program. If a match loses
 support or becomes ambiguous, exclude that program for that report
@@ -714,11 +739,7 @@ and start again from the original sources. Each restart removes at
 least one possible pairing. Commit the assignments only when every
 report still has a unique match backed by a link in its final group.
 
-Defer a match that adds no fields to that program until the other
-assignments are settled. Recheck all competing programs, including
-those where the report would introduce a new condition. Accept the
-deferred match only if it is unique and has a supporting link. An
-older linked observation without a program keeps its link and its
+An older linked observation without a program keeps its link and its
 program stays unknown. Preserve the original observations for replay.
 
 After assignment, include any newly confirmed fields and recompute

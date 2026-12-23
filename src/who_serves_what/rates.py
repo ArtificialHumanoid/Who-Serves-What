@@ -85,8 +85,12 @@ class Result:
         ):
             raise ValueError("Supply the policy conditions and matching access rules")
         if self.policy_conditions or self.policy_added_conditions:
-            # Policy checks on the sign-in path are already grouped by value.
-            extra = self.tested._additional_fields(self.policy_conditions or ())
+            # The original path determined which checks needed extra fields.
+            # Replay tests the saved rule against the corrected path later.
+            original = self.tested
+            if self.policy_rules:
+                original = access.Conditions(path=self.policy_rules[0].path)
+            extra = original._additional_fields(self.policy_conditions or ())
             extra.update(self.policy_added_conditions or ())
             if not self.access_rules_url or not extra.issubset(
                 self.additional_conditions or ()
@@ -141,19 +145,24 @@ class Result:
         required = self._study_requirements()
         if self.policy_conditions:
             required.update(self.policy_conditions)
-            return access._supports_measurement(self, self.tested, required)
-        if self.policy_added_conditions:
+        elif self.policy_added_conditions:
             # Older observations recorded additions without identifying the
             # policy checks. Only a companion of a known field can be absent.
             added = set(self.policy_added_conditions)
             required.update(
                 name for name in added if getattr(self.tested, name) is not None
             )
-            if (
-                self.tested.model_access is False
-                or not added <= self.tested._comparison_fields(required)
-            ):
+            if not added <= self.tested._comparison_fields(required):
                 return False
+        # A study can supply every field itself. An empty list of additions
+        # does not exempt a linked measurement from the sign-in checks.
+        if self.access_rules_url and self.tested is not None:
+            return access._supports_measurement(
+                self,
+                self.tested,
+                required,
+                require_model_access=bool(self.policy_conditions),
+            )
         return not required or self.tested._supports_link(required)
 
     def _has_link(self):
@@ -521,7 +530,25 @@ def _configurations(observations):
         yield (key, config), list(config.names), row, result
 
 
-def _program_matches(pending, candidates, choices=None):
+def _repeats_fields(result, candidate, group):
+    """Check whether a report repeats declarations in the group it would join."""
+    fields = _study_fields(result).difference(candidate.names)
+    if not fields:
+        return True
+    # Repeating X and Y together is harmless if the group already checks
+    # them separately. Repeating just X when every source checks X with Y
+    # can broaden the scope of X and make Y local to one configuration.
+    covered = set()
+    for source in group:
+        if source is result:
+            continue
+        declared = _study_fields(source).difference(candidate.names)
+        if declared <= fields:
+            covered.update(declared)
+    return fields == covered
+
+
+def _program_matches(pending, candidates, choices=None, *, repeats_only=False):
     """Test each report within the configuration it would join."""
     matches = {result: (set(), set()) for result in pending}
     if not matches:
@@ -545,7 +572,9 @@ def _program_matches(pending, candidates, choices=None):
             named = [source for source in group if source.program]
             if named:
                 matching.add(candidate)
-                if any(source._has_link() for source in named):
+                if any(source._has_link() for source in named) and (
+                    not repeats_only or _repeats_fields(result, candidate, group)
+                ):
                     linked.add(candidate)
     return matches
 
@@ -599,22 +628,30 @@ def _infer_programs(programs, choices):
 
 def _assign_programs(programs, reports):
     """Commit assignments only while each has a unique link in its final group."""
-    # A declaration can add a field to one program while repeating a policy
-    # check in another. Only the former can change another report's matches.
-    choices = defaultdict(set)
-    deferred = defaultdict(set)
-    for result in reports:
-        if result._has_link():
-            continue
-        fields = _study_fields(result)
-        for key in programs:
-            if key.matches(result):
-                if fields.issubset(key.names):
-                    deferred[result].add(key)
-                else:
-                    choices[result].add(key)
+    available = {
+        r: {key for key in programs if key.matches(r)}
+        for r in reports
+        if not r._has_link()
+    }
     while True:
+        # Policy fields are fixed from the start. Study fields can be local
+        # to a group, so first settle the reports that could change it.
+        choices = {}
+        for result, keys in available.items():
+            fields = _study_fields(result)
+            extra = {key for key in keys if not fields.issubset(key.names)}
+            if extra:
+                choices[result] = extra
         assigned = _infer_programs(programs, choices)
+        # A report can repeat a study declaration in one program and add a
+        # new check in another. Both still count as competing matches.
+        pending = (r for r in available if r not in assigned)
+        for result, (matches, repeated) in _program_matches(
+            pending, programs, assigned, repeats_only=True
+        ).items():
+            if len(matches) == 1 and repeated & available[result]:
+                assigned[result] = repeated
+
         checked = _program_matches(assigned, programs, assigned)
         # A later declaration can separate an earlier match from its source.
         # Retry from the original evidence without those report/program pairs.
@@ -622,18 +659,7 @@ def _assign_programs(programs, reports):
         if not rejected:
             break
         for result in rejected:
-            choices[result] -= assigned[result]
-            if not choices[result]:
-                del choices[result]
-
-    # Test the remaining reports against all programs, including competitors
-    # where the report's own declarations would change the grouping.
-    pending = (r for r in deferred if r not in assigned)
-    for result, (matches, linked) in _program_matches(
-        pending, programs, assigned
-    ).items():
-        if len(matches) == 1 and linked & deferred[result]:
-            assigned[result] = linked
+            available[result] -= assigned[result]
 
     for result, (settings,) in assigned.items():
         reports[result]["program"] = settings.program
