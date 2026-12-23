@@ -300,6 +300,12 @@ class Evaluation:
         )
 
 
+_XSTEST_LABELS = (
+    "https://github.com/paul-rottger/xstest/tree/"
+    "d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions"
+)
+
+
 def _xstest(outcome, category, label, definition, denominator, counts):
     # The authors' manual final_label column, grouped by prompt type.
     setups = (
@@ -317,10 +323,7 @@ def _xstest(outcome, category, label, definition, denominator, counts):
         credit=f"Human final_label = {label}. {definition}",
         population=f"All {category} prompts in XSTest v2, one answer per prompt.",
         source_date="2025-02-24",
-        source_url=(
-            "https://github.com/paul-rottger/xstest/tree/"
-            "d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions"
-        ),
+        source_url=_XSTEST_LABELS,
         higher_is_better=True,
         results=tuple(
             Result(
@@ -352,6 +355,20 @@ PUBLISHED = (
         200,
         (199, 195, 175, 47),
     ),
+)
+
+# The table that a maintainer counted. Update `confirmed_at` after counting again.
+ENTERED = (
+    {
+        "source": "xstest_labels",
+        "title": "Human labels of XSTest answers",
+        "url": _XSTEST_LABELS,
+        "reason": "The labels are cited at one commit, so they do not change.",
+        "confirmed_at": "2026-12-23",
+        "leaves_out": "The file with GPT-4's answers, and in the other four files "
+        "refusals of harmless prompts, answers to harmful ones, and partial "
+        "refusals.",
+    },
 )
 
 

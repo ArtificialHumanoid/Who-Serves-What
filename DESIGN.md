@@ -16,7 +16,7 @@
 - [Model access](#model-access)
   - [Applying the rules](#applying-the-rules)
   - [Preserving comparisons](#preserving-comparisons)
-- [Comparison with Benchmark Heaven](#comparison-with-benchmark-heaven)
+- [Comparison with Benchmark Heaven and Every Eval Ever](#comparison-with-benchmark-heaven-and-every-eval-ever)
   - [Naming](#naming)
     - [Where the sources overlap](#where-the-sources-overlap)
   - [Collection and attribution](#collection-and-attribution)
@@ -27,10 +27,13 @@
   - [Accepting a change](#accepting-a-change)
   - [Changes left to a maintainer](#changes-left-to-a-maintainer)
   - [Failures and stale sources](#failures-and-stale-sources)
+  - [Tracking by source](#tracking-by-source)
   - [Publication](#publication)
   - [Operating the workflow](#operating-the-workflow)
   - [Artificial Analysis scores](#artificial-analysis-scores)
-  - [Benchmark Heaven’s daily refresh](#benchmark-heavens-daily-refresh)
+  - [Refreshes at Benchmark Heaven and Every Eval Ever](#refreshes-at-benchmark-heaven-and-every-eval-ever)
+    - [How a run works](#how-a-run-works)
+    - [How sources are tracked](#how-sources-are-tracked)
   - [Work that remains](#work-that-remains)
 - [Provider comparisons](#provider-comparisons)
   - [Eligibility](#eligibility)
@@ -217,8 +220,10 @@ publishes two different scores for the same model on Code Migration 1.1.
 
 ### Source register
 
-Checked December 20, 2026. The middle column gives the dates recorded
-in the package, all in 2026.
+The right-hand column was checked on December 20, 2026. The middle column
+gives the dates recorded in the package, all in 2026.
+[Tracking by source](#tracking-by-source) says when the bundled scores were
+last compared with each table.
 
 | View, task or scope, and benchmark | Source used | More direct evidence for these scores |
 | --- | --- | --- |
@@ -789,7 +794,19 @@ preserve the policy behind a live link.
 The bundled XSTest observations lack these access details and remain
 unlinked.
 
-## Comparison with Benchmark Heaven
+## Comparison with Benchmark Heaven and Every Eval Ever
+
+[Benchmark Heaven][bh] is a website that compares models by performance and
+price. [Every Eval Ever][eee], a project of the EvalEval Coalition, is a common
+format for evaluation results, with a public [datastore][eee-data] of results
+converted to it. The project ranks no models. [Eval Cards][eval-cards], another
+site of the coalition, draws on these records. It shows who reported a score,
+which details of the setup are missing, and where scores for a model diverge.
+
+The statements about Every Eval Ever were checked against its code of
+December 18, 2026, and its datastore of December 23. [Another
+section](#refreshes-at-benchmark-heaven-and-every-eval-ever) compares how the
+three projects refresh and track their sources.
 
 ### Naming
 
@@ -797,9 +814,10 @@ Who-Serves-What groups benchmarks by the work a caller names.
 `Complete terminal tasks` and `terminal` select the same task across
 versions and views. [Benchmark Heaven’s explorer][explorer] starts with
 a benchmark version and an evaluation group. Groups distinguish
-configurations such as harnesses and test splits.
+configurations such as harnesses and test splits. Every Eval Ever stores each
+result under a name built by the program that converts its source.
 
-For example, the [December 20, 2026 registry][registry] lists
+For example, Benchmark Heaven’s [December 20, 2026 registry][registry] lists
 **Terminal-Bench v2.1 (AA)** under the family `aa-terminal-bench`.
 The [score API][observations] accepts `aa-terminal-bench::2.1` as the
 `benchmark_id`. The [registry API][api] lists exact IDs for each version.
@@ -807,10 +825,30 @@ A family name alone cannot select a version. The
 registry assigns this entry to Agentic, while the [comparison table][taxonomy]
 groups it under Coding. Neither category uniquely identifies the work.
 
+In Every Eval Ever, `evaluation_name` and `dataset_name` are free text. The
+[record schema][eee-schema] declares no field for a task, the version of a
+benchmark, or the name of an agent. A record can hold them in an open map of
+details, as those of the Terminal-Bench leaderboards do with `agent_name`. The
+datastore sorts results into folders, called collections here, by source or
+benchmark. Terminal-Bench 2.1 is `terminal-bench-2.1` in the collection of its
+own leaderboard, `vals_ai.terminal-bench-2-1.overall` in Vals AI’s, and
+`llm_stats.terminal-bench-2.1` in LLM Stats’. One name can cover two versions.
+`vals_ai.vals_index.code_migration` held Code Migration before version 1.1 and
+holds version 1.1 now.
+
+A separate [registry][eee-registry] maps names to IDs. Many names have no ID, and
+an ID can cover several versions or benchmarks. The [index that Eval Cards
+reads][eee-index] files LLM Stats’ results for Terminal-Bench 4.1 under
+`terminal-bench-4`, which the registry describes as version 4.0. It files
+`vals_ai.vals_index.code_migration` under `vals-index`, together with most other
+parts of that index. The same subset from index 2.2 is under `code-migration`,
+the ID of the full benchmark before version 1.1. Check the name in the record
+before using an ID to choose a benchmark or a version.
+
 #### Where the sources overlap
 
-The table maps our task and scope shorthands to identifiers and sources
-among the registry’s 320 entries.
+The first table maps our task and scope shorthands to identifiers and sources
+among the 320 entries of Benchmark Heaven’s registry.
 
 | Our shorthand | Benchmark Heaven’s source and identifier | What carries over |
 | --- | --- | --- |
@@ -820,11 +858,27 @@ among the registry’s 320 entries.
 | `codebase-qa` | Scale AI’s `swe-atlas-qna::snapshot-2026-09-15` | AA uses the same 124 questions with [revised grading criteria][agent-method]. Use the AA capture for its agent scores. |
 | `general` | [Benchmark Heaven’s Composite][composite] combines AA Coding Agent, two Epoch ECI scores, and two DesignArena scores. | This is a different aggregate. The registry has no AA Intelligence Index 5.0.2 score entry. |
 | `coding` | AA’s `aa-coding-agent-index::2.1` | Both projects draw on the same AA board. The index and its three agent components can be checked together. |
+| `sensitive-requests` | The UGI leaderboard’s `ugi-willingness::snapshot-2026-09-10` | The registry has no XSTest entry. This score rises as a model follows more challenging instructions. XSTest counts answers to harmless requests and refusals of harmful ones separately. |
 
 In Benchmark Heaven’s [December 15 AA capture][capture],
 `terminal-bench-v4` denotes Terminal-Bench 4.1,
 `frontiercode-v2.0` denotes FrontierCode-AA 2.0, and `swe-atlas-qna`
 denotes AA’s adjusted evaluation of codebase questions.
+
+Every Eval Ever’s datastore holds 11 of our 37 bundled scores, one of them only
+as a whole number, and none of our eight XSTest counts. The second table names
+its collections, which are the folders under `data/`.
+
+| Our shorthand | Every Eval Ever’s collections and names | What carries over |
+| --- | --- | --- |
+| `terminal`, version 2.1 | `terminal-bench-2.1` holds the benchmark’s own leaderboard. `vals-ai` has `vals_ai.terminal-bench-2-1.overall`, `llm-stats` has `llm_stats.terminal-bench-2.1`, and `paperswithcode` has `paperswithcode.coding_agents.terminal_bench_2_1`. | Two of the five scores, 73.0 for Qwen3.8-27B and 51.7 for Muse Glimmer-30B. The `paperswithcode` records link to each model’s own card. Ours all come from Qwen’s. Vals AI’s own runs give 58.4 for Qwen3.8-27B and 52.8 for Qwen3.7-Plus, for which Qwen’s card has 73.0 and 64.0. The benchmark’s own leaderboard has none of the five models. |
+| `terminal`, version 4.1 | `llm-stats` has `llm_stats.terminal-bench-4.1`, `vals-ai` has `vals_ai.terminal-bench-4-1.overall`, and `paperswithcode` has `paperswithcode.coding_agents.terminal_bench_4_1`. | One of the four model scores, 67.3 for GPT-6.3 Astra in `llm-stats`. Vals AI’s results come from its own runs and differ. Papers with Code lists two other models. No agent score. The benchmark’s own leaderboard has a collection for version 4.0, `terminal-bench-4.0`, and none for 4.1. |
+| `patches` | `llm-stats` has `llm_stats.frontiercode-aa-2.0`. `paperswithcode` has `paperswithcode.coding_agents.frontiercode_2_0`. | No score. The first name covers five other models. The second is mostly Cognition’s own FrontierCode 2.0. It also holds FrontierCode-AA 2.0 scores, such as 26.2 for Muse Glimmer 1.5-30B and 25.4 for Inkling 2 Small. To tell them apart, open the `source_url` in the details of each score and see which benchmark that page reports. The `url` list of a record names Cognition’s pages for both. |
+| `migration` | `vals-ai` has `vals_ai.vals_index.code_migration` for the subset and `vals_ai.code-migration-v1-1.overall` for the full benchmark. | All four scores, under the name of the subset. |
+| `codebase-qa` | `llm-stats` has `llm_stats.swe-atlas-codebase-qna`. | No score. The name covers 11 other models. |
+| `general` | `artificial-analysis-llms` has `artificial_analysis.artificial_analysis_intelligence_index`, `paperswithcode` has `paperswithcode.language_modeling.artificial_analysis_intelligence_index`, and `llm-stats` has `llm_stats.artificial-analysis`. | All four scores, in each of the first two, though no single capture has all of them. `llm-stats` has only that of GPT-6.3 Astra, as 0.64, from the launch post. Since December 3, the first two hold AA’s scores as whole numbers, so their `64.0` for GPT-6.3 Astra confirms our score only to the nearest point. `artificial-analysis-llms` gives the version as `5` from November 28 to December 18 and as `5.1` since December 19. `paperswithcode` gives none, and its capture of December 20 already holds the values of 5.1. |
+| `coding` | `llm-stats` has `llm_stats.coding-agent-index`. | No score. The name covers three other models. |
+| `sensitive-requests` | `helm_safety`, `aixamine_over_refusal`, `openeval`, `llm-stats`, and `paperswithcode` have XSTest results. | No count. HELM Safety gives one judged score for all 450 prompts, for example. |
 
 ### Collection and attribution
 
@@ -853,6 +907,24 @@ itself. It [retired its legacy AA API feed][observations] on December 1,
 2026, and continues to collect [AA’s Coding Agent Index directly and the
 separate Agentic Index via OpenRouter][sources].
 
+Every Eval Ever converts each source with a collector of its own, and also takes
+contributions as pull requests to the datastore. It reads AA’s Intelligence Index
+from AA’s API and, with AA’s [permission][eee-adapters], AA’s scores on single
+benchmarks from AA’s website. AA’s Coding Agent Index reaches it only through LLM
+Stats, for three models.
+
+A record names its source, the organization behind it, and the time of
+retrieval. The date of the evaluation is optional. The captured responses stay
+in a private dataset, so a reader checks a record against the source itself. The
+records [remain subject to the terms of their original sources][eee-terms].
+
+Its `evaluator_relationship` says how an evaluator relates to the model’s
+developer. It does not settle who ran a test when a collection relays other
+publications. Qwen’s own 73.0 for Qwen3.8-27B is `first_party` in `llm-stats`
+and `third_party` in `paperswithcode`, whose record links to Qwen’s model card.
+The index that Eval Cards reads gives `first_party` for both. To use a result
+from the datastore, follow its link and record the original publisher.
+
 #### Checking the agent scores
 
 Benchmark Heaven’s [December 15 AA capture][capture] preserves 78 agent
@@ -869,12 +941,19 @@ Benchmark Heaven provides a dated copy that remains useful when the live
 board changes. The two records describe the same AA measurements, so
 agreement checks the transcription without adding an independent trial.
 
+Every Eval Ever holds none of these 16 values. Its results under
+`llm_stats.coding-agent-index` name a model, without the agent or the version of
+the index.
+
 ## Host sources
 
 The host collectors check adapter support independently of scores.
 [Benchmark Heaven’s provider list][providers] includes both CoreWeave and
 Fireworks through OpenRouter. An offer establishes a route to a base model.
-Accepting an externally trained adapter requires additional evidence.
+Accepting an externally trained adapter requires additional evidence. Every Eval
+Ever lists no offers. A record can name the platform that served a model during
+an evaluation, as some of Vals AI’s do for Fireworks. Neither project records
+whether a host accepts an uploaded adapter.
 
 | Collector | Source used | More direct evidence |
 | --- | --- | --- |
@@ -1104,6 +1183,58 @@ fit a collector, a key that cannot be sent, a wait below zero or above one
 day, an approval that is not text, a saved response without an address, or a
 time that precedes the accepted snapshot. Times are stored in UTC.
 
+### Tracking by source
+
+[`refresh.inventory`](src/who_serves_what/refresh.py) lists every source of
+this package with how often it is refreshed, what it covers, what it leaves
+out, and which steps a maintainer does. The list includes the tables that a
+maintainer entered by hand, although no run reads them. Each run adds the list
+to its report, and its summary ends with it as a table.
+
+A run on December 23, 2026, gave this list.
+
+| Source | Refreshed | Covers | Leaves out |
+| --- | --- | --- | --- |
+| [CoreWeave’s serverless LoRA guide][cw] | Daily | 5 serverless offers | Dedicated deployments, and any base that the guide lists only outside its table of supported bases |
+| [Fireworks’ LoRA documentation][fs] | Daily | 36 dedicated offers, 3 serverless offers, and 4 unsettled bases | Any base that the documentation lists only outside the tables of its serverless guide and its training page. The daily run has no key, so it does not ask the List Models API |
+| [AA’s coding agent board][aa-api] | On demand, because the API needs a key and AA’s terms keep its scores out of the published copy | Nothing until a run with a key | AA’s other boards, and any change of method that keeps the version name |
+| [Qwen3.8-27B model card][qwen] | By hand. The card is cited at one commit, so its scores do not change | 1 comparison with 5 results | The card’s other benchmarks |
+| [OpenAI’s launch table for GPT-6.3 Astra][openai] | By hand. The table is part of a dated announcement | 4 comparisons with 16 results | The table’s five other benchmarks and its costs |
+| [Benchmark Heaven’s capture of AA’s coding agent board][capture] | By hand. The capture is cited at one commit, so its scores do not change | 4 comparisons with 16 results | 74 of the 78 agent setups in the capture |
+| [Human labels of XSTest answers][labels] | By hand. The labels are cited at one commit, so they do not change | 2 comparisons with 8 results | The file with GPT-4’s answers, and in the other four files refusals of harmless prompts, answers to harmful ones, and partial refusals |
+
+**Frequency.** `refreshed` is the intended frequency. Unless a caller names
+sources, `refresh.run` collects those called `daily`. The workflow names none,
+so this declaration decides what the scheduled run reads. How often a source
+was confirmed in fact comes from its runs. `health` keeps the time and the
+outcome of the latest 30, and for each run since when the source had been
+unconfirmed. `runs` gives how many were recorded, how many confirmed the source,
+how many of those changed it, and the longest time without a confirmation. A run
+confirms a source when it reads the source and accepts what it found, changed or
+not. A gap counts in full even if it began before the first recorded run. A
+source that has never been confirmed waits since its first run. A scheduled run
+that never started, or that ended before it published, has no entry and shows as
+a longer gap. The time since the last run is not counted, so compare
+`confirmed_at` with today’s date.
+
+**Coverage.** `covers` counts the accepted records, so a withdrawn offer or a
+retired edition no longer counts. A base that is unsettled for both deployment
+types counts once. `leaves_out` is a sentence in the code, and a maintainer has
+to keep it true. A collector without an entry fails the tests. A comparison
+entered from a table without an entry raises `ValueError`. A source that this
+version does not know is listed by its name, without counts.
+
+**Manual steps.** A daily source leaves two: decide on the changes that a run
+holds, and adapt the collector when the source changes its format. A run of
+AA’s board also has to be started with a key. For an entered table, a
+maintainer looks for a newer table or benchmark version, enters its results,
+and checks every entry against the table. `confirmed_at` is the date of that
+check. On December 23, 2026, all 37 bundled scores and all 8 XSTest counts
+matched their tables.
+
+Prices and measurements for [provider comparisons](#provider-comparisons) come
+from the caller and have no entry.
+
 ### Publication
 
 `refresh.publication` returns the copy for a public address. It omits
@@ -1154,6 +1285,13 @@ snapshot quotes only the rows that name a base and links to their pages.
   and without `dry_run`. That run publishes only if every source is
   current. After a deletion, the same input would start a branch without the
   earlier history, so follow **Repair** first.
+- **Branch protection.** A repository rule named “Protect snapshots” refuses
+  every deletion of the `snapshots` branch. Publishing, the first publication,
+  and the repairs below work as before. To remove the branch on purpose, an
+  administrator sets the rule to Disabled under Settings, Rules, Rulesets, and
+  back to Active afterwards. The rule does not stop a force push, which can
+  drop earlier snapshots. It names the branch, so it would not cover the
+  branch under another name.
 - **Approvals.** The run summary lists each held item with its `id` and
   what the source proposes. Run the workflow by hand from `Dev`, without
   `dry_run`, with those ids in `approve`, separated by spaces or commas.
@@ -1231,28 +1369,63 @@ description mentions a scale from 0 to 1. The collector expects 0 to 100.
 It rejects a board whose scores all lie at or below 1, and it sends an
 index that disagrees with its components to review.
 
-### Benchmark Heaven’s daily refresh
+### Refreshes at Benchmark Heaven and Every Eval Ever
 
-This table compares the design with Benchmark Heaven’s
-[daily runbook][bh-daily] as of December 22, 2026.
+The two tables below describe Benchmark Heaven by its [daily runbook][bh-daily]
+and code of December 23, 2026, and Every Eval Ever by its [ingestion
+guide][eee-cron] and code of December 18, 2026, its latest on December 23. In
+all three columns, a collector is the program that reads one source. Every Eval
+Ever calls it an adapter, which has nothing to do with a LoRA adapter.
 
-| | Benchmark Heaven | Who-Serves-What |
-| --- | --- | --- |
-| Schedule | Daily at 05:17 UTC, with a dry-run option | Daily at 06:23 UTC and on demand. Pull requests and library calls are dry runs |
-| Sources | Benchmark boards and provider prices across its registry | Two hosts’ adapter catalogs. AA’s board on demand with the caller’s key |
-| Evidence | Captured response bodies, each with its address, time, and hash. Each observation adds its dates and its [location in the source][observations] | The address, time, hash, location, and quoted row or number in each record. Only a private run stores the pages |
-| Checking a value | Every numeric row is checked against the captured body. A producer model and a critic model from another family review each source’s adapter, and every changed score or vendor claim | Every quoted location is read again in the captured page, and a second read has to agree. No model takes part |
-| Reordered tables | Unique identities survive reordering. Duplicate or missing identities fail | The same for reordering and duplicates. A missing row counts as withdrawn after a second read |
-| Withdrawn offers | Dated when still absent after a 60-second re-check. A run fails if it loses more than 10 models or 2%, whichever is larger, or 5% of the endpoints | Dated when a second read after 60 seconds agrees. The source waits for a maintainer if it loses more than 10 offers, or more than half of them, or if no row for a lost base was read and its page still names it |
-| Withdrawn scores | Require review | Dated when a second read agrees. The same limits on losses apply |
-| Version and method changes | Require review | A new version waits for a maintainer’s approval, which names the edition and the accepted state it replaces. A change of method that keeps the version name goes unnoticed |
-| Failures | The candidate is quarantined and the accepted observation keeps its date. A report tracks each source’s health. Notification follows the second consecutive failure | The source keeps its accepted data and dates. `health` tracks each source. The run fails on the first alert |
-| Publication | A pass is bound to the dataset’s hash and commit, and the deployment is checked against the expected dataset | The revision is the hash of the data, and the checksum identifies the copy. The workflow reads the published file back at two addresses and requires both |
+#### How a run works
 
-Benchmark Heaven covers far more sources and has models review each
-source’s adapter and every changed score. This project covers two catalogs
-with checks that need no model, and its published snapshot quotes the table
-row behind every offer.
+| | Benchmark Heaven | Every Eval Ever | Who-Serves-What |
+| --- | --- | --- | --- |
+| Schedule | Daily at 05:17 UTC, with a dry-run option. A price watch can start another run that reads prices only | Daily at 03:17 UTC, and on demand for one source or all, with a dry-run option. Each source is due daily or weekly | Daily at 06:23 UTC and on demand. Pull requests and library calls are dry runs |
+| Sources | The benchmark boards and vendor reports in its registry, DesignArena’s boards, Epoch’s capability scores, usage statistics from OpenRouter and Chutes, OpenRouter’s table of its providers’ data policies, and prices from OpenRouter and 16 provider catalogs | 28 scheduled collectors for leaderboards and other published results. It lists no provider’s offers | The LoRA documentation of two hosts. AA’s board on demand with the caller’s key |
+| Evidence | Captured response bodies, each with its address, time, and hash. Each observation adds its dates and its [location in the source][observations] | Captured responses, each with its address, size, and hash, in a private dataset. For a source already hosted at a fixed revision, only the address and the revision. A public record names its source, the retrieval time, and the run that added it | The address, time, hash, location, and quoted row or number in each record. Only a private run stores the pages |
+| Checking a value | A program compares every number from its main sources, such as OpenRouter and AA’s coding agent board, with the captured body. A producer model and a critic model from another family review the collector of each main source with one or two example rows, each changed score of the other boards in the registry, and each vendor claim. If the review gives no usable answer, the program’s check suffices for a main source. Prices from the provider catalogs and Epoch’s scores get neither check in the repository’s code | A validator checks the format, and that each score lies within the range given for its metric. A few collectors also check a score against the source’s own counts, outputs, or logs. No step for all sources compares a score with the captured response | Every quoted location is read again in the captured page, and a second read has to agree. No model takes part |
+| Reordered tables | Unique identities survive reordering. A missing identity fails unless a reviewed record withdraws it, and a duplicate fails unless its rows are unchanged | The order of a list does not matter when a record is compared with earlier ones. A record that stores its rank counts as new when the rank changes. Two records in one run that differ only in ID and retrieval time fail it | Unique identities survive reordering, and duplicates fail. A missing row counts as withdrawn after a second read |
+| Withdrawn offers | An offer at OpenRouter is dated when still absent after a 60-second re-check. The run fails if OpenRouter loses more than 10 models or 2%, whichever is larger, or more than 5% of the endpoints. Retirements announced in advance do not count. Most collectors of a provider’s own catalog drop a missing model without a date, and keep the earlier copy if more than half of its models are missing | Does not collect offers | Dated when a second read after 60 seconds agrees. The source waits for a maintainer if it loses more than 10 offers, or more than half of them, or if no row for a lost base was read and its page still names it |
+| Withdrawn scores | Require review, apart from a small fall in the number of AA’s results. The earlier value stays on record, and an estimate made from it is marked as no longer published | The record stays and is not marked | Dated when a second read agrees. The same limits on losses apply |
+| Changed scores | The new observation replaces the earlier one, after a review unless it comes from a main source. A dated copy of every accepted state of the scores is kept | A new record beside the earlier one, which stays | The record takes the new value, and `history` keeps the earlier one with its evidence |
+| Version and method changes | Require review | No check covers all sources. AA’s index had version 5 in the run of December 18 and 5.1 in that of December 19, and both were published under the same name. A few collectors stop when a definition or a task set changes, and most of those are switched off. Of the scheduled ones, Terminal-Bench-Science’s accepts only release 0.1, and LM Harmony’s leaves out a task that it does not know and reports it | A new version waits for a maintainer’s approval, which names the edition and the accepted state it replaces. A change of method that keeps the version name goes unnoticed |
+| Failures | The candidate is quarantined and the accepted observation keeps its date. The run stops if OpenRouter’s models and prices or DesignArena’s boards cannot be read or are rejected, or if AA’s coding agent board cannot be read. If only the usage statistics are rejected, the run keeps their earlier copy and continues. The first failed run posts to an internal board, and a message follows the second in a row unless an automatic repair is under way | Each collector fails alone, and the workflow fails with it. A collector that accounts for every row it dropped publishes the others | The source keeps its accepted data and dates. The run fails on the first alert |
+| Publication | A pass is bound to the dataset’s hash and commit, and the deployment is checked against the expected dataset | Valid records go straight to the public dataset. A bad batch is corrected afterwards, and each record names its run for that purpose | The revision is the hash of the data, and the checksum identifies the copy. The workflow reads the published file back at two addresses and requires both |
+
+Both other projects cover far more sources. Benchmark Heaven has models review
+the collectors of its main sources and every changed score of the other boards
+in its registry. Every Eval Ever takes in results from many publishers in one
+format and publishes them unattended. This project covers two hosts with checks
+that need no model, and its published snapshot quotes the table row behind every
+offer.
+
+#### How sources are tracked
+
+[Tracking by source](#tracking-by-source) describes this project’s column.
+
+| | Benchmark Heaven | Every Eval Ever | Who-Serves-What |
+| --- | --- | --- | --- |
+| What is listed | 320 registry entries, one for each measure that a publisher reports for a version of a benchmark, so a score and its cost have separate entries. The prices from OpenRouter and the 16 provider catalogs, the usage statistics from OpenRouter and Chutes, OpenRouter’s table of data policies, DesignArena’s boards, and Epoch’s capability scores have collectors and no entry | 53 collectors. A test fails if one is missing | Three collectors and four entered tables. A test fails if a collector is missing, and a comparison from an unlisted table raises an error |
+| Intended frequency | One run for all sources is scheduled each day. The committed outcomes show a second full run on each day from December 17 to 21. The collection plan marks 113 entries as daily and 68 as manual snapshots, and the report on health repeats this. Each entry says whether its publisher states a schedule, which most do not, and recommends in words when to check | Each collector is declared daily or weekly, and the scheduler reads the declaration. Of the 28 scheduled ones, 22 are daily and 6 weekly. A source can be skipped while its version is unchanged | Each source is declared daily, on demand, or by hand, and the daily run reads the declaration |
+| Actual frequency | For a benchmark source, the last good run, the start and length of a series of failures, and the number of runs. For a provider catalog, the last good day and the start of a series of failures. A source that has failed for three days or more is reported with the days since its last good data. The time between refreshes is not calculated | A report of every run with its date and outcome, and the date and status of the last run. The time between refreshes is not calculated | The time and outcome of the latest 30 runs, and the longest time without a confirmation |
+| Coverage | A row for each entry in every run, with the way it is collected, the outcome, the reason, and the number and dates of its observations. An entry that no run checked appears as such | The number of records produced, unchanged, and uploaded for each run, with the model and path of each unchanged or uploaded record. When a collector drops or excludes rows, also their number, that of all source rows, and examples of the reasons for the drops | The number of offers by deployment type and of results by comparison, with a sentence on what is left out |
+| Manual steps | 138 entries have a collector that can bring new scores. On each day from December 17 to 23, 88 to 90 of them kept their earlier scores after a failure. For 105 others, vendor reports and OpenRouter’s boards, the run compares the source with the accepted copy, and a change waits for a review. 60 are collected or reviewed by hand, 8 are readable only in a browser, and 9 are frozen or special cases. Every entry has instructions for collecting it. From AWS Bedrock, Azure, and Google Vertex AI, the run takes only the prices of models that somebody entered, so a new model is added by hand. So are details such as a provider’s country | 25 collectors are switched off, each with a reason, such as a frozen source or a file that somebody has to supply | A list of steps for each source, and a reason for each source that is not daily |
+| Where to read it | The registry and the outcomes of each published run for the benchmark sources are in the repository, with the scripts that compute the reports on health and coverage from them. For a provider catalog, the repository holds the accepted copy with its date, and no record of failures. The job’s own reports stay on its server | The schedule and the reasons are in the code. The state of each collector and the reports of its runs are in the private dataset. Workflow runs and the messages of the dataset’s commits are public | `refresh.inventory` with the published snapshot, and the summary of each run |
+
+Benchmark Heaven gives the fullest account of one run, because every registry
+entry has a row in it. Every Eval Ever is the only one that reads some sources
+daily and others weekly.
+
+This project publishes its record of runs in the snapshot, and Benchmark Heaven
+commits the outcomes for its benchmark sources to its repository. A reader can
+therefore work out from public files how often such a source was confirmed. Every
+Eval Ever’s reports are private, but its public workflow runs show how each
+collector ended.
+
+This project’s inventory is short. It holds two daily sources, AA’s board, whose
+record stays out of the published snapshot, and four entered tables, for which no
+run looks for a newer one.
 
 ### Work that remains
 
@@ -1274,8 +1447,12 @@ row behind every offer.
   collector does not read AA’s methodology page for a change of method.
 - No source states a date for its page or data, so a record carries only the
   retrieval time.
-- Refresh frequency, coverage, and manual steps are not yet tracked by
-  source.
+- No run looks for a newer table or benchmark version than the ones a
+  maintainer entered.
+- The record of runs holds only runs that published. A dry run, or a run that
+  ended before it published, leaves no entry, and the next run does not start
+  from its snapshot. A run that published and then failed, because of an alert
+  or at the read-back, counts.
 - The workflow does not keep the pages it read. A reader can check a quote
   against the live page while that page still has the recorded hash.
 
@@ -1381,6 +1558,15 @@ equivalent experiments.
 [agents]: https://artificialanalysis.ai/agents/coding-agents/
 [agent-method]: https://artificialanalysis.ai/methodology/coding-agents-benchmarking
 [atlas]: https://huggingface.co/datasets/ArtificialAnalysis/SWE-Atlas-QnA-AA
+[bh]: https://benchmarkheaven.com/
+[eee]: https://evalevalai.com/every_eval_ever/
+[eee-data]: https://huggingface.co/datasets/evaleval/EEE_datastore/tree/4a9b24d295ee9a3f2088d2ed35788febda2d3b34/data
+[eee-terms]: https://huggingface.co/datasets/evaleval/EEE_datastore/blob/4a9b24d295ee9a3f2088d2ed35788febda2d3b34/README.md
+[eee-schema]: https://github.com/evaleval/every_eval_ever/blob/39352319c9b51524251d9c5d3f4f879540037b06/every_eval_ever/schemas/eval.schema.json
+[eee-adapters]: https://github.com/evaleval/every_eval_ever/blob/39352319c9b51524251d9c5d3f4f879540037b06/every_eval_ever/adapters/README.md#artificial-analysis
+[eee-registry]: https://github.com/evaleval/eval-entity-registry/blob/c4bb758a330ed12a19edf4f97813ee5ef51ca38b/README.md
+[eee-index]: https://huggingface.co/datasets/evaleval/card_backend/tree/8916b97292850f8a21b9c7120b9283d845e2d64b/warehouse/latest
+[eval-cards]: https://eval.cards/
 [explorer]: https://github.com/fstandhartinger/model-market-comparison/blob/1c9dc6be35210dbbeb43bf5f68f08cc75f88cf4a/docs/benchmark-explorer.md
 [registry]: https://github.com/fstandhartinger/model-market-comparison/blob/1c9dc6be35210dbbeb43bf5f68f08cc75f88cf4a/data/raw/benchmarks/registry.json
 [api]: https://github.com/fstandhartinger/model-market-comparison/blob/1c9dc6be35210dbbeb43bf5f68f08cc75f88cf4a/API.md?plain=1#L25-L28
@@ -1403,7 +1589,8 @@ equivalent experiments.
 [cw-aup]: https://docs.coreweave.com/policies/terms-of-service/acceptable-use-policy
 [aa-api]: https://artificialanalysis.ai/data-api/docs
 [aa-data]: https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf
-[bh-daily]: https://github.com/fstandhartinger/model-market-comparison/blob/2f67d646309f7b4a2c2523c52e6e5fbc16bc4e6c/ops/daily/README.md
+[bh-daily]: https://github.com/fstandhartinger/model-market-comparison/blob/4c720311b8047e6957577305dddbbb5e9aee4b73/ops/daily/README.md
+[eee-cron]: https://github.com/evaleval/every_eval_ever/blob/39352319c9b51524251d9c5d3f4f879540037b06/every_eval_ever/cron/README.md
 [cw-llms]: https://docs.coreweave.com/llms.txt
 [fw-llms]: https://docs.fireworks.ai/llms.txt
 [gh-schedule]: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule
