@@ -247,6 +247,11 @@ class ArtificialAnalysisTests(unittest.TestCase):
             {"error": "Rate limit exceeded"},
             json.dumps(board([FORGE])).replace("57", "NaN"),
             json.dumps(board([FORGE])).replace("57", "5.7e1"),
+            # Neither a number too long to convert nor a document nested too
+            # deeply to parse may end the collection with another error.
+            json.dumps(board([FORGE])).replace("57", "0." + "5" * 5000),
+            json.dumps(board([FORGE])).replace("57", "5" * 5000),
+            "[" * 100000 + "]" * 100000,
             "<html>Sign in</html>",
         ]:
             with self.subTest(page=page), self.assertRaises(CollectionError):
@@ -285,8 +290,26 @@ class ArtificialAnalysisTests(unittest.TestCase):
         self.assertEqual(
             report["review"],
             [
-                {"reason": "derived_mismatch", "row": "d4", "index": "0.57"},
-                {"reason": "derived_mismatch", "row": "e5", "index": "60"},
+                {
+                    "reason": "derived_mismatch",
+                    "row": "d4",
+                    "index": "0.57",
+                    "components": {
+                        "FrontierCode-AA 2.0": "45",
+                        "Terminal-Bench 4.1": "60",
+                        "SWE-Atlas-QnA-AA": "66",
+                    },
+                },
+                {
+                    "reason": "derived_mismatch",
+                    "row": "e5",
+                    "index": "60",
+                    "components": {
+                        "FrontierCode-AA 2.0": "60",
+                        "Terminal-Bench 4.1": None,
+                        "SWE-Atlas-QnA-AA": "60",
+                    },
+                },
                 {"reason": "unidentified_model", "row": "h8"},
                 {
                     "reason": "unassigned_benchmark",
@@ -297,6 +320,7 @@ class ArtificialAnalysisTests(unittest.TestCase):
                     "reason": "ambiguous_labels",
                     "model_version": "Alpha 1",
                     "agent": "Forge (Max)",
+                    "rows": ["a1", "i9"],
                 },
             ],
         )

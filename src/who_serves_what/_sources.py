@@ -50,11 +50,13 @@ def capturing(saved=None):
     # Parameters
     - `saved`: the result of `saved_responses`. It replaces the network. Each
       address serves its saved responses in order and starts over after the
-      last one.
+      last one. A saved capture with an `error` fails that read again.
 
     # Returns
     - The list that receives one capture per read, with the address, the
-      retrieval time, the SHA-256 of the body, its size, and its text.
+      retrieval time, the SHA-256 of the body, its size, and its text. A read
+      that fails leaves the address, the time, and the `error` instead, so a
+      replay fails at the same read.
     """
     captures = []
     recording, replaying = _CAPTURES.set(captures), _SAVED.set(saved)
@@ -66,48 +68,58 @@ def capturing(saved=None):
 
 
 def _replay(address, saved):
+    """Return the next saved text for an address, or the reason it cannot be read."""
     if address not in saved:
-        raise CollectionError(f"No saved response for {address}")
+        return None, f"No saved response for {address}", utc_now()
     capture = next(saved[address])
+    retrieved_at = capture.get("retrieved_at") or utc_now()
+    if "error" in capture:
+        return None, capture["error"], retrieved_at
     text = capture["text"]
     if capture.get("sha256", digest(text)) != digest(text):
-        raise CollectionError(f"The saved response for {address} fails its hash")
-    return text, capture.get("retrieved_at") or utc_now()
+        return None, f"The saved response for {address} fails its hash", retrieved_at
+    return text, None, retrieved_at
+
+
+def _fetch(url, address, api_key, key_header):
+    """Return the text at a URL, or the reason it cannot be read."""
+    request = Request(url, headers={"User-Agent": "Who-Serves-What"})
+    if api_key:
+        bearer = key_header == "Authorization"
+        request.add_unredirected_header(
+            key_header, f"Bearer {api_key}" if bearer else api_key
+        )
+    try:
+        with _OPENER.open(request, timeout=20) as response:
+            if response.status != 200:
+                return None, "Expected a complete HTTP response"
+            return response.read().decode("utf-8"), None
+    except (OSError, HTTPException, ValueError):
+        # A transport exception can contain headers or an opaque pagination token.
+        return None, f"Could not read {address}"
 
 
 def read(url, *, api_key=None, key_header="Authorization"):
     """Read one address as text. A key travels only to the requested host."""
     address = url.partition("?")[0]
     saved = _SAVED.get()
-    if saved is not None:
-        text, retrieved_at = _replay(address, saved)
-    else:
-        request = Request(url, headers={"User-Agent": "Who-Serves-What"})
-        if api_key:
-            bearer = key_header == "Authorization"
-            request.add_unredirected_header(
-                key_header, f"Bearer {api_key}" if bearer else api_key
-            )
-        try:
-            with _OPENER.open(request, timeout=20) as response:
-                if response.status != 200:
-                    raise CollectionError("Expected a complete HTTP response")
-                text = response.read().decode("utf-8")
-        except (OSError, HTTPException, ValueError):
-            # A transport exception can contain headers or an opaque pagination token.
-            raise CollectionError(f"Could not read {address}") from None
+    if saved is None:
+        text, error = _fetch(url, address, api_key, key_header)
         retrieved_at = utc_now()
+    else:
+        text, error, retrieved_at = _replay(address, saved)
     captures = _CAPTURES.get()
     if captures is not None:
-        captures.append(
-            {
-                "url": address,
-                "retrieved_at": retrieved_at,
-                "sha256": digest(text),
-                "bytes": len(text.encode("utf-8")),
-                "text": text,
-            }
-        )
+        capture = {"url": address, "retrieved_at": retrieved_at}
+        if error is None:
+            capture.update(
+                sha256=digest(text), bytes=len(text.encode("utf-8")), text=text
+            )
+        else:
+            capture["error"] = error
+        captures.append(capture)
+    if error is not None:
+        raise CollectionError(error)
     return text
 
 

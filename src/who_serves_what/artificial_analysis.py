@@ -16,7 +16,8 @@ _METHODOLOGY = "https://artificialanalysis.ai/methodology/coding-agents-benchmar
 _TERMS = "https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf"
 _INDEX = "AA Coding Agent Index"
 _FORMULA = "Mean of the component scores on the same row."
-_DECIMAL = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+# A score on the 0–100 scale. The bounds keep a malformed number from being parsed.
+_DECIMAL = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,30})?")
 _EDITION = re.compile(r"(?P<family>.*\S) v?(?P<version>[0-9]+(?:\.[0-9]+)*)")
 _MAX_PAGES = 50
 
@@ -90,7 +91,7 @@ def _pages(api_key):
             body = json.loads(
                 text, parse_float=_Number, parse_int=_Number, parse_constant=_reject
             )
-        except ValueError:
+        except (ValueError, RecursionError):
             raise CollectionError("Invalid JSON from the coding agent board") from None
         found = (
             _field(body, "tier", str),
@@ -163,6 +164,12 @@ def _consistent(index, scores):
     return abs(Fraction(index) - mean) <= rounding + Fraction(1, 10**9)
 
 
+def _usable(api_key):
+    """Reject a key that cannot be sent, before anything is read."""
+    if not isinstance(api_key, str) or not re.fullmatch(r"[!-~]+", api_key):
+        raise ValueError("Provide a nonempty API key without whitespace")
+
+
 def collect(*, api_key):
     """
     Collect the AA Coding Agent Index and its component scores for every row.
@@ -184,8 +191,7 @@ def collect(*, api_key):
     # Raises
     - `CollectionError` if the API is unavailable or its format changes.
     """
-    if not isinstance(api_key, str) or not re.fullmatch(r"[!-~]+", api_key):
-        raise ValueError("Provide a nonempty API key without whitespace")
+    _usable(api_key)
     tier, version, pages = _pages(api_key)
     checked_at = utc_now()
     edition = f"{_INDEX} {version}"
@@ -271,8 +277,16 @@ def collect(*, api_key):
                 weighted.update(given["benchmark"] for given in inputs)
                 scores = [given["score"] for given in inputs]
                 if not _consistent(score, scores):
+                    # The components are part of what a maintainer accepts.
                     review.append(
-                        {"reason": "derived_mismatch", "row": uid, "index": score}
+                        {
+                            "reason": "derived_mismatch",
+                            "row": uid,
+                            "index": score,
+                            "components": {
+                                given["benchmark"]: given["score"] for given in inputs
+                            },
+                        }
                     )
     if max((Fraction(s) for s in stated if s is not None), default=100) <= 1:
         # The endpoint's description mentions a 0–1 scale. Its schema uses 0–100.
@@ -282,7 +296,12 @@ def collect(*, api_key):
         for name, slug in sorted(unassigned.items())
     )
     review.extend(
-        {"reason": "ambiguous_labels", "model_version": model, "agent": agent}
+        {
+            "reason": "ambiguous_labels",
+            "model_version": model,
+            "agent": agent,
+            "rows": sorted(rows),
+        }
         for (model, agent), rows in sorted(labels.items())
         if len(rows) > 1
     )

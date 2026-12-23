@@ -1,10 +1,13 @@
 """Refresh live sources and return the next snapshot without writing files."""
 
+import inspect
 import json
+import os
+import re
 import time
 from collections import namedtuple
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
@@ -33,11 +36,15 @@ __all__ = [
 
 PUBLISHED_URL = (
     "https://raw.githubusercontent.com/ArtificialHumanoid/Who-Serves-What/"
-    "snapshots/snapshot.json"
+    "refs/heads/snapshots/snapshot.json"
 )
 _FORMAT = 1
 _CHANGES = ("added", "corrected", "removed", "frozen")
-_Source = namedtuple("_Source", "collect records terms")
+_ACCEPTED = dict(zip(_CHANGES, ("added", "corrected", "removed", "froze")))
+_PROPOSED = dict(
+    zip(_CHANGES, ("would add", "would correct", "would remove", "would freeze"))
+)
+_Source = namedtuple("_Source", "collect records terms check", defaults=(None,))
 _Staged = namedtuple("_Staged", "added corrected unchanged removed frozen review")
 
 
@@ -60,12 +67,17 @@ def _cells(line):
     return cells | {cell.strip("`") for cell in cells}
 
 
+def _lines(text):
+    """Split a page at its newlines, so a line number is the one an editor shows."""
+    return [line.rstrip("\r") for line in text.split("\n")]
+
+
 def _rows(captures, base_id):
     """Quote each table row that names this base in a cell of its own."""
     return [
         _evidence(capture, {"line": number}, line)
         for capture in captures
-        for number, line in enumerate(capture["text"].splitlines(), 1)
+        for number, line in enumerate(_lines(capture["text"]), 1)
         if base_id in _cells(line)
     ]
 
@@ -138,7 +150,10 @@ def _score_records(report, captures):
                 "evidence": [
                     _evidence(
                         page,
-                        {"pointer": row["evidence"]["pointer"]},
+                        {
+                            "page": row["evidence"]["page"] + 1,
+                            "pointer": row["evidence"]["pointer"],
+                        },
                         "null" if row["score"] is None else row["score"],
                     )
                 ],
@@ -190,25 +205,40 @@ _SOURCES = {
         "Platform Terms bar republishing scores in a machine-readable form "
         "without its written consent: "
         "https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf",
+        artificial_analysis._usable,
     ),
 }
 
 
+def _canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
 def _revision(data):
     """Identify the accepted data by the hash of its canonical JSON."""
-    text = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return digest(text)
+    return digest(_canonical(data))
+
+
+def _sealed(snapshot):
+    """Add the hash of everything else in a snapshot, so that any change shows."""
+    rest = {name: value for name, value in snapshot.items() if name != "checksum"}
+    return {**rest, "checksum": digest(_canonical(rest))}
 
 
 def _validate(snapshot, error):
-    if (
-        not isinstance(snapshot, dict)
-        or snapshot.get("format") != _FORMAT
-        or not isinstance(snapshot.get("data"), dict)
-        or not isinstance(snapshot.get("health"), dict)
-        or snapshot.get("revision") != _revision(snapshot["data"])
-    ):
-        raise error("The snapshot is incomplete or does not match its revision")
+    try:
+        intact = (
+            snapshot["format"] == _FORMAT
+            and isinstance(snapshot["data"], dict)
+            and isinstance(snapshot["health"], dict)
+            and set(snapshot["data"]) <= set(snapshot["health"])
+            and snapshot["revision"] == _revision(snapshot["data"])
+            and snapshot == _sealed(snapshot)
+        )
+    except (AttributeError, KeyError, TypeError, ValueError):
+        intact = False
+    if not intact:
+        raise error("The snapshot is incomplete or fails its revision or checksum")
 
 
 def _found(sha256, location, bodies, documents):
@@ -217,7 +247,7 @@ def _found(sha256, location, bodies, documents):
     if text is None:
         return None
     if "line" in location:
-        lines = text.splitlines()
+        lines = _lines(text)
         number = location["line"]
         return lines[number - 1] if 0 < number <= len(lines) else None
     if sha256 not in documents:
@@ -239,18 +269,33 @@ def _check(records, captures):
     }
     documents = {}
     for record in records:
-        stated = set()
+        quoted = []
         for entry in record["evidence"]:
             location, quote = entry["location"], entry["quote"]
             if _found(entry["sha256"], location, bodies, documents) != quote:
                 raise CollectionError(f"No captured evidence for {record['key']}")
-            stated |= _cells(quote) if "line" in location else {quote}
-        for field in record["verified_fields"]:
-            value = record["value"][field]
-            if ("null" if value is None else str(value)) not in stated:
-                raise CollectionError(
-                    f"The captured evidence does not state {field} of {record['key']}"
-                )
+            quoted.append(_cells(quote) if "line" in location else {quote})
+        fields = record["verified_fields"]
+        values = {
+            field: "null"
+            if record["value"][field] is None
+            else str(record["value"][field])
+            for field in fields
+        }
+        # One quotation has to state every field, so that two rows cannot each
+        # vouch for a part of the record.
+        unstated = min(
+            (
+                [field for field in fields if values[field] not in cells]
+                for cells in quoted
+            ),
+            key=len,
+            default=fields,
+        )
+        if unstated:
+            raise CollectionError(
+                f"The captured evidence does not state {unstated[0]} of {record['key']}"
+            )
         for given in record.get("derivation", {}).get("inputs", ()):
             sha256 = record["evidence"][0]["sha256"]
             location = {"pointer": given["pointer"]}
@@ -265,16 +310,26 @@ def _collect(name, options, saved, log):
     with capturing(saved) as captures:
         try:
             report = source.collect(**options)
+        except RecursionError:
+            raise CollectionError(
+                "The source sent a document nested too deeply"
+            ) from None
         finally:
             log.extend(captures)
-    records, meta, review = source.records(report, captures)
+    pages = [capture for capture in captures if "error" not in capture]
+    records, meta, review = source.records(report, pages)
+    try:
+        # Whatever is accepted has to survive storage as UTF-8.
+        _canonical([records, meta, review]).encode("utf-8")
+    except ValueError:
+        raise CollectionError("The source sent text that cannot be stored") from None
     found = {}
     for record in records:
         key = tuple(record["key"])
         if key in found:
             raise CollectionError(f"Duplicate identity {record['key']}")
         found[key] = record
-    _check(records, captures)
+    _check(records, pages)
     return found, meta, review
 
 
@@ -284,15 +339,21 @@ def _edition(record):
 
 def _stage(name, previous, current, review):
     """Compare a collection with the accepted records without changing either."""
-    old = {tuple(r["key"]): r for r in (previous or {}).get("records", ())}
+    previous = previous or {}
+    old = {tuple(r["key"]): r for r in previous.get("records", ())}
+    gone = {
+        tuple(r["key"]): r
+        for group in ("withdrawn", "frozen")
+        for r in previous.get(group, ())
+    }
     if old and not current:
         raise CollectionError("The source returned no records")
     before = {_edition(r) for r in old.values()} - {None}
     after = {_edition(r) for r in current.values()} - {None}
-    review = list(review)
+    changes = []
     if before:
         # A new or retired edition changes what the scores measure.
-        review += [
+        changes += [
             {"reason": reason, "edition": list(edition)}
             for reason, editions in (
                 ("new_edition", after - before),
@@ -305,19 +366,23 @@ def _stage(name, previous, current, review):
         accepted = old.get(key)
         if accepted is None:
             added.append(record)
+            # A row that returns is compared with the row that left.
+            earlier = gone.get(key)
         elif accepted["value"] == record["value"]:
             unchanged.append(accepted)
+            continue
         else:
             corrected.append((accepted, record))
-            if accepted.get("label") != record.get("label"):
-                review.append(
-                    {
-                        "reason": "relabelled",
-                        "key": list(key),
-                        "from": accepted["label"],
-                        "to": record["label"],
-                    }
-                )
+            earlier = accepted
+        if earlier is not None and earlier.get("label") != record.get("label"):
+            changes.append(
+                {
+                    "reason": "relabelled",
+                    "key": list(key),
+                    "from": earlier.get("label"),
+                    "to": record.get("label"),
+                }
+            )
     for key, accepted in sorted(old.items()):
         if key not in current:
             (frozen if _edition(accepted) in before - after else removed).append(
@@ -325,7 +390,7 @@ def _stage(name, previous, current, review):
             )
     if len(removed) * 2 > len(old):
         # Most of a source vanishing at once is more often a partial response.
-        review.append(
+        changes.append(
             {
                 "reason": "mass_withdrawal",
                 "removed": [record["key"] for record in removed],
@@ -333,13 +398,16 @@ def _stage(name, previous, current, review):
             }
         )
     labels = {
-        (_edition(r), tuple(r["label"])): r["key"] for r in removed if "label" in r
+        (_edition(r), tuple(r["label"])): r["key"]
+        for r in (*gone.values(), *removed)
+        if "label" in r and tuple(r["key"]) not in current
     }
     for record in added:
-        # The same name under a new identifier may or may not be the same subject.
+        # The same name under a new identifier may or may not be the same subject,
+        # whether the earlier row left in this run or in an earlier one.
         match = "label" in record and (_edition(record), tuple(record["label"]))
         if match in labels:
-            review.append(
+            changes.append(
                 {
                     "reason": "identity_changed",
                     "label": record["label"],
@@ -347,15 +415,19 @@ def _stage(name, previous, current, review):
                     "to": record["key"],
                 }
             )
-    # An approval names the content it was given for, so a different concern
-    # under the same reason needs its own approval.
+
+    def identified(item, base):
+        mark = digest(json.dumps([name, base, item], sort_keys=True))[:16]
+        return {"id": mark, "source": name, **item}
+
+    # An approval names the content it was given for. A change is also bound to
+    # the accepted state it departs from, so the same change at a later date
+    # needs a new approval. What a collector reports describes the source as
+    # it stands, so that approval lasts while the description stays the same.
+    base = previous.get("accepted_at")
     review = [
-        {
-            "id": digest(json.dumps([name, item], sort_keys=True))[:16],
-            "source": name,
-            **item,
-        }
-        for item in review
+        *(identified(item, None) for item in review),
+        *(identified(item, base) for item in changes),
     ]
     return _Staged(added, corrected, unchanged, removed, frozen, review)
 
@@ -454,10 +526,11 @@ def _changes(staged):
 
 
 def _instant(text):
-    moment = datetime.fromisoformat(text)
+    # Python 3.10 does not read the Z that later versions accept.
+    moment = datetime.fromisoformat(re.sub(r"[Zz]\Z", "+00:00", text))
     if moment.tzinfo is None:
         raise ValueError("Give the time with a UTC offset")
-    return moment
+    return moment.astimezone(timezone.utc)
 
 
 def run(
@@ -478,49 +551,78 @@ def run(
 
     # Parameters
     - `accepted`: the last accepted snapshot, or `None` for the first run.
-    - `sources`: source names, or a mapping from each name to keyword
-      arguments for its collector, such as `{"artificial_analysis": {"api_key": key}}`.
-    - `approved`: the `id` of each review item a maintainer has accepted.
-    - `now`: the time of this run as ISO 8601 text with a UTC offset.
-    - `stale_after`: how long a source may go unconfirmed before it is flagged.
+    - `sources`: one source name, several names, or a mapping from each name
+      to keyword arguments for its collector, such as
+      `{"artificial_analysis": {"api_key": key}}`.
+    - `approved`: the `id` of each review item a maintainer accepts. The
+      snapshot keeps an approval while its item is still raised.
+    - `now`: the time of this run as ISO 8601 text with a UTC offset. It is
+      stored in UTC and may not precede the accepted snapshot.
+    - `stale_after`: a `timedelta`, how long a source may go unconfirmed
+      before it is flagged.
     - `recheck_after`: seconds to wait before the second read that confirms changes.
-    - `replay`: saved captures, each with `url` and `text`, to use in place of
-      the network.
+    - `replay`: saved captures, each with `url` and either `text` or `error`,
+      to use in place of the network.
 
     # Returns
     - A JSON-compatible dictionary. `snapshot` is the next accepted state.
       A source that fails, awaits review, or cannot be confirmed keeps its
       last accepted data and date. `report` lists additions, corrections,
-      removals, review items, and failures by source, and `alerts` names every
-      source that needs a maintainer. `bodies` maps each SHA-256 to the text
-      that was fetched.
+      removals, review items, approvals, and failures by source, and `alerts`
+      names every source that needs a maintainer. `bodies` maps each SHA-256
+      to the text that was fetched.
+
+    # Raises
+    - `ValueError` or `TypeError` for a request that cannot succeed. Nothing
+      has been read by then.
     """
     if accepted is not None:
         _validate(accepted, ValueError)
-    now = utc_now() if now is None else now
-    moment = _instant(now)
+    moment = _instant(utc_now() if now is None else now)
+    now = moment.isoformat()
+    if isinstance(sources, str):
+        sources = (sources,)
     chosen = dict(sources) if isinstance(sources, dict) else dict.fromkeys(sources)
+    chosen = {name: options or {} for name, options in chosen.items()}
     unknown = sorted(set(chosen) - set(_SOURCES))
     if unknown:
         raise ValueError(f"Unknown sources {unknown}")
+    for name, options in chosen.items():
+        try:
+            inspect.signature(_SOURCES[name].collect).bind(**options)
+        except TypeError:
+            # The options may hold a key, so they are not echoed.
+            raise ValueError(
+                f"The options for {name} do not fit its collector"
+            ) from None
+        if _SOURCES[name].check is not None:
+            _SOURCES[name].check(**options)
+    if not isinstance(stale_after, timedelta):
+        raise TypeError("Give stale_after as a timedelta")
     approved = {approved} if isinstance(approved, str) else set(approved)
     saved = None if replay is None else saved_responses(replay)
     data = dict(accepted["data"]) if accepted else {}
     health = {}
     if accepted:
         health = {name: dict(state) for name, state in accepted["health"].items()}
-    outcomes, bodies, pending = {}, {}, []
+        if any(_instant(state["checked_at"]) > moment for state in health.values()):
+            raise ValueError("The run is dated before the accepted snapshot")
+    outcomes, bodies, pending, granted = {}, {}, [], []
     for name, options in chosen.items():
-        options = options or {}
-        log, confirmed = [], 0
+        state = health.get(name, {})
+        log, confirmed, allowed = [], 0, None
         outcome = {kind: [] for kind in _CHANGES}
-        outcome.update(unchanged=0, review=[], error=None)
+        outcome.update(unchanged=0, review=[], approved=[], error=None)
         try:
             current, meta, review = _collect(name, options, saved, log)
             confirmed = len(log)
             staged = _stage(name, data.get(name), current, review)
             outcome.update(_changes(staged))
-            outcome["review"] = [r for r in staged.review if r["id"] not in approved]
+            # An approval stays in force while the same item is raised.
+            raised = {item["id"] for item in staged.review}
+            allowed = sorted((approved | set(state.get("approved", ()))) & raised)
+            outcome["approved"] = allowed
+            outcome["review"] = [r for r in staged.review if r["id"] not in allowed]
             if outcome["review"]:
                 status = "held"
             elif any(outcome[kind] for kind in _CHANGES):
@@ -535,7 +637,6 @@ def run(
             status = "failed"
             outcome.update({kind: [] for kind in _CHANGES}, error=str(error))
         current_state = status in ("current", "updated")
-        state = health.get(name, {})
         health[name] = {
             "status": "current" if current_state else status,
             "checked_at": now,
@@ -546,6 +647,7 @@ def run(
             "failures": 0 if current_state else state.get("failures", 0) + 1,
             "error": outcome["error"],
             "review": [item["id"] for item in outcome["review"]],
+            "approved": state.get("approved", []) if allowed is None else allowed,
             "captures": (
                 [_receipt(capture) for capture in log[:confirmed]]
                 if current_state
@@ -553,12 +655,15 @@ def run(
             ),
         }
         pending += outcome["review"]
+        granted += outcome["approved"]
         outcomes[name] = {
             "status": status,
             **outcome,
             "captures": [_receipt(capture) for capture in log],
         }
-        bodies.update((capture["sha256"], capture["text"]) for capture in log)
+        bodies.update(
+            (capture["sha256"], capture["text"]) for capture in log if "text" in capture
+        )
     alerts = []
     for name, state in health.items():
         confirmed_at = state["confirmed_at"]
@@ -583,12 +688,14 @@ def run(
                     },
                 }
             )
-    snapshot = {
-        "format": _FORMAT,
-        "revision": _revision(data),
-        "data": data,
-        "health": health,
-    }
+    snapshot = _sealed(
+        {
+            "format": _FORMAT,
+            "revision": _revision(data),
+            "data": data,
+            "health": health,
+        }
+    )
     before = accepted["revision"] if accepted else None
     report = {
         "checked_at": now,
@@ -597,70 +704,81 @@ def run(
         "changed": snapshot["revision"] != before,
         "sources": outcomes,
         "review": pending,
+        "approved": granted,
         "alerts": alerts,
     }
     return {"snapshot": snapshot, "report": report, "bodies": bodies}
 
 
 def _receipt(capture):
-    return {name: capture[name] for name in ("url", "retrieved_at", "sha256", "bytes")}
+    """Describe one read without its text: a page by its hash, a failure by its error."""
+    return {name: value for name, value in capture.items() if name != "text"}
 
 
 def publication(snapshot):
     """
     Return the copy of a snapshot that may be published at a URL.
 
-    Sources whose terms bar redistribution are left out and named in
-    `withheld` with the reason. The revision covers the data that remains.
+    Sources whose terms bar redistribution are left out, with their data
+    and their state, and named in `withheld` with the reason. The revision
+    covers the data that remains, and the checksum covers this copy.
     """
+    # A source that has failed so far has a state and no data yet.
     withheld = {
         name: _SOURCES[name].terms if name in _SOURCES else "Unknown source."
-        for name in snapshot["data"]
+        for name in sorted({*snapshot["data"], *snapshot["health"]})
         if name not in _SOURCES or _SOURCES[name].terms
     }
     data = {k: v for k, v in snapshot["data"].items() if k not in withheld}
     health = {k: v for k, v in snapshot["health"].items() if k not in withheld}
-    return {
-        "format": _FORMAT,
-        "revision": _revision(data),
-        "data": data,
-        "health": health,
-        "withheld": withheld,
-    }
+    return _sealed(
+        {
+            "format": _FORMAT,
+            "revision": _revision(data),
+            "data": data,
+            "health": health,
+            "withheld": withheld,
+        }
+    )
 
 
-def _received(url, revision):
+def _received(url, expected):
     try:
         snapshot = json.loads(read(url))
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         raise CollectionError("The published snapshot is not valid JSON") from None
     _validate(snapshot, CollectionError)
-    if revision is not None and snapshot["revision"] != revision:
-        raise CollectionError(
-            f"Expected revision {revision} and received {snapshot['revision']}"
-        )
+    for name, value in expected.items():
+        if value is not None and snapshot[name] != value:
+            raise CollectionError(
+                f"Expected {name} {value} and received {snapshot[name]}"
+            )
     return snapshot
 
 
-def published(url=PUBLISHED_URL, *, revision=None, wait=0):
+def published(url=PUBLISHED_URL, *, revision=None, checksum=None, wait=0):
     """
-    Read a published snapshot and check that it is the revision you expect.
+    Read a published snapshot and check that it is the copy you expect.
+
+    Every read checks that the data matches the `revision` the snapshot states
+    and that the whole snapshot matches its `checksum`.
 
     # Parameters
     - `url`: where the snapshot is published.
-    - `revision`: the expected revision. Omit it to check only that the data
-      matches the revision the snapshot states.
+    - `revision`: the data you expect. It stays the same while no record changes.
+    - `checksum`: the exact copy you expect, with the state of each source.
     - `wait`: seconds to keep re-reading while a cache still serves an
       earlier copy.
 
     # Raises
     - `CollectionError` if the snapshot is unavailable, altered, or a
-      different revision once the wait is over.
+      different copy once the wait is over.
     """
+    expected = {"revision": revision, "checksum": checksum}
     deadline = time.monotonic() + wait
     while True:
         try:
-            return _received(url, revision)
+            return _received(url, expected)
         except CollectionError:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -674,20 +792,30 @@ def save(result, directory):
 
     `snapshot.json` is the last accepted state for `load`. `publication.json`
     is the copy for a public URL. `evidence/` holds each fetched body under
-    its SHA-256.
+    its SHA-256. Each file is replaced in one step and the snapshot goes
+    last, so a write that fails leaves the earlier snapshot whole.
     """
     root = Path(directory)
     (root / "evidence").mkdir(parents=True, exist_ok=True)
     documents = {
-        "snapshot.json": result["snapshot"],
-        "publication.json": publication(result["snapshot"]),
         "report.json": result["report"],
+        "publication.json": publication(result["snapshot"]),
+        "snapshot.json": result["snapshot"],
+    }
+    files = {
+        root / "evidence" / sha256: text.encode("utf-8")
+        for sha256, text in result["bodies"].items()
     }
     for name, document in documents.items():
         text = json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False)
-        (root / name).write_text(text + "\n", encoding="utf-8")
-    for sha256, text in result["bodies"].items():
-        (root / "evidence" / sha256).write_bytes(text.encode("utf-8"))
+        files[root / name] = (text + "\n").encode("utf-8")
+    for path, content in files.items():
+        partial_file = path.with_name(path.name + ".partial")
+        try:
+            partial_file.write_bytes(content)
+            os.replace(partial_file, path)
+        finally:
+            partial_file.unlink(missing_ok=True)
 
 
 def load(directory):
@@ -704,16 +832,16 @@ def captured(directory):
     """Return a stored run's fetched pages in order, ready to pass as `replay`."""
     root = Path(directory)
     report = json.loads((root / "report.json").read_text(encoding="utf-8"))
-    return [
-        {
-            **receipt,
-            "text": (root / "evidence" / receipt["sha256"])
-            .read_bytes()
-            .decode("utf-8"),
-        }
-        for outcome in report["sources"].values()
-        for receipt in outcome["captures"]
-    ]
+    found = []
+    for outcome in report["sources"].values():
+        for receipt in outcome["captures"]:
+            capture = dict(receipt)
+            if "sha256" in receipt:
+                page = (root / "evidence" / receipt["sha256"]).read_bytes()
+                capture["text"] = page.decode("utf-8")
+            # A read that failed is kept, so the replay fails there too.
+            found.append(capture)
+    return found
 
 
 def reports(snapshot):
@@ -770,12 +898,29 @@ def evaluations(snapshot):
     return tuple(found)
 
 
+def _code(text):
+    """Quote text that a source controls as a Markdown code span, whatever it holds."""
+    text = " ".join(str(text).split()) or " "
+    fence = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
 def _named(key):
-    return " · ".join(key[1:])
+    return _code(" · ".join(map(str, key[1:])))
+
+
+def _shown(value):
+    return _code(json.dumps(value, ensure_ascii=False, sort_keys=True))
 
 
 def summary(report):
-    """Describe a run in Markdown, by source, for a job summary or an alert."""
+    """
+    Describe a run in Markdown, by source, for a job summary or an alert.
+
+    Names and values that come from a source are quoted as code, so a page
+    cannot add links, images, or markup to the summary.
+    """
     revision = f"`{report['revision'][:12]}`"
     if report["changed"] and report["previous_revision"]:
         revision += f", replacing `{report['previous_revision'][:12]}`"
@@ -789,7 +934,7 @@ def summary(report):
         "| Source | Status | Added | Corrected | Removed | Unchanged |",
         "| --- | --- | ---: | ---: | ---: | ---: |",
     ]
-    details = []
+    details, proposed = [], []
     for name, outcome in report["sources"].items():
         counts = (
             len(outcome["added"]),
@@ -797,21 +942,25 @@ def summary(report):
             len(outcome["removed"]) + len(outcome["frozen"]),
             outcome["unchanged"],
         )
-        lines.append(
-            f"| {name} | {outcome['status']} | " + " | ".join(map(str, counts)) + " |"
-        )
+        # A held source has accepted nothing, so its rows are only proposed.
+        held = outcome["status"] == "held"
+        status = "held, counts proposed" if held else outcome["status"]
+        lines.append(f"| {name} | {status} | " + " | ".join(map(str, counts)) + " |")
         if outcome["error"]:
-            details.append(f"- {name} failed: {outcome['error']}")
-        details += [f"- {name} added {_named(row['key'])}" for row in outcome["added"]]
+            details.append(f"- {name} failed: {_code(outcome['error'])}")
+        said, rows = (_PROPOSED, proposed) if held else (_ACCEPTED, details)
+        rows += [
+            f"- {name} {said['added']} {_named(row['key'])}" for row in outcome["added"]
+        ]
         for row in outcome["corrected"]:
             changes = ", ".join(
-                f"{field} {old!r} → {new!r}"
+                f"{field} {_shown(old)} → {_shown(new)}"
                 for field, (old, new) in row["changed"].items()
             )
-            details.append(f"- {name} corrected {_named(row['key'])}: {changes}")
+            rows.append(f"- {name} {said['corrected']} {_named(row['key'])}: {changes}")
         for kind in ("removed", "frozen"):
-            details += [
-                f"- {name} {kind} {_named(row['key'])}" for row in outcome[kind]
+            rows += [
+                f"- {name} {said[kind]} {_named(row['key'])}" for row in outcome[kind]
             ]
     if details:
         lines += ["", "### Changes and failures", "", *details]
@@ -822,9 +971,25 @@ def summary(report):
                 k: v for k, v in item.items() if k not in ("id", "source", "reason")
             }
             lines.append(
-                f"- `{item['id']}` {item['source']}: {item['reason']} "
-                f"{json.dumps(rest, ensure_ascii=False, sort_keys=True)}"
+                f"- `{item['id']}` {item['source']}: {item['reason']} {_shown(rest)}"
             )
+        if proposed:
+            lines += [
+                "",
+                (
+                    "After every item of a source is approved, its next run "
+                    "accepts what the source states then. This run found:"
+                ),
+                "",
+                *proposed,
+            ]
+    if report["approved"]:
+        lines += ["", "### Approvals in force", ""]
+        lines += [
+            f"- {name}: " + ", ".join(f"`{mark}`" for mark in outcome["approved"])
+            for name, outcome in report["sources"].items()
+            if outcome["approved"]
+        ]
     if report["alerts"]:
         lines += ["", "### Needs a maintainer", ""]
         for alert in report["alerts"]:
