@@ -1,5 +1,5 @@
 {
-  "checksum": "0b8d892b6f2cab6e8f992e503336c5e63d37e3a0055c3cbbf152f3fa7843aecd",
+  "checksum": "7dc1510b3829e01c4922aa9a5551ea87addaa43f51d3bff6079aae3212b673d0",
   "data": {
     "coreweave": {
       "accepted_at": "2026-12-23T17:11:00.263191+00:00",
@@ -238,7 +238,7 @@
       "withdrawn": []
     },
     "fireworks": {
-      "accepted_at": "2026-12-23T17:11:00.263191+00:00",
+      "accepted_at": "2026-12-23T22:34:58.766005+00:00",
       "editions": [],
       "frozen": [],
       "records": [
@@ -1792,6 +1792,84 @@
           "evidence": [
             {
               "location": {
+                "line": 37
+              },
+              "quote": "| DeepSeek V4.1 Flash 1214 | `accounts/fireworks/models/deepseek-v4p1-flash-1214` | 64 | 3 |",
+              "retrieved_at": "2026-12-23T22:34:59.252729+00:00",
+              "sha256": "75b02298314b9ffce6b5d05ee3604620d2ee7aa1f8a199d2118a502a693f7581",
+              "url": "https://docs.fireworks.ai/serverless/specialized-model-inference/overview.md"
+            },
+            {
+              "location": {
+                "line": 32
+              },
+              "quote": "| DeepSeek V4.1 Flash 1214 | `accounts/fireworks/models/deepseek-v4p1-flash-1214` | Yes (524,288 tokens) | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T22:34:59.829956+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "review",
+            "Fireworks",
+            "serverless",
+            "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+            "targets_unconfirmed"
+          ],
+          "kind": "review",
+          "observed_at": "2026-12-23T22:34:58.766005+00:00",
+          "value": {
+            "base_id": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+            "deployment": "serverless",
+            "reason": "targets_unconfirmed"
+          },
+          "verified_fields": []
+        },
+        {
+          "basis": "documented",
+          "evidence": [
+            {
+              "location": {
+                "line": 39
+              },
+              "quote": "| Inkling 2 Small | `accounts/fireworks/models/inkling-2-small` | 64 | 3 |",
+              "retrieved_at": "2026-12-23T22:34:59.252729+00:00",
+              "sha256": "75b02298314b9ffce6b5d05ee3604620d2ee7aa1f8a199d2118a502a693f7581",
+              "url": "https://docs.fireworks.ai/serverless/specialized-model-inference/overview.md"
+            },
+            {
+              "location": {
+                "line": 39
+              },
+              "quote": "| Inkling 2 Small | `accounts/fireworks/models/inkling-2-small` | Yes (262,144 tokens) | LoRA, full-parameter | LoRA, full-parameter |",
+              "retrieved_at": "2026-12-23T22:34:59.829956+00:00",
+              "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "review",
+            "Fireworks",
+            "serverless",
+            "accounts/fireworks/models/inkling-2-small",
+            "targets_unconfirmed"
+          ],
+          "kind": "review",
+          "observed_at": "2026-12-23T22:34:58.766005+00:00",
+          "value": {
+            "base_id": "accounts/fireworks/models/inkling-2-small",
+            "deployment": "serverless",
+            "reason": "targets_unconfirmed"
+          },
+          "verified_fields": []
+        },
+        {
+          "basis": "documented",
+          "evidence": [
+            {
+              "location": {
                 "line": 40
               },
               "quote": "| Qwen 3.8 27B | `accounts/fireworks/models/qwen3p8-27b` | 64 | 3 |",
@@ -1844,17 +1922,24 @@
       "captures": [
         {
           "bytes": 11596,
-          "retrieved_at": "2026-12-23T18:24:27.989804+00:00",
+          "retrieved_at": "2026-12-23T22:34:59.078551+00:00",
           "sha256": "90b253a801755a04ce3b8efd70a9426aa9122ad3d9ad94162e99b5740ba54caf",
           "url": "https://docs.coreweave.com/products/inference/serverless/lora.md"
         }
       ],
-      "checked_at": "2026-12-23T18:24:27.462145+00:00",
-      "confirmed_at": "2026-12-23T18:24:27.462145+00:00",
+      "checked_at": "2026-12-23T22:34:58.766005+00:00",
+      "confirmed_at": "2026-12-23T22:34:58.766005+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
       "review": [],
+      "runs": [
+        {
+          "at": "2026-12-23T22:34:58.766005+00:00",
+          "status": "current",
+          "unconfirmed_since": "2026-12-23T18:24:27.462145+00:00"
+        }
+      ],
       "stale": false,
       "status": "current"
     },
@@ -1862,46 +1947,53 @@
       "approved": [],
       "captures": [
         {
-          "bytes": 23784,
-          "retrieved_at": "2026-12-23T18:24:28.153630+00:00",
-          "sha256": "a77e8cffa3f1ccca7a364eba99bbf9c38bed0a972e24c4fb179c9d018f32452f",
+          "bytes": 24292,
+          "retrieved_at": "2026-12-23T22:34:59.252729+00:00",
+          "sha256": "75b02298314b9ffce6b5d05ee3604620d2ee7aa1f8a199d2118a502a693f7581",
           "url": "https://docs.fireworks.ai/serverless/specialized-model-inference/overview.md"
         },
         {
           "bytes": 11875,
-          "retrieved_at": "2026-12-23T18:24:28.290906+00:00",
+          "retrieved_at": "2026-12-23T22:34:59.412680+00:00",
           "sha256": "2d4ca70098dcf19fd12b8b6971db19314f19fc9c0b30fbc95e26952f3c37d6f9",
           "url": "https://docs.fireworks.ai/models/serving-compatibility.md"
         },
         {
           "bytes": 22506,
-          "retrieved_at": "2026-12-23T18:24:28.397749+00:00",
+          "retrieved_at": "2026-12-23T22:34:59.526239+00:00",
           "sha256": "6e9a831b028068608bd01ce288ca89b83c5ed002ba0c1bf4e510ab8ce654a093",
           "url": "https://docs.fireworks.ai/models/uploading-custom-models.md"
         },
         {
           "bytes": 21685,
-          "retrieved_at": "2026-12-23T18:24:28.519435+00:00",
+          "retrieved_at": "2026-12-23T22:34:59.668796+00:00",
           "sha256": "8bfc925cd4a89ff0ffa4a8136690a98244c8c57b868b2d6cb696c88b2f38d1c3",
           "url": "https://docs.fireworks.ai/fine-tuning/deploying-loras.md"
         },
         {
           "bytes": 6796,
-          "retrieved_at": "2026-12-23T18:24:28.628028+00:00",
+          "retrieved_at": "2026-12-23T22:34:59.829956+00:00",
           "sha256": "36eb61846c6fc492ba99bc659a183bbc91fa62226a4963f61184851a3627eb92",
           "url": "https://docs.fireworks.ai/fine-tuning/models.md"
         }
       ],
-      "checked_at": "2026-12-23T18:24:27.462145+00:00",
-      "confirmed_at": "2026-12-23T18:24:27.462145+00:00",
+      "checked_at": "2026-12-23T22:34:58.766005+00:00",
+      "confirmed_at": "2026-12-23T22:34:58.766005+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
       "review": [],
+      "runs": [
+        {
+          "at": "2026-12-23T22:34:58.766005+00:00",
+          "status": "updated",
+          "unconfirmed_since": "2026-12-23T18:24:27.462145+00:00"
+        }
+      ],
       "stale": false,
       "status": "current"
     }
   },
-  "revision": "4f07254c7d262fcde3d2956d5a4fa416659e3d8c90a611f183be5c61236f01af",
+  "revision": "417022efde34f3ddeacf6e7c886283acb25e9e374a361e7265b5516c6c1d91d4",
   "withheld": {}
 }
