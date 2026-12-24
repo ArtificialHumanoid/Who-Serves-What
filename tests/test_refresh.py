@@ -9,6 +9,7 @@ import unittest
 from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from importlib import import_module
 from pathlib import Path
 from types import MappingProxyType
@@ -338,6 +339,26 @@ class HostRefreshTests(unittest.TestCase):
                 self.assertEqual(len(report["sources"]["coreweave"]["captures"]), 1)
                 self.assertIn("(unchanged)", refresh.summary(report))
         self.assertEqual(accepted, before)
+
+    def test_another_basis_for_an_unchanged_offer_is_stored(self):
+        accepted = self.first()
+        source = refresh._SOURCES["fireworks"]
+        documented = partial(source.records, inferred=())
+        with patch.dict(
+            refresh._SOURCES, fireworks=source._replace(records=documented)
+        ):
+            result = self.run_hosts(accepted, day=1)
+            again = self.run_hosts(result["snapshot"], day=2)
+        self.assertEqual(
+            statuses(result), {"coreweave": "current", "fireworks": "updated"}
+        )
+        old, new = (
+            snapshot["data"]["fireworks"]["records"]
+            for snapshot in (accepted, result["snapshot"])
+        )
+        self.assertNotEqual(old, new)
+        self.assertEqual(new, [{**record, "basis": "documented"} for record in old])
+        self.assertFalse(again["report"]["changed"])
 
     def test_a_corrected_limit_links_the_evidence_for_both_revisions(self):
         accepted = self.first()

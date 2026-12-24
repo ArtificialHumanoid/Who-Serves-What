@@ -651,9 +651,9 @@ def _stage(name, previous, read):
     return _Staged(added, corrected, unchanged, removed, frozen, review)
 
 
-def _reworded(previous, meta):
+def _reworded(previous, staged, meta):
     """
-    Tell whether this package now describes an accepted edition in other words.
+    Tell whether this package now describes accepted data in other words.
 
     The address and the date of an edition belong to its accepted reading, so
     they do not count.
@@ -664,7 +664,7 @@ def _reworded(previous, meta):
         return {name: value for name, value in edition.items() if name not in dated}
 
     accepted = {tuple(e["key"]): described(e) for e in previous["editions"]}
-    return any(
+    return staged.unchanged != previous["records"] or any(
         accepted.get(tuple(edition["key"]), described(edition)) != described(edition)
         for edition in meta["editions"]
     )
@@ -896,7 +896,7 @@ def run(
             if outcome["review"]:
                 status = "held"
             elif any(outcome[kind] for kind in _CHANGES) or (
-                name in data and _reworded(data[name], first.meta)
+                name in data and _reworded(data[name], staged, first.meta)
             ):
                 if recheck_after and saved is None:
                     time.sleep(recheck_after)

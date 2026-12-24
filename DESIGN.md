@@ -651,8 +651,9 @@ Both hashes detect damage and stale copies. Neither is a signature.
 6. Accept the staged changes. A row that only the second read shows waits
    for the next run.
 
-If this package now describes an accepted comparison differently, the run stores
-the new description after a second read. It ends as `updated` and lists no row.
+If this package now describes accepted data differently, for example with
+another basis or settings, the run stores the new description after a second
+read. It ends as `updated` and lists no row.
 
 For an offer, step 2 shares with the collector only the splitting of a page
 into lines and the leaving out of code samples. It splits each quoted row into
@@ -968,8 +969,10 @@ The collector takes a number only from the exact place that the description
 names. The row has to occur once, with exactly the described models as its
 columns, and its cells have to line up with the headings. A cell may hold a
 score up to 100, a percent sign, and a cost, or a dash in place of the cost.
-Anything else, such as a footnote mark or a struck-out score, fails the source,
-because it can change what the number means.
+Anything else, such as a footnote mark, fails the source, because it can change
+what the number means. So does a score that is struck out by a tag in its cell,
+or by a style or class of its cell or row. A strike through the whole table goes
+unnoticed.
 The captured index has to equal the mean of its components within rounding.
 Every answer in XSTest’s files has to have a known type of prompt and one of the
 three labels that the paper defines, and the four files have to answer the same
@@ -987,18 +990,21 @@ the result:
    `approved`. Ship the reading only if every table is `current` or `updated`.
 3. Store the run with `refresh.save`, and replace
    `src/who_serves_what/published_tables.json` with its `snapshot.json`.
-4. Correct each changed number or date that the README, this document, or a test
-   repeats.
+4. Correct each changed number, date, or link to a commit that the README, this
+   document, or a test repeats.
 
 To add a benchmark, describe its row, which needs a score for every described
-model. For a new table, also write a page in
-`tests/test_published_tables.py`. If its numbers may not be republished, give it
-`terms`, which keep it out of the published copy. Until a run has accepted it,
-the package leaves it out of the bundled comparisons, and a test fails.
+model, and extend the tests that list the bundled comparisons. For a new table,
+also write a page in `tests/test_published_tables.py`. If its numbers may not go
+into the published copy, give it `terms`, which keep it out. They still ship
+with the package, so leave out a table that may not be republished at all. Until
+a run has accepted a new benchmark, the package leaves it out of the bundled
+comparisons, and a test fails.
 
 New words for what earns credit, the settings, or the population reach the
 bundled comparisons at once. Any other change to a described comparison or model
-has to ship with a new reading, and a test fails until it does.
+has to ship with a new reading, and a test fails until it does. The new address
+of a table that has moved and the new name of its row are such changes.
 
 OpenAI’s page differs a little on every load, so its recorded hash identifies
 the copy that the run read, and a later copy has another one.

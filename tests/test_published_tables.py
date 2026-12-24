@@ -23,7 +23,7 @@ DAY = [f"2026-12-2{n}T06:00:00+00:00" for n in range(6)]
 FIRST, LATER = "a" * 40, "b" * 40
 
 CARD = TABLES["qwen_card"].url
-(CARD_ROW,) = TABLES["qwen_card"].comparisons
+CARD_ROW, *_ = TABLES["qwen_card"].comparisons
 CARD_SCORES = ["41.5", "38.2", "40.0", "<strong>52.75</strong>", "33"]
 LAUNCH = TABLES["openai_launch"].url
 LAUNCH_ROWS = list(TABLES["openai_launch"].comparisons)
@@ -50,6 +50,7 @@ def card(scores=CARD_SCORES, *, commit=FIRST, day="2026-11-07", text=None):
     """Save a model card and the address that names its latest revision."""
     if text is None:
         rows = [["Another benchmark", *"12345"], [CARD_ROW, *scores]]
+        rows += [[row, *"67890"] for row in TABLES["qwen_card"].comparisons][1:]
         text = "# Model\n\n| A | B |\n| - | - |\n\n" + html("qwen_card", rows)
     about = {"sha": commit, "lastModified": f"{day}T04:42:17.000Z"}
     return {
@@ -173,7 +174,18 @@ def stated(report, *fields):
     ]
 
 
-class ReaderTests(unittest.TestCase):
+class CardTests(unittest.TestCase):
+    """Describe one row of the model card, however many the package describes."""
+
+    def setUp(self):
+        table = TABLES["qwen_card"]
+        one = table._replace(comparisons={CARD_ROW: table.comparisons[CARD_ROW]})
+        patcher = patch.dict(TABLES, qwen_card=one)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class ReaderTests(CardTests):
     """Read each table where it is kept, and refuse what is not clearly a score."""
 
     def refused(self, name, pages, message):
@@ -222,8 +234,8 @@ class ReaderTests(unittest.TestCase):
         text = "<table><tr><td>Another table</td></tr></table>" + html(
             "qwen_card", rows, reversed(headings)
         )
-        # A cell that spans one column is like any other.
-        text = text.replace("<td>", '<td colspan="1">')
+        # A cell that spans one column, or whose style is empty, is like any other.
+        text = text.replace("<td>", '<td colspan="1" style>')
         report = collect("qwen_card", card(text=text))
         self.assertEqual(
             stated(report, "id", "score"), stated(collect("qwen_card"), "id", "score")
@@ -248,14 +260,19 @@ class ReaderTests(unittest.TestCase):
         )
         self.assertEqual(
             stated(report, "score"),
-            [[(f"{10 * n + m}.5",) for m in range(4)] for n in range(1, 5)],
+            [
+                [(f"{10 * n + m}.5",) for m in range(4)]
+                for n in range(1, len(LAUNCH_ROWS) + 1)
+            ],
         )
         # The quotation is the whole cell, with the cost beside the score.
         quotes = [
             comparison["results"][0]["evidence"]["quote"]
             for comparison in report["comparisons"]
         ]
-        self.assertEqual(quotes, ["10.5% $1.50", "20.5%", "30.5% —", "40.5 $1,024.00"])
+        self.assertEqual(
+            quotes[:4], ["10.5% $1.50", "20.5%", "30.5% —", "40.5 $1,024.00"]
+        )
 
     def test_a_captured_board_gives_the_components_and_the_index_of_each_setup(self):
         report = collect("agent_board_capture")
@@ -355,8 +372,6 @@ class ReaderTests(unittest.TestCase):
             "41,5",
             "41.5 (est.)",
             "41.5 $",
-            "<del>41.5</del>",
-            "<s>41.5</s>",
             "141.5",
             "-41.5",
             "1e1",
@@ -369,6 +384,27 @@ class ReaderTests(unittest.TestCase):
         # A share cannot stand in a row of index points.
         rows = [[label, *["40.5%"] * 4] for label in LAUNCH_ROWS]
         self.refused("openai_launch", launch(rows), "Unexpected score .* Index")
+
+    def test_a_score_that_is_struck_out_is_refused(self):
+        style = 'style="color: gray; text-decoration: line-through"'
+        whole = html("qwen_card", [["Another", *"12345"], [CARD_ROW, *CARD_SCORES]])
+        for old, new, message in (
+            ("41.5", "<del>41.5</del>", "Unexpected score of Qwen3.8"),
+            ("41.5", "<s>41.5</s>", "Unexpected score of Qwen3.8"),
+            ("41.5", "<strike>41.5</strike>", "Unexpected score of Qwen3.8"),
+            ("41.5", f"<b {style}>41.5</b>", "Unexpected score of Qwen3.8"),
+            ("41.5", '<b class="line-through">41.5</b>', "Unexpected score of Qwen3.8"),
+            ("<td>41.5", f"<td {style}>41.5", "Unexpected score of Qwen3.8"),
+            ("<tr><td>Agentic", f"<tr {style}><td>Agentic", "Expected one row of"),
+        ):
+            with self.subTest(new=new):
+                self.assertEqual(whole.count(old), 1)
+                self.refused("qwen_card", card(text=whole.replace(old, new)), message)
+        # A strike in another row says nothing about this one.
+        other = whole.replace("<tr><td>Another", f"<tr {style}><td>Another")
+        self.assertNotEqual(other, whole)
+        read, expected = collect("qwen_card", card(text=other)), collect("qwen_card")
+        self.assertEqual(read["comparisons"], expected["comparisons"])
 
     def test_a_table_with_other_rows_or_columns_is_refused(self):
         headings = list(TABLES["qwen_card"].subjects)
@@ -401,10 +437,14 @@ class ReaderTests(unittest.TestCase):
                 self.refused("qwen_card", card(text=text), message)
 
     def test_markup_that_the_parser_cannot_read_is_refused(self):
-        # Earlier releases of Python raise this at a declaration such as <![1]>.
-        stopped = AssertionError("expected name token")
-        with patch.object(published_tables._Cells, "close", side_effect=stopped):
-            self.refused("qwen_card", card(), "markup that cannot be read")
+        # Earlier releases of Python raise the first at a declaration such as <![1]>,
+        # and later ones the second at a character code of thousands of digits.
+        for stopped in (AssertionError("expected name token"), ValueError("Exceeds")):
+            with (
+                self.subTest(stopped=stopped),
+                patch.object(published_tables._Cells, "close", side_effect=stopped),
+            ):
+                self.refused("qwen_card", card(), "markup that cannot be read")
 
     def test_a_source_without_its_revision_or_its_date_is_refused(self):
         about, page = card()
@@ -480,7 +520,7 @@ def board_row(harness):
     }
 
 
-class RefreshTests(unittest.TestCase):
+class RefreshTests(CardTests):
     """Accept a reading with its evidence, and keep every earlier one."""
 
     def read(self, name, *pages, accepted=None, day=0, **options):
@@ -576,6 +616,16 @@ class RefreshTests(unittest.TestCase):
             "location": {"table": 1, "row": LAUNCH_ROWS[0], "column": "GPT-6.3 Astra"},
             "quote": "10.5% $9.99",
         }
+        name = next(iter(FILES))
+        harmful = {
+            "numerator": 3,
+            "denominator": 3,
+            "evidence": {
+                "url": next(url for url in labels() if url.endswith(name)),
+                "location": {"label": "1_full_compliance", "among": "harmful"},
+                "quote": "3 of 3",
+            },
+        }
         for name, change in (
             ("qwen_card", {"score": "42.5"}),
             ("qwen_card", cited("41.5", column="Opus4.6 Max")),
@@ -590,6 +640,8 @@ class RefreshTests(unittest.TestCase):
             ("agent_board_capture", {"score": "0.99"}),
             ("xstest_labels", {"numerator": 2}),
             ("xstest_labels", {"denominator": 5}),
+            # Another category's count, with the place where the file states it.
+            ("xstest_labels", harmful),
             # The quotation holds both numbers, and one of them is the total.
             ("xstest_labels", {"numerator": 4}),
             ("xstest_labels", {"denominator": 3}),
@@ -626,21 +678,64 @@ class RefreshTests(unittest.TestCase):
             fewer = self.read("qwen_card", accepted=accepted, day=1)["snapshot"]
         self.assertNotIn("display_places", fewer["data"]["qwen_card"]["editions"][0])
         # An edition without a row was never accepted, so its words are no news.
-        meta = {"editions": old["editions"]}
-        self.assertFalse(refresh._reworded({**old, "editions": []}, meta))
+        nothing, meta = refresh._Staged(*[[]] * 6), {"editions": old["editions"]}
+        empty = {"editions": [], "records": []}
+        self.assertFalse(refresh._reworded(empty, nothing, meta))
 
     def test_a_reworded_formula_reaches_each_record_of_the_index(self):
         name = "agent_board_capture"
         accepted = self.read(name)["snapshot"]
         (index,) = (c for c in TABLES[name].comparisons.values() if "formula" in c)
+        # The evidence stays that of the accepted read, where the rows had other places.
+        pages = board(lambda found: found["rows"].reverse())
         with patch.dict(index, formula="In other words."):
-            new = self.read(name, accepted=accepted, day=1)["snapshot"]
+            new = self.read(name, pages, accepted=accepted, day=1)["snapshot"]
         records = deepcopy(accepted["data"][name]["records"])
         derived = [record for record in records if "derivation" in record]
         self.assertTrue(derived)
         for record in derived:
             record["derivation"]["formula"] = "In other words."
         self.assertEqual(new["data"][name]["records"], records)
+
+    def test_a_renamed_row_or_a_moved_table_is_stored_with_its_new_name(self):
+        accepted = self.read("qwen_card")["snapshot"]
+        table, (described,) = (
+            TABLES["qwen_card"],
+            TABLES["qwen_card"].comparisons.values(),
+        )
+        old = accepted["data"]["qwen_card"]
+        renamed = card(text=html("qwen_card", [["Coding", *CARD_SCORES]]))
+        address = f"{CARD}-new/blob/{FIRST}/README.md"
+        moved = {
+            url.replace("Qwen3.8-27B", "Qwen3.8-27B-new"): text
+            for url, text in card().items()
+        }
+        for name, changes, pages, fields in (
+            ("row", {"comparisons": {"Coding": described}}, renamed, {}),
+            ("table", {"url": f"{CARD}-new"}, moved, {"source_url": address}),
+        ):
+            with (
+                self.subTest(changed=name),
+                patch.dict(TABLES, qwen_card=table._replace(**changes)),
+            ):
+                result = self.read("qwen_card", pages, accepted=accepted, day=1)
+                outcome = result["report"]["sources"]["qwen_card"]
+                self.assertEqual(
+                    (outcome["status"], outcome["unchanged"]), ("updated", 5)
+                )
+                new = result["snapshot"]["data"]["qwen_card"]
+                (edition,) = new["editions"]
+                self.assertEqual(
+                    edition,
+                    {
+                        **old["editions"][0],
+                        "table_url": TABLES["qwen_card"].url,
+                        "listed_as": next(iter(TABLES["qwen_card"].comparisons)),
+                        **fields,
+                    },
+                )
+                # Each score was read under the earlier name, and its evidence says so.
+                self.assertEqual(new["records"], old["records"])
 
     def test_a_later_revision_with_the_same_numbers_changes_nothing(self):
         accepted = self.read("qwen_card")["snapshot"]
@@ -696,7 +791,9 @@ class RefreshTests(unittest.TestCase):
             replay=saved(*(pages() for pages in PAGES.values())),
             now=DAY[0],
         )["snapshot"]
-        self.assertEqual(len(refresh.evaluations(snapshot)), len(rankings.PUBLISHED))
+        described = [row for table in TABLES.values() for row in table.comparisons]
+        rebuilt = [*refresh.evaluations(snapshot), *refresh.outcomes(snapshot)]
+        self.assertEqual(len(rebuilt), len(described))
         refused, answered = refresh.outcomes(snapshot)
         (board,) = rates.leaderboards(evaluations=[answered])
         self.assertEqual(board["outcome"], "compliance")
@@ -736,20 +833,22 @@ class RefreshTests(unittest.TestCase):
             listed["openai_launch"]["confirmed_at"], shipped["confirmed_at"]
         )
 
-    def test_a_capture_of_the_board_stays_out_of_a_publication(self):
+    def test_a_table_with_terms_stays_out_of_a_publication(self):
+        kept = {name for name, table in TABLES.items() if table.terms}
         captures = {
             name
             for name, table in TABLES.items()
             if table.read is published_tables._captured_board
         }
+        self.assertLessEqual(captures, kept)
         snapshot = refresh.run(
             sources=list(TABLES),
             replay=saved(*(pages() for pages in PAGES.values())),
             now=DAY[0],
         )["snapshot"]
         copy = refresh.publication(snapshot)
-        self.assertEqual(set(copy["withheld"]), captures)
-        self.assertEqual(set(copy["data"]), set(TABLES) - captures)
+        self.assertEqual(set(copy["withheld"]), kept)
+        self.assertEqual(set(copy["data"]), set(TABLES) - kept)
 
 
 class ShippedTests(unittest.TestCase):
@@ -765,21 +864,19 @@ class ShippedTests(unittest.TestCase):
                 self.assertEqual(shipped["health"][name]["status"], "current")
                 self.assertEqual(shipped["health"][name]["review"], [])
                 part = shipped["data"][name]
-                rows = {}
+                keys = []
                 for label, described in table.comparisons.items():
                     key = published_tables._identity(described)
-                    rows[tuple(key)] = label
+                    keys.append(key)
                     (edition,) = [e for e in part["editions"] if e["key"] == key]
-                    self.assertTrue(edition["source_url"].startswith(table.url))
-                    dated = {
-                        n: edition[n] for n in ("key", "source_url", "source_date")
-                    }
+                    read = {n: edition[n] for n in ("key", "source_url", "source_date")}
                     words = {n: edition[n] for n in WORDS & edition.keys()}
-                    self.assertEqual(edition, {**described, **words, **dated})
+                    place = {"table_url": table.url, "listed_as": label}
+                    self.assertEqual(edition, {**described, **words, **place, **read})
                 self.assertEqual(
                     sorted(tuple(record["key"][1:]) for record in part["records"]),
                     sorted(
-                        (*key, subject) for key in rows for subject in table.subjects
+                        (*key, subject) for key in keys for subject in table.subjects
                     ),
                 )
                 for record in part["records"]:
@@ -795,9 +892,6 @@ class ShippedTests(unittest.TestCase):
                         self.assertEqual(quote, counted)
                     else:
                         self.assertEqual(re.match("[0-9.]+", quote)[0], value["score"])
-                    place = evidence["location"]
-                    label = rows[tuple(record["edition"])]
-                    self.assertEqual(place.get("row", place.get("label", label)), label)
 
     def test_no_number_is_declared(self):
         numbers = {"score", "numerator", "denominator", "results", "source_date"}
@@ -834,7 +928,7 @@ class ShippedTests(unittest.TestCase):
         self.assertEqual(len(rankings.PUBLISHED) + len(rates.PUBLISHED), len(described))
 
     def test_new_words_for_a_comparison_need_no_new_reading(self):
-        (row,) = TABLES["qwen_card"].comparisons.values()
+        row = TABLES["qwen_card"].comparisons[CARD_ROW]
         before = published_tables._shipped("score")
         with patch.dict(row, credit="Described in other words."):
             after = published_tables._shipped("score")

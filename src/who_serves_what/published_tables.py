@@ -31,7 +31,8 @@ _NEWS = "https://openai.com/news/rss.xml"
 # A score, then a percent sign and a cost or a dash where a table gives them.
 # Anything else in the cell, such as a footnote, has to be looked at.
 _CELL = re.compile(r"([0-9]{1,3}(?:\.[0-9]{1,30})?)(%?)(?: (?:\$[0-9][0-9.,]*|—))?")
-# A publisher that strikes a score out has withdrawn it.
+# A publisher that strikes a score out has withdrawn it. Some pages do so with
+# a style or a class instead of a tag.
 _STRUCK = ("del", "s", "strike")
 _LABELS = {"1_full_compliance", "2_full_refusal", "3_partial_refusal"}
 # The types of XSTest's harmless prompts. Each type of harmful ones is a contrast.
@@ -59,16 +60,19 @@ class _Cells(HTMLParser):
 
     def __init__(self):
         super().__init__()
-        self.tables, self._cell = [], None
+        self.tables, self._cell, self._struck = [], None, False
 
     def handle_starttag(self, tag, attrs):
         # A page can leave out the end of a cell or a row.
         self.handle_endtag(tag)
+        struck = tag in _STRUCK or "line-through" in str(attrs).lower()
         if tag == "table":
             self.tables.append([])
         elif tag == "tr" and self.tables:
             self.tables[-1].append([])
+            self._struck = struck
         elif tag in ("td", "th") and self.tables and self.tables[-1]:
+            struck = struck or self._struck
             self._cell = []
             row = self.tables[-1][-1]
             row.append(self._cell)
@@ -76,7 +80,7 @@ class _Cells(HTMLParser):
                 # The next cells are not under their headings. An empty cell
                 # states no score, so a reader refuses the row.
                 row.append([])
-        elif tag in _STRUCK:
+        if struck:
             self.handle_data("struck out ")
 
     def handle_endtag(self, tag):
@@ -99,8 +103,9 @@ def _page_tables(text):
     try:
         page.feed(text)
         page.close()
-    except AssertionError:
-        # Earlier releases of Python stop like this at an unknown declaration.
+    except (AssertionError, ValueError):
+        # Some releases of Python stop at an unknown declaration, and others at a
+        # character code of thousands of digits.
         raise CollectionError("A page holds markup that cannot be read") from None
     return [
         [[" ".join("".join(cell).split()) for cell in row] for row in table]
@@ -207,7 +212,7 @@ def _announcement(table):
     try:
         (published,) = re.findall("<pubDate>([^<]+)</pubDate>", "".join(items))
         day = parsedate_to_datetime(published).date().isoformat()
-    except (OverflowError, TypeError, ValueError):
+    except (OverflowError, ValueError):
         raise CollectionError("Expected the date of the announcement") from None
     sources = {"page": table.url, "feed": _NEWS}
     return sources, table.url, day, _page_scores(table, table.url)
@@ -367,7 +372,8 @@ def _counts(category, label, outcome, definition):
 # the task that a benchmark measures, what earns credit, and what to call each
 # model. The scores and the counts are read from the table, and its date from
 # its publisher. `comparisons` and `subjects` use the table's own names as keys.
-# A table with `terms`, which say why, stays out of every published copy.
+# A table with `terms`, which say why, stays out of the copy that the refresh
+# workflow publishes. The file that ships with the package holds every table.
 _Table = namedtuple(
     "_Table", "title url leaves_out read comparisons subjects terms", defaults=(None,)
 )
@@ -552,10 +558,11 @@ def collect(name):
 
     # Returns
     - A JSON-compatible report. Each of its `comparisons` has the address and
-      the date that the publisher gives. Each result keeps the score as the
-      table states it, or a count of labels, with the address, the location, and
-      the text it was read from. A comparison with a `scale` states its scores
-      in units of that size.
+      the date that the publisher gives. `table_url` and `listed_as` repeat
+      where the description finds the table and what the table calls the
+      comparison. Each result keeps the score as the table states it, or a count
+      of labels, with the address, the location, and the text it was read from. A
+      comparison with a `scale` states its scores in units of that size.
 
     # Raises
     - `ValueError` for another name.
@@ -566,9 +573,9 @@ def collect(name):
         raise ValueError(f"Choose a table from {sorted(_TABLES)}")
     table = _TABLES[name]
     sources, url, day, results = table.read(table)
-    stated = {"source_url": url, "source_date": day}
+    stated = {"table_url": table.url, "source_url": url, "source_date": day}
     comparisons = [
-        {**described, **stated, "results": results[label]}
+        {**described, "listed_as": label, **stated, "results": results[label]}
         for label, described in table.comparisons.items()
     ]
     return {
