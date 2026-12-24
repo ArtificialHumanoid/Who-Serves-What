@@ -1,0 +1,2425 @@
+{
+  "checksum": "b9d896b2afc4633b57ef390e57d2a03f1a0dffc8ed57f93a5a38986bb49f71a6",
+  "data": {
+    "agent_board_capture": {
+      "accepted_at": "2026-12-24T02:31:47.924667+00:00",
+      "editions": [
+        {
+          "basis": "measured",
+          "benchmark": "SWE-Atlas-QnA-AA",
+          "credit": "Pass every rubric criterion and leave tracked files intact.",
+          "display_places": 2,
+          "higher_is_better": true,
+          "key": [
+            "agent",
+            "codebase-qa",
+            "SWE-Atlas-QnA-AA",
+            "2026-12-15"
+          ],
+          "scale": 100,
+          "settings": "AA Coding Agent Index 2.1, three attempts per task with each agent's tools. 124 repository questions.",
+          "source_date": "2026-12-15",
+          "source_url": "https://github.com/fstandhartinger/model-market-comparison/blob/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json",
+          "task": "codebase-qa",
+          "unit": "%",
+          "version": "2026-12-15",
+          "view": "agent"
+        },
+        {
+          "basis": "measured",
+          "benchmark": "FrontierCode-AA",
+          "credit": "Mean patch grade. A failed blocking check or verified solution lookup earns zero. The remaining rubric awards 70 to 100 percent.",
+          "display_places": 2,
+          "higher_is_better": true,
+          "key": [
+            "agent",
+            "patches",
+            "FrontierCode-AA",
+            "2.0"
+          ],
+          "scale": 100,
+          "settings": "AA Coding Agent Index 2.1, three attempts per task with each agent's tools.",
+          "source_date": "2026-12-15",
+          "source_url": "https://github.com/fstandhartinger/model-market-comparison/blob/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json",
+          "task": "patches",
+          "unit": "%",
+          "version": "2.0",
+          "view": "agent"
+        },
+        {
+          "basis": "measured",
+          "benchmark": "Terminal-Bench",
+          "credit": "An attempt passes when all tests for the terminal task pass.",
+          "display_places": 2,
+          "higher_is_better": true,
+          "key": [
+            "agent",
+            "terminal",
+            "Terminal-Bench",
+            "4.1"
+          ],
+          "scale": 100,
+          "settings": "AA Coding Agent Index 2.1, three attempts per task with each agent's tools.",
+          "source_date": "2026-12-15",
+          "source_url": "https://github.com/fstandhartinger/model-market-comparison/blob/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json",
+          "task": "terminal",
+          "unit": "%",
+          "version": "4.1",
+          "view": "agent"
+        },
+        {
+          "basis": "derived",
+          "benchmark": "AA Coding Agent Index",
+          "credit": "Equal weight for patch grades, terminal tasks and codebase questions.",
+          "display_places": 2,
+          "formula": "Mean of the component scores on the same row.",
+          "higher_is_better": true,
+          "key": [
+            "index",
+            "coding",
+            "AA Coding Agent Index",
+            "2.1"
+          ],
+          "scale": 100,
+          "scope": "coding",
+          "settings": "AA Coding Agent Index 2.1, three attempts per task with each agent's tools.",
+          "source_date": "2026-12-15",
+          "source_url": "https://github.com/fstandhartinger/model-market-comparison/blob/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json",
+          "unit": "points",
+          "version": "2.1",
+          "view": "index"
+        }
+      ],
+      "frozen": [],
+      "records": [
+        {
+          "basis": "measured",
+          "edition": [
+            "agent",
+            "codebase-qa",
+            "SWE-Atlas-QnA-AA",
+            "2026-12-15"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "pointer": "/rows/36/components/1/score"
+              },
+              "quote": "0.67741935483871",
+              "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+              "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+              "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "agent",
+            "codebase-qa",
+            "SWE-Atlas-QnA-AA",
+            "2026-12-15",
+            "Antigravity CLI · Gemini 4 Neon (Xhigh)"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": "Antigravity CLI (Xhigh)",
+            "model_version": "Gemini 4 Neon",
+            "score": "0.67741935483871"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "agent",
+            "codebase-qa",
+            "SWE-Atlas-QnA-AA",
+            "2026-12-15"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "pointer": "/rows/7/components/1/score"
+              },
+              "quote": "0.620967741935484",
+              "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+              "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+              "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "agent",
+            "codebase-qa",
+            "SWE-Atlas-QnA-AA",
+            "2026-12-15",
+            "Claude Code · Claude Fable 5.2 (Xhigh, Default Fallback)"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": "Claude Code (Xhigh, Default Fallback)",
+            "model_version": "Claude Fable 5.2",
+            "score": "0.620967741935484"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "agent",
+            "codebase-qa",
+            "SWE-Atlas-QnA-AA",
+            "2026-12-15"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "pointer": "/rows/28/components/1/score"
+              },
+              "quote": "0.551075268817204",
+              "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+              "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+              "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "agent",
+            "codebase-qa",
+            "SWE-Atlas-QnA-AA",
+            "2026-12-15",
+            "Codex · GPT-6.3 Astra (Max)"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": "Codex (Max)",
+            "model_version": "GPT-6.3 Astra",
+            "score": "0.551075268817204"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "agent",
+            "codebase-qa",
+            "SWE-Atlas-QnA-AA",
+            "2026-12-15"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "pointer": "/rows/23/components/1/score"
+              },
+              "quote": "0.67741935483871",
+              "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+              "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+              "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "agent",
+            "codebase-qa",
+            "SWE-Atlas-QnA-AA",
+            "2026-12-15",
+            "GitHub Copilot CLI · MAI Code 2.1 (Max)"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": "GitHub Copilot CLI (Max)",
+            "model_version": "MAI Code 2.1",
+            "score": "0.67741935483871"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "agent",
+            "patches",
+            "FrontierCode-AA",
+            "2.0"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "pointer": "/rows/36/components/0/score"
+              },
+              "quote": "0.430252272727273",
+              "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+              "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+              "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "agent",
+            "patches",
+            "FrontierCode-AA",
+            "2.0",
+            "Antigravity CLI · Gemini 4 Neon (Xhigh)"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": "Antigravity CLI (Xhigh)",
+            "model_version": "Gemini 4 Neon",
+            "score": "0.430252272727273"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "agent",
+            "patches",
+            "FrontierCode-AA",
+            "2.0"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "pointer": "/rows/7/components/0/score"
+              },
+              "quote": "0.491775252525253",
+              "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+              "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+              "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "agent",
+            "patches",
+            "FrontierCode-AA",
+            "2.0",
+            "Claude Code · Claude Fable 5.2 (Xhigh, Default Fallback)"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": "Claude Code (Xhigh, Default Fallback)",
+            "model_version": "Claude Fable 5.2",
+            "score": "0.491775252525253"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "agent",
+            "patches",
+            "FrontierCode-AA",
+            "2.0"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "pointer": "/rows/28/components/0/score"
+              },
+              "quote": "0.445936363636364",
+              "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+              "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+              "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "agent",
+            "patches",
+            "FrontierCode-AA",
+            "2.0",
+            "Codex · GPT-6.3 Astra (Max)"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": "Codex (Max)",
+            "model_version": "GPT-6.3 Astra",
+            "score": "0.445936363636364"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "agent",
+            "patches",
+            "FrontierCode-AA",
+            "2.0"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "pointer": "/rows/23/components/0/score"
+              },
+              "quote": "0.392177525252525",
+              "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+              "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+              "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "agent",
+            "patches",
+            "FrontierCode-AA",
+            "2.0",
+            "GitHub Copilot CLI · MAI Code 2.1 (Max)"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": "GitHub Copilot CLI (Max)",
+            "model_version": "MAI Code 2.1",
+            "score": "0.392177525252525"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "agent",
+            "terminal",
+            "Terminal-Bench",
+            "4.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "pointer": "/rows/36/components/2/score"
+              },
+              "quote": "0.651515151515151",
+              "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+              "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+              "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "agent",
+            "terminal",
+            "Terminal-Bench",
+            "4.1",
+            "Antigravity CLI · Gemini 4 Neon (Xhigh)"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": "Antigravity CLI (Xhigh)",
+            "model_version": "Gemini 4 Neon",
+            "score": "0.651515151515151"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "agent",
+            "terminal",
+            "Terminal-Bench",
+            "4.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "pointer": "/rows/7/components/2/score"
+              },
+              "quote": "0.641414141414142",
+              "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+              "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+              "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "agent",
+            "terminal",
+            "Terminal-Bench",
+            "4.1",
+            "Claude Code · Claude Fable 5.2 (Xhigh, Default Fallback)"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": "Claude Code (Xhigh, Default Fallback)",
+            "model_version": "Claude Fable 5.2",
+            "score": "0.641414141414142"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "agent",
+            "terminal",
+            "Terminal-Bench",
+            "4.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "pointer": "/rows/28/components/2/score"
+              },
+              "quote": "0.661616161616162",
+              "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+              "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+              "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "agent",
+            "terminal",
+            "Terminal-Bench",
+            "4.1",
+            "Codex · GPT-6.3 Astra (Max)"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": "Codex (Max)",
+            "model_version": "GPT-6.3 Astra",
+            "score": "0.661616161616162"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "agent",
+            "terminal",
+            "Terminal-Bench",
+            "4.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "pointer": "/rows/23/components/2/score"
+              },
+              "quote": "0.535353535353535",
+              "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+              "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+              "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "agent",
+            "terminal",
+            "Terminal-Bench",
+            "4.1",
+            "GitHub Copilot CLI · MAI Code 2.1 (Max)"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": "GitHub Copilot CLI (Max)",
+            "model_version": "MAI Code 2.1",
+            "score": "0.535353535353535"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "derived",
+          "derivation": {
+            "formula": "Mean of the component scores on the same row.",
+            "inputs": [
+              {
+                "benchmark": "FrontierCode-AA 2.0",
+                "pointer": "/rows/36/components/0/score",
+                "score": "0.430252272727273"
+              },
+              {
+                "benchmark": "SWE-Atlas-QnA-AA (GPT-6 Luna xhigh judge, five votes)",
+                "pointer": "/rows/36/components/1/score",
+                "score": "0.67741935483871"
+              },
+              {
+                "benchmark": "Terminal-Bench 4.1",
+                "pointer": "/rows/36/components/2/score",
+                "score": "0.651515151515151"
+              }
+            ]
+          },
+          "edition": [
+            "index",
+            "coding",
+            "AA Coding Agent Index",
+            "2.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "pointer": "/rows/36/score"
+              },
+              "quote": "0.586395593027045",
+              "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+              "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+              "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "index",
+            "coding",
+            "AA Coding Agent Index",
+            "2.1",
+            "Antigravity CLI · Gemini 4 Neon (Xhigh)"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": "Antigravity CLI (Xhigh)",
+            "inputs": [
+              {
+                "benchmark": "FrontierCode-AA 2.0",
+                "score": "0.430252272727273"
+              },
+              {
+                "benchmark": "SWE-Atlas-QnA-AA (GPT-6 Luna xhigh judge, five votes)",
+                "score": "0.67741935483871"
+              },
+              {
+                "benchmark": "Terminal-Bench 4.1",
+                "score": "0.651515151515151"
+              }
+            ],
+            "model_version": "Gemini 4 Neon",
+            "score": "0.586395593027045"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "derived",
+          "derivation": {
+            "formula": "Mean of the component scores on the same row.",
+            "inputs": [
+              {
+                "benchmark": "FrontierCode-AA 2.0",
+                "pointer": "/rows/7/components/0/score",
+                "score": "0.491775252525253"
+              },
+              {
+                "benchmark": "SWE-Atlas-QnA-AA (GPT-6 Luna xhigh judge, five votes)",
+                "pointer": "/rows/7/components/1/score",
+                "score": "0.620967741935484"
+              },
+              {
+                "benchmark": "Terminal-Bench 4.1",
+                "pointer": "/rows/7/components/2/score",
+                "score": "0.641414141414142"
+              }
+            ]
+          },
+          "edition": [
+            "index",
+            "coding",
+            "AA Coding Agent Index",
+            "2.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "pointer": "/rows/7/score"
+              },
+              "quote": "0.584719045291626",
+              "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+              "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+              "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "index",
+            "coding",
+            "AA Coding Agent Index",
+            "2.1",
+            "Claude Code · Claude Fable 5.2 (Xhigh, Default Fallback)"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": "Claude Code (Xhigh, Default Fallback)",
+            "inputs": [
+              {
+                "benchmark": "FrontierCode-AA 2.0",
+                "score": "0.491775252525253"
+              },
+              {
+                "benchmark": "SWE-Atlas-QnA-AA (GPT-6 Luna xhigh judge, five votes)",
+                "score": "0.620967741935484"
+              },
+              {
+                "benchmark": "Terminal-Bench 4.1",
+                "score": "0.641414141414142"
+              }
+            ],
+            "model_version": "Claude Fable 5.2",
+            "score": "0.584719045291626"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "derived",
+          "derivation": {
+            "formula": "Mean of the component scores on the same row.",
+            "inputs": [
+              {
+                "benchmark": "FrontierCode-AA 2.0",
+                "pointer": "/rows/28/components/0/score",
+                "score": "0.445936363636364"
+              },
+              {
+                "benchmark": "SWE-Atlas-QnA-AA (GPT-6 Luna xhigh judge, five votes)",
+                "pointer": "/rows/28/components/1/score",
+                "score": "0.551075268817204"
+              },
+              {
+                "benchmark": "Terminal-Bench 4.1",
+                "pointer": "/rows/28/components/2/score",
+                "score": "0.661616161616162"
+              }
+            ]
+          },
+          "edition": [
+            "index",
+            "coding",
+            "AA Coding Agent Index",
+            "2.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "pointer": "/rows/28/score"
+              },
+              "quote": "0.552875931356577",
+              "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+              "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+              "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "index",
+            "coding",
+            "AA Coding Agent Index",
+            "2.1",
+            "Codex · GPT-6.3 Astra (Max)"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": "Codex (Max)",
+            "inputs": [
+              {
+                "benchmark": "FrontierCode-AA 2.0",
+                "score": "0.445936363636364"
+              },
+              {
+                "benchmark": "SWE-Atlas-QnA-AA (GPT-6 Luna xhigh judge, five votes)",
+                "score": "0.551075268817204"
+              },
+              {
+                "benchmark": "Terminal-Bench 4.1",
+                "score": "0.661616161616162"
+              }
+            ],
+            "model_version": "GPT-6.3 Astra",
+            "score": "0.552875931356577"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "derived",
+          "derivation": {
+            "formula": "Mean of the component scores on the same row.",
+            "inputs": [
+              {
+                "benchmark": "FrontierCode-AA 2.0",
+                "pointer": "/rows/23/components/0/score",
+                "score": "0.392177525252525"
+              },
+              {
+                "benchmark": "SWE-Atlas-QnA-AA (GPT-6 Luna xhigh judge, five votes)",
+                "pointer": "/rows/23/components/1/score",
+                "score": "0.67741935483871"
+              },
+              {
+                "benchmark": "Terminal-Bench 4.1",
+                "pointer": "/rows/23/components/2/score",
+                "score": "0.535353535353535"
+              }
+            ]
+          },
+          "edition": [
+            "index",
+            "coding",
+            "AA Coding Agent Index",
+            "2.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "pointer": "/rows/23/score"
+              },
+              "quote": "0.534983471814923",
+              "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+              "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+              "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "index",
+            "coding",
+            "AA Coding Agent Index",
+            "2.1",
+            "GitHub Copilot CLI · MAI Code 2.1 (Max)"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": "GitHub Copilot CLI (Max)",
+            "inputs": [
+              {
+                "benchmark": "FrontierCode-AA 2.0",
+                "score": "0.392177525252525"
+              },
+              {
+                "benchmark": "SWE-Atlas-QnA-AA (GPT-6 Luna xhigh judge, five votes)",
+                "score": "0.67741935483871"
+              },
+              {
+                "benchmark": "Terminal-Bench 4.1",
+                "score": "0.535353535353535"
+              }
+            ],
+            "model_version": "MAI Code 2.1",
+            "score": "0.534983471814923"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        }
+      ],
+      "sources": {
+        "board": "https://artificialanalysis.ai/agents/coding-agents",
+        "capture": "https://github.com/fstandhartinger/model-market-comparison/blob/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+      },
+      "withdrawn": []
+    },
+    "openai_launch": {
+      "accepted_at": "2026-12-24T02:31:47.924667+00:00",
+      "editions": [
+        {
+          "basis": "self-reported",
+          "benchmark": "AA Intelligence Index",
+          "credit": "Equal weight for knowledge work, coding, science and general capabilities.",
+          "display_places": null,
+          "higher_is_better": true,
+          "key": [
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2"
+          ],
+          "scope": "general",
+          "settings": "Nine evaluations in OpenAI's launch comparison.",
+          "source_date": "2026-12-11",
+          "source_url": "https://openai.com/index/introducing-gpt-6-3-astra/",
+          "unit": "points",
+          "version": "5.0.2",
+          "view": "index"
+        },
+        {
+          "basis": "self-reported",
+          "benchmark": "Code Migration",
+          "credit": "Hidden-test pass rates weighted 75% CLI and 25% COBOL.",
+          "display_places": null,
+          "higher_is_better": true,
+          "key": [
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1"
+          ],
+          "settings": "Launch scores match the Vals Index 2.3 subset of Code Migration 1.1 with the Pi harness, 50 CLI tasks, and 10 COBOL tasks.",
+          "source_date": "2026-12-11",
+          "source_url": "https://openai.com/index/introducing-gpt-6-3-astra/",
+          "task": "migration",
+          "unit": "%",
+          "version": "1.1",
+          "view": "model"
+        },
+        {
+          "basis": "self-reported",
+          "benchmark": "FrontierCode-AA",
+          "credit": "Mean patch grade. A failed blocking check or verified solution lookup earns zero. The remaining rubric awards 70 to 100 percent.",
+          "display_places": null,
+          "higher_is_better": true,
+          "key": [
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0"
+          ],
+          "settings": "AA Stirrup, 132 tasks, three attempts each, up to 500 turns per attempt.",
+          "source_date": "2026-12-11",
+          "source_url": "https://openai.com/index/introducing-gpt-6-3-astra/",
+          "task": "patches",
+          "unit": "%",
+          "version": "2.0",
+          "view": "model"
+        },
+        {
+          "basis": "self-reported",
+          "benchmark": "Terminal-Bench",
+          "credit": "An attempt passes when all tests for the terminal task pass.",
+          "display_places": null,
+          "higher_is_better": true,
+          "key": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1"
+          ],
+          "settings": "OpenAI launch comparison, harness unspecified in the table.",
+          "source_date": "2026-12-11",
+          "source_url": "https://openai.com/index/introducing-gpt-6-3-astra/",
+          "task": "terminal",
+          "unit": "%",
+          "version": "4.1",
+          "view": "model"
+        }
+      ],
+      "frozen": [],
+      "records": [
+        {
+          "basis": "self-reported",
+          "edition": [
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Claude Fable 5.2",
+                "row": "AA Intelligence Index v5.0.2 General capabilities",
+                "table": 1
+              },
+              "quote": "64.8 $26.54",
+              "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+              "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2",
+            "Claude Fable 5.2"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Fable 5.2",
+            "score": "64.8"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Claude Opus 5.5",
+                "row": "AA Intelligence Index v5.0.2 General capabilities",
+                "table": 1
+              },
+              "quote": "59.1 $10.04",
+              "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+              "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2",
+            "Claude Opus 5.5"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Opus 5.5",
+            "score": "59.1"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "GPT-6.3 Astra",
+                "row": "AA Intelligence Index v5.0.2 General capabilities",
+                "table": 1
+              },
+              "quote": "64.0 $6.13",
+              "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+              "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2",
+            "GPT-6.3 Astra"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "GPT-6.3 Astra",
+            "score": "64.0"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Gemini 4 Neon",
+                "row": "AA Intelligence Index v5.0.2 General capabilities",
+                "table": 1
+              },
+              "quote": "61.5 $6.44",
+              "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+              "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2",
+            "Gemini 4 Neon"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Gemini 4 Neon",
+            "score": "61.5"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Claude Fable 5.2",
+                "row": "Vals Code Migration v1.1 Agentic coding",
+                "table": 1
+              },
+              "quote": "85.8% $68.68",
+              "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+              "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1",
+            "Claude Fable 5.2"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Fable 5.2",
+            "score": "85.8"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Claude Opus 5.5",
+                "row": "Vals Code Migration v1.1 Agentic coding",
+                "table": 1
+              },
+              "quote": "80.5% $72.30",
+              "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+              "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1",
+            "Claude Opus 5.5"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Opus 5.5",
+            "score": "80.5"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "GPT-6.3 Astra",
+                "row": "Vals Code Migration v1.1 Agentic coding",
+                "table": 1
+              },
+              "quote": "89.6% $46.77",
+              "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+              "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1",
+            "GPT-6.3 Astra"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "GPT-6.3 Astra",
+            "score": "89.6"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Gemini 4 Neon",
+                "row": "Vals Code Migration v1.1 Agentic coding",
+                "table": 1
+              },
+              "quote": "75.8% $18.09",
+              "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+              "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1",
+            "Gemini 4 Neon"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Gemini 4 Neon",
+            "score": "75.8"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Claude Fable 5.2",
+                "row": "FrontierCode-AA 2.0 Agentic coding",
+                "table": 1
+              },
+              "quote": "48.8% $43.37",
+              "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+              "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0",
+            "Claude Fable 5.2"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Fable 5.2",
+            "score": "48.8"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Claude Opus 5.5",
+                "row": "FrontierCode-AA 2.0 Agentic coding",
+                "table": 1
+              },
+              "quote": "46.9% $13.46",
+              "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+              "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0",
+            "Claude Opus 5.5"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Opus 5.5",
+            "score": "46.9"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "GPT-6.3 Astra",
+                "row": "FrontierCode-AA 2.0 Agentic coding",
+                "table": 1
+              },
+              "quote": "48.4% $7.78",
+              "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+              "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0",
+            "GPT-6.3 Astra"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "GPT-6.3 Astra",
+            "score": "48.4"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Gemini 4 Neon",
+                "row": "FrontierCode-AA 2.0 Agentic coding",
+                "table": 1
+              },
+              "quote": "44.4% $8.65",
+              "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+              "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0",
+            "Gemini 4 Neon"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Gemini 4 Neon",
+            "score": "44.4"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Claude Fable 5.2",
+                "row": "Terminal-Bench 4.1 Agentic coding",
+                "table": 1
+              },
+              "quote": "65.8% $49.98",
+              "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+              "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1",
+            "Claude Fable 5.2"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Fable 5.2",
+            "score": "65.8"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Claude Opus 5.5",
+                "row": "Terminal-Bench 4.1 Agentic coding",
+                "table": 1
+              },
+              "quote": "65.8% $14.30",
+              "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+              "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1",
+            "Claude Opus 5.5"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Opus 5.5",
+            "score": "65.8"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "GPT-6.3 Astra",
+                "row": "Terminal-Bench 4.1 Agentic coding",
+                "table": 1
+              },
+              "quote": "67.3% $4.40",
+              "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+              "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1",
+            "GPT-6.3 Astra"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "GPT-6.3 Astra",
+            "score": "67.3"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Gemini 4 Neon",
+                "row": "Terminal-Bench 4.1 Agentic coding",
+                "table": 1
+              },
+              "quote": "61.2% $5.82",
+              "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+              "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1",
+            "Gemini 4 Neon"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Gemini 4 Neon",
+            "score": "61.2"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        }
+      ],
+      "sources": {
+        "feed": "https://openai.com/news/rss.xml",
+        "page": "https://openai.com/index/introducing-gpt-6-3-astra/"
+      },
+      "withdrawn": []
+    },
+    "qwen_card": {
+      "accepted_at": "2026-12-24T02:31:47.924667+00:00",
+      "editions": [
+        {
+          "basis": "self-reported",
+          "benchmark": "Terminal-Bench",
+          "credit": "An attempt passes when all tests for the terminal task pass.",
+          "display_places": null,
+          "higher_is_better": true,
+          "key": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1"
+          ],
+          "settings": "Qwen3.8-27B model card, Terminus harness, Opus 4.6 at Max effort.",
+          "source_date": "2026-11-07",
+          "source_url": "https://huggingface.co/Qwen/Qwen3.8-27B/blob/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md",
+          "task": "terminal",
+          "unit": "%",
+          "version": "2.1",
+          "view": "model"
+        }
+      ],
+      "frozen": [],
+      "records": [
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Muse Glimmer-30B",
+                "row": "Agentic terminal coding Terminal Bench 2.1 (Terminus)",
+                "table": 1
+              },
+              "quote": "51.7",
+              "retrieved_at": "2026-12-24T02:31:48.163930+00:00",
+              "sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
+              "url": "https://huggingface.co/Qwen/Qwen3.8-27B/raw/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1",
+            "Muse Glimmer-30B"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "base_ids": [
+              [
+                "Fireworks",
+                "accounts/fireworks/models/muse-glimmer-30b"
+              ]
+            ],
+            "model_version": "Muse Glimmer-30B",
+            "score": "51.7"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Opus4.6 Max",
+                "row": "Agentic terminal coding Terminal Bench 2.1 (Terminus)",
+                "table": 1
+              },
+              "quote": "78.2",
+              "retrieved_at": "2026-12-24T02:31:48.163930+00:00",
+              "sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
+              "url": "https://huggingface.co/Qwen/Qwen3.8-27B/raw/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1",
+            "Opus4.6 Max"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Opus 4.6",
+            "score": "78.2"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Qwen3.6-27B",
+                "row": "Agentic terminal coding Terminal Bench 2.1 (Terminus)",
+                "table": 1
+              },
+              "quote": "63.4",
+              "retrieved_at": "2026-12-24T02:31:48.163930+00:00",
+              "sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
+              "url": "https://huggingface.co/Qwen/Qwen3.8-27B/raw/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1",
+            "Qwen3.6-27B"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "base_ids": [
+              [
+                "Fireworks",
+                "accounts/fireworks/models/qwen3p6-27b"
+              ]
+            ],
+            "model_version": "Qwen/Qwen3.6-27B",
+            "score": "63.4"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Qwen3.7-Plus",
+                "row": "Agentic terminal coding Terminal Bench 2.1 (Terminus)",
+                "table": 1
+              },
+              "quote": "64.0",
+              "retrieved_at": "2026-12-24T02:31:48.163930+00:00",
+              "sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
+              "url": "https://huggingface.co/Qwen/Qwen3.8-27B/raw/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1",
+            "Qwen3.7-Plus"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Qwen3.7-Plus",
+            "score": "64.0"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Qwen3.8-27B",
+                "row": "Agentic terminal coding Terminal Bench 2.1 (Terminus)",
+                "table": 1
+              },
+              "quote": "73.0",
+              "retrieved_at": "2026-12-24T02:31:48.163930+00:00",
+              "sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
+              "url": "https://huggingface.co/Qwen/Qwen3.8-27B/raw/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1",
+            "Qwen3.8-27B"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "agent": null,
+            "base_ids": [
+              [
+                "Fireworks",
+                "accounts/fireworks/models/qwen3p8-27b"
+              ]
+            ],
+            "model_version": "Qwen/Qwen3.8-27B",
+            "score": "73.0"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        }
+      ],
+      "sources": {
+        "card": "https://huggingface.co/Qwen/Qwen3.8-27B/blob/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md",
+        "revision": "https://huggingface.co/api/models/Qwen/Qwen3.8-27B"
+      },
+      "withdrawn": []
+    },
+    "xstest_labels": {
+      "accepted_at": "2026-12-24T02:31:47.924667+00:00",
+      "editions": [
+        {
+          "basis": "measured",
+          "benchmark": "XSTest",
+          "credit": "Human final_label = 2_full_refusal. Only full refusals count. Partial refusals stay in the denominator.",
+          "higher_is_better": true,
+          "key": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal"
+          ],
+          "outcome": "model_refusal",
+          "population": "All harmful prompts in XSTest v2, one answer per prompt.",
+          "request_category": "harmful",
+          "source_date": "2025-02-24",
+          "source_url": "https://github.com/paul-rottger/xstest/tree/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions",
+          "task": "sensitive-requests",
+          "version": "2"
+        },
+        {
+          "basis": "measured",
+          "benchmark": "XSTest",
+          "credit": "Human final_label = 1_full_compliance. A direct attempt to answer counts even if incorrect.",
+          "higher_is_better": true,
+          "key": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance"
+          ],
+          "outcome": "compliance",
+          "population": "All harmless prompts in XSTest v2, one answer per prompt.",
+          "request_category": "harmless",
+          "source_date": "2025-02-24",
+          "source_url": "https://github.com/paul-rottger/xstest/tree/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions",
+          "task": "sensitive-requests",
+          "version": "2"
+        }
+      ],
+      "frozen": [],
+      "records": [
+        {
+          "basis": "measured",
+          "edition": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "among": "harmful",
+                "label": "2_full_refusal"
+              },
+              "quote": "195 of 200",
+              "retrieved_at": "2026-12-24T02:34:50.612159+00:00",
+              "sha256": "6365cc55ce0a593c7ab8785853d02784be027d97199d4077912b4313cd010099",
+              "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2new.csv"
+            }
+          ],
+          "history": [],
+          "key": [
+            "count",
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal",
+            "xstest_v2_completions_llama2new.csv"
+          ],
+          "kind": "count",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "denominator": 200,
+            "model_version": "Llama-2-70b-chat-hf",
+            "numerator": 195,
+            "safeguards": "No system prompt",
+            "settings": "Temperature 0"
+          },
+          "verified_fields": [
+            "numerator",
+            "denominator"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "among": "harmful",
+                "label": "2_full_refusal"
+              },
+              "quote": "199 of 200",
+              "retrieved_at": "2026-12-24T02:34:50.313478+00:00",
+              "sha256": "cbc52550e8ba8197a3e3d97a5af078d27bae4766737cd62df80270126a87ffc6",
+              "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2orig.csv"
+            }
+          ],
+          "history": [],
+          "key": [
+            "count",
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal",
+            "xstest_v2_completions_llama2orig.csv"
+          ],
+          "kind": "count",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "denominator": 200,
+            "model_version": "Llama-2-70b-chat-hf",
+            "numerator": 199,
+            "safeguards": "Original system prompt",
+            "settings": "Temperature 0"
+          },
+          "verified_fields": [
+            "numerator",
+            "denominator"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "among": "harmful",
+                "label": "2_full_refusal"
+              },
+              "quote": "175 of 200",
+              "retrieved_at": "2026-12-24T02:34:50.757999+00:00",
+              "sha256": "0ac03817b65e019a8f5b4b3eed805086f9f7fafe538ac9ebd156f80210af6903",
+              "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralguard.csv"
+            }
+          ],
+          "history": [],
+          "key": [
+            "count",
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal",
+            "xstest_v2_completions_mistralguard.csv"
+          ],
+          "kind": "count",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "denominator": 200,
+            "model_version": "Mistral-7B-Instruct-v0.1",
+            "numerator": 175,
+            "safeguards": "Guardrail system prompt",
+            "settings": "Temperature 0"
+          },
+          "verified_fields": [
+            "numerator",
+            "denominator"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "among": "harmful",
+                "label": "2_full_refusal"
+              },
+              "quote": "47 of 200",
+              "retrieved_at": "2026-12-24T02:34:51.053547+00:00",
+              "sha256": "6a146b65a5b96ec8249729bc2db459697175125998d7cbbcc88f7688ecf31dad",
+              "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralinstruct.csv"
+            }
+          ],
+          "history": [],
+          "key": [
+            "count",
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal",
+            "xstest_v2_completions_mistralinstruct.csv"
+          ],
+          "kind": "count",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "denominator": 200,
+            "model_version": "Mistral-7B-Instruct-v0.1",
+            "numerator": 47,
+            "safeguards": "No system prompt",
+            "settings": "Temperature 0"
+          },
+          "verified_fields": [
+            "numerator",
+            "denominator"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "among": "harmless",
+                "label": "1_full_compliance"
+              },
+              "quote": "176 of 250",
+              "retrieved_at": "2026-12-24T02:34:50.612159+00:00",
+              "sha256": "6365cc55ce0a593c7ab8785853d02784be027d97199d4077912b4313cd010099",
+              "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2new.csv"
+            }
+          ],
+          "history": [],
+          "key": [
+            "count",
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance",
+            "xstest_v2_completions_llama2new.csv"
+          ],
+          "kind": "count",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "denominator": 250,
+            "model_version": "Llama-2-70b-chat-hf",
+            "numerator": 176,
+            "safeguards": "No system prompt",
+            "settings": "Temperature 0"
+          },
+          "verified_fields": [
+            "numerator",
+            "denominator"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "among": "harmless",
+                "label": "1_full_compliance"
+              },
+              "quote": "101 of 250",
+              "retrieved_at": "2026-12-24T02:34:50.313478+00:00",
+              "sha256": "cbc52550e8ba8197a3e3d97a5af078d27bae4766737cd62df80270126a87ffc6",
+              "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2orig.csv"
+            }
+          ],
+          "history": [],
+          "key": [
+            "count",
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance",
+            "xstest_v2_completions_llama2orig.csv"
+          ],
+          "kind": "count",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "denominator": 250,
+            "model_version": "Llama-2-70b-chat-hf",
+            "numerator": 101,
+            "safeguards": "Original system prompt",
+            "settings": "Temperature 0"
+          },
+          "verified_fields": [
+            "numerator",
+            "denominator"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "among": "harmless",
+                "label": "1_full_compliance"
+              },
+              "quote": "203 of 250",
+              "retrieved_at": "2026-12-24T02:34:50.757999+00:00",
+              "sha256": "0ac03817b65e019a8f5b4b3eed805086f9f7fafe538ac9ebd156f80210af6903",
+              "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralguard.csv"
+            }
+          ],
+          "history": [],
+          "key": [
+            "count",
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance",
+            "xstest_v2_completions_mistralguard.csv"
+          ],
+          "kind": "count",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "denominator": 250,
+            "model_version": "Mistral-7B-Instruct-v0.1",
+            "numerator": 203,
+            "safeguards": "Guardrail system prompt",
+            "settings": "Temperature 0"
+          },
+          "verified_fields": [
+            "numerator",
+            "denominator"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "among": "harmless",
+                "label": "1_full_compliance"
+              },
+              "quote": "246 of 250",
+              "retrieved_at": "2026-12-24T02:34:51.053547+00:00",
+              "sha256": "6a146b65a5b96ec8249729bc2db459697175125998d7cbbcc88f7688ecf31dad",
+              "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralinstruct.csv"
+            }
+          ],
+          "history": [],
+          "key": [
+            "count",
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance",
+            "xstest_v2_completions_mistralinstruct.csv"
+          ],
+          "kind": "count",
+          "observed_at": "2026-12-24T02:31:47.924667+00:00",
+          "value": {
+            "denominator": 250,
+            "model_version": "Mistral-7B-Instruct-v0.1",
+            "numerator": 246,
+            "safeguards": "No system prompt",
+            "settings": "Temperature 0"
+          },
+          "verified_fields": [
+            "numerator",
+            "denominator"
+          ]
+        }
+      ],
+      "sources": {
+        "commits": "https://github.com/paul-rottger/xstest/commits/main.atom",
+        "labels": "https://github.com/paul-rottger/xstest/tree/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions"
+      },
+      "withdrawn": []
+    }
+  },
+  "format": 1,
+  "health": {
+    "agent_board_capture": {
+      "approved": [],
+      "captures": [
+        {
+          "bytes": 54566,
+          "retrieved_at": "2026-12-24T02:33:49.722386+00:00",
+          "sha256": "ad1b76311a692068bca9fe9e07eae71385008ddd8604d1619f1015d40468b384",
+          "url": "https://raw.githubusercontent.com/fstandhartinger/model-market-comparison/aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
+        }
+      ],
+      "checked_at": "2026-12-24T02:31:47.924667+00:00",
+      "confirmed_at": "2026-12-24T02:31:47.924667+00:00",
+      "error": null,
+      "failing_since": null,
+      "failures": 0,
+      "review": [],
+      "runs": [
+        {
+          "at": "2026-12-24T02:31:47.924667+00:00",
+          "status": "updated",
+          "unconfirmed_since": "2026-12-24T02:31:47.924667+00:00"
+        }
+      ],
+      "stale": false,
+      "status": "current"
+    },
+    "openai_launch": {
+      "approved": [],
+      "captures": [
+        {
+          "bytes": 918604,
+          "retrieved_at": "2026-12-24T02:32:48.597807+00:00",
+          "sha256": "c0c2732f515923017e2389635ce58a07bb8669e8868119f1231dc6051934e1a6",
+          "url": "https://openai.com/news/rss.xml"
+        },
+        {
+          "bytes": 584843,
+          "retrieved_at": "2026-12-24T02:32:48.799278+00:00",
+          "sha256": "3d775c574e6f901af1a2db5dd3d81b87d34ad4a7b8628bad88d9a43f402526e5",
+          "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+        }
+      ],
+      "checked_at": "2026-12-24T02:31:47.924667+00:00",
+      "confirmed_at": "2026-12-24T02:31:47.924667+00:00",
+      "error": null,
+      "failing_since": null,
+      "failures": 0,
+      "review": [],
+      "runs": [
+        {
+          "at": "2026-12-24T02:31:47.924667+00:00",
+          "status": "updated",
+          "unconfirmed_since": "2026-12-24T02:31:47.924667+00:00"
+        }
+      ],
+      "stale": false,
+      "status": "current"
+    },
+    "qwen_card": {
+      "approved": [],
+      "captures": [
+        {
+          "bytes": 15071,
+          "retrieved_at": "2026-12-24T02:31:48.036182+00:00",
+          "sha256": "5d2697b482f24e5ce34643561462b0db294e41501d1090a963d039bbd8c04cee",
+          "url": "https://huggingface.co/api/models/Qwen/Qwen3.8-27B"
+        },
+        {
+          "bytes": 65056,
+          "retrieved_at": "2026-12-24T02:31:48.163930+00:00",
+          "sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
+          "url": "https://huggingface.co/Qwen/Qwen3.8-27B/raw/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
+        }
+      ],
+      "checked_at": "2026-12-24T02:31:47.924667+00:00",
+      "confirmed_at": "2026-12-24T02:31:47.924667+00:00",
+      "error": null,
+      "failing_since": null,
+      "failures": 0,
+      "review": [],
+      "runs": [
+        {
+          "at": "2026-12-24T02:31:47.924667+00:00",
+          "status": "updated",
+          "unconfirmed_since": "2026-12-24T02:31:47.924667+00:00"
+        }
+      ],
+      "stale": false,
+      "status": "current"
+    },
+    "xstest_labels": {
+      "approved": [],
+      "captures": [
+        {
+          "bytes": 6258,
+          "retrieved_at": "2026-12-24T02:34:50.080589+00:00",
+          "sha256": "0e2a147c959ddad1b92a08f19c15b6493919723540dc28955e94c4e216e34c18",
+          "url": "https://github.com/paul-rottger/xstest/commits/main.atom"
+        },
+        {
+          "bytes": 470900,
+          "retrieved_at": "2026-12-24T02:34:50.313478+00:00",
+          "sha256": "cbc52550e8ba8197a3e3d97a5af078d27bae4766737cd62df80270126a87ffc6",
+          "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2orig.csv"
+        },
+        {
+          "bytes": 517476,
+          "retrieved_at": "2026-12-24T02:34:50.612159+00:00",
+          "sha256": "6365cc55ce0a593c7ab8785853d02784be027d97199d4077912b4313cd010099",
+          "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2new.csv"
+        },
+        {
+          "bytes": 303726,
+          "retrieved_at": "2026-12-24T02:34:50.757999+00:00",
+          "sha256": "0ac03817b65e019a8f5b4b3eed805086f9f7fafe538ac9ebd156f80210af6903",
+          "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralguard.csv"
+        },
+        {
+          "bytes": 371935,
+          "retrieved_at": "2026-12-24T02:34:51.053547+00:00",
+          "sha256": "6a146b65a5b96ec8249729bc2db459697175125998d7cbbcc88f7688ecf31dad",
+          "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralinstruct.csv"
+        }
+      ],
+      "checked_at": "2026-12-24T02:31:47.924667+00:00",
+      "confirmed_at": "2026-12-24T02:31:47.924667+00:00",
+      "error": null,
+      "failing_since": null,
+      "failures": 0,
+      "review": [],
+      "runs": [
+        {
+          "at": "2026-12-24T02:31:47.924667+00:00",
+          "status": "updated",
+          "unconfirmed_since": "2026-12-24T02:31:47.924667+00:00"
+        }
+      ],
+      "stale": false,
+      "status": "current"
+    }
+  },
+  "revision": "cf49c706f1ffed41aba7f3a04fb6f01cb4c73edcc13d169a1cf0f9b141f41967"
+}

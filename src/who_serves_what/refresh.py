@@ -12,7 +12,14 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
-from . import _benchmarks, artificial_analysis, coreweave, fireworks, rates
+from . import (
+    _benchmarks,
+    artificial_analysis,
+    coreweave,
+    fireworks,
+    published_tables,
+    rates,
+)
 from ._sources import (
     CollectionError,
     capturing,
@@ -26,10 +33,12 @@ from ._sources import (
 
 __all__ = [
     "PUBLISHED_URL",
+    "bundled",
     "captured",
     "evaluations",
     "inventory",
     "load",
+    "outcomes",
     "publication",
     "published",
     "reports",
@@ -67,6 +76,8 @@ _STATE = frozenset(
 _MOST_REMOVED = 10
 _LONGEST_WAIT = 24 * 60 * 60
 _CHANGES = ("added", "corrected", "removed", "frozen")
+# The fields that the evidence of a result has to state.
+_VERIFIED = {"score": ["score"], "count": ["numerator", "denominator"]}
 _ACCEPTED = dict(zip(_CHANGES, ("added", "corrected", "removed", "froze")))
 _PROPOSED = dict(
     zip(_CHANGES, ("would add", "would correct", "would remove", "would freeze"))
@@ -159,49 +170,31 @@ def _offer_records(report, captures, *, host, pages, fields, inferred=()):
     return records, {"sources": report["sources"], "editions": []}, [], lines
 
 
-def _score_records(report, captures):
-    """Pair each score with the JSON location it was read from."""
-    pages = [c for c in captures if c["url"] == report["sources"]["api"]]
+def _result_records(report, cite):
+    """List every result, with the evidence that `cite` returns, and every edition."""
     records, editions = [], []
     for comparison in report["comparisons"]:
-        group = comparison["scope" if comparison["view"] == "index" else "task"]
-        edition = [
-            comparison["view"],
-            group,
-            comparison["benchmark"],
-            comparison["version"],
-        ]
-        described = {
-            name: value
-            for name, value in comparison.items()
-            if name not in ("results", "source_date")
-        }
+        edition = _benchmarks._identity(comparison)
+        described = {k: v for k, v in comparison.items() if k != "results"}
         editions.append({"key": edition, **described})
         for row in comparison["results"]:
-            page = pages[row["evidence"]["page"] - 1]
-            value = {
-                name: row[name]
-                for name in ("model_version", "agent", "score", "details")
-            }
+            kind = "score" if "score" in row else "count"
             record = {
-                "key": ["score", *edition, row["id"]],
-                "kind": "score",
+                "key": [kind, *edition, row["id"]],
+                "kind": kind,
                 "edition": edition,
-                "label": [row["model_version"], row["agent"]],
-                "value": value,
+                "value": {
+                    name: value
+                    for name, value in row.items()
+                    if name not in ("id", "evidence", "inputs")
+                },
                 "basis": comparison["basis"],
-                "evidence": [
-                    _evidence(
-                        page,
-                        dict(row["evidence"]),
-                        "null" if row["score"] is None else row["score"],
-                    )
-                ],
-                "verified_fields": ["score"],
+                "evidence": [cite(row)],
+                "verified_fields": list(_VERIFIED[kind]),
             }
             if "inputs" in row:
                 # A changed input revises the derived row even if the result is equal.
-                value["inputs"] = [
+                record["value"]["inputs"] = [
                     {"benchmark": given["benchmark"], "score": given["score"]}
                     for given in row["inputs"]
                 ]
@@ -214,13 +207,41 @@ def _score_records(report, captures):
     return records, meta, report["review"], {}
 
 
+def _score_records(report, captures):
+    """Pair each score of AA's API with the JSON location it was read from."""
+    pages = [c for c in captures if c["url"] == report["sources"]["api"]]
+
+    def cite(row):
+        quote = "null" if row["score"] is None else row["score"]
+        page = pages[row["evidence"]["page"] - 1]
+        return _evidence(page, dict(row["evidence"]), quote)
+
+    # The board has no date of its own, so its editions are described without one.
+    comparisons = [
+        {name: value for name, value in comparison.items() if name != "source_date"}
+        for comparison in report["comparisons"]
+    ]
+    found = _result_records({**report, "comparisons": comparisons}, cite)
+    for record in found[0]:
+        # AA names the model and the agent, so a new name has to be settled.
+        value = record["value"]
+        record["label"] = [value["model_version"], value["agent"]]
+    return found
+
+
+def _table_records(report, captures):
+    """Pair each result of a published table with the place it was read from."""
+    pages = {capture["url"]: capture for capture in captures}
+
+    def cite(row):
+        cited = row["evidence"]
+        return _evidence(pages[cited["url"]], cited["location"], cited["quote"])
+
+    return _result_records(report, cite)
+
+
 _REVIEW = "Decide on the changes that a run holds."
 _ADAPT = "Adapt the collector when the source changes its format."
-_ENTRY_STEPS = [
-    "Look for a newer table or benchmark version.",
-    "Enter its results.",
-    "Check every entry against the table.",
-]
 _SOURCES = {
     "coreweave": _Source(
         {
@@ -287,6 +308,28 @@ _SOURCES = {
         "https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf",
         artificial_analysis._usable,
     ),
+    **{
+        name: _Source(
+            {
+                "title": table.title,
+                "url": table.url,
+                "refreshed": "on_demand",
+                "reason": "The table belongs to a dated release, and its last reading "
+                "ships with the package.",
+                "leaves_out": table.leaves_out,
+                "manual_steps": [
+                    "Look for a newer table and choose what to take from it.",
+                    "Start each run and commit the reading that it accepts.",
+                    _REVIEW,
+                    _ADAPT,
+                ],
+            },
+            partial(published_tables.collect, name),
+            _table_records,
+            table.terms,
+        )
+        for name, table in published_tables._TABLES.items()
+    },
 }
 # The refresh workflow leaves the choice of sources to `run`, which takes these.
 _DAILY = tuple(n for n, s in _SOURCES.items() if s.about["refreshed"] == "daily")
@@ -340,26 +383,53 @@ def _validate(snapshot, error):
         raise error("The snapshot is incomplete or fails its revision or checksum")
 
 
-def _found(sha256, location, bodies, documents):
-    """Return the text at one location of a captured body, or None."""
-    text = bodies.get(sha256)
-    if text is None:
-        return None
-    if "line" in location:
-        if (sha256, "lines") not in documents:
-            documents[sha256, "lines"] = page_lines(text)
-        lines, number = documents[sha256, "lines"], location["line"]
-        return lines[number - 1] if 0 < number <= len(lines) else None
-    if (sha256, "json") not in documents:
-        # Keep each number as written so no digit is lost before comparing.
-        documents[sha256, "json"] = json.loads(text, parse_float=str, parse_int=str)
-    value = documents[sha256, "json"]
+def _line(lines, location):
+    number = location["line"]
+    return lines[number - 1] if 0 < number <= len(lines) else None
+
+
+def _numbers_as_text(text):
+    # Keep each number as written so no digit is lost before comparing.
+    return json.loads(text, parse_float=str, parse_int=str)
+
+
+def _pointed(value, location):
     try:
         for part in location["pointer"].split("/")[1:]:
             value = value[int(part)] if isinstance(value, list) else value[part]
     except (KeyError, IndexError, TypeError, ValueError):
         return None
     return "null" if value is None else value if isinstance(value, str) else None
+
+
+def _whole(quote):
+    return {quote}
+
+
+# For each form of location, the ways to parse a page, to look the location up in
+# it, and to split the text found there into the values that it states.
+_PLACES = {
+    "line": (page_lines, _line, _cells),
+    "pointer": (_numbers_as_text, _pointed, _whole),
+    "row": (
+        published_tables._page_tables,
+        published_tables._cell,
+        lambda quote: set(re.split("[ %]+", quote)),
+    ),
+    "label": (published_tables._answers, published_tables._tally, _whole),
+}
+
+
+def _found(sha256, location, bodies, documents):
+    """Return the text at one location of a captured body, or None, and its values."""
+    if sha256 not in bodies:
+        return None, set()
+    form = next(form for form in _PLACES if form in location)
+    parse, look_up, values = _PLACES[form]
+    if (sha256, form) not in documents:
+        documents[sha256, form] = parse(bodies[sha256])
+    text = look_up(documents[sha256, form], location)
+    return text, set() if text is None else values(text)
 
 
 def _check(records, captures):
@@ -371,23 +441,28 @@ def _check(records, captures):
     for record in records:
         quoted = []
         for entry in record["evidence"]:
-            location, quote = entry["location"], entry["quote"]
-            if _found(entry["sha256"], location, bodies, documents) != quote:
+            place = entry["location"]
+            text, stated = _found(entry["sha256"], place, bodies, documents)
+            # The key of a record from a table names its column or its category.
+            named = {place[name] for name in ("column", "among") if name in place}
+            if text != entry["quote"] or not named <= set(record["key"]):
                 raise CollectionError(f"No captured evidence for {record['key']}")
-            quoted.append(_cells(quote) if "line" in location else {quote})
-        fields = record["verified_fields"]
+            quoted.append(stated)
+        fields, value = record["verified_fields"], record["value"]
         values = {
-            field: "null"
-            if record["value"][field] is None
-            else str(record["value"][field])
+            field: "null" if value[field] is None else str(value[field])
             for field in fields
         }
+        if record["kind"] == "count":
+            # Which of its two numbers is the total depends on their order.
+            whole = f"{value['numerator']} of {value['denominator']}"
+            values = dict.fromkeys(fields, whole)
         # One quotation has to state every field, so that two rows cannot each
         # vouch for a part of the record.
         unstated = min(
             (
-                [field for field in fields if values[field] not in cells]
-                for cells in quoted
+                [field for field in fields if values[field] not in stated]
+                for stated in quoted
             ),
             key=len,
             default=fields,
@@ -400,7 +475,7 @@ def _check(records, captures):
             sha256 = record["evidence"][0]["sha256"]
             location = {"pointer": given["pointer"]}
             expected = "null" if given["score"] is None else given["score"]
-            if _found(sha256, location, bodies, documents) != expected:
+            if _found(sha256, location, bodies, documents)[0] != expected:
                 raise CollectionError(f"No captured input for {record['key']}")
 
 
@@ -492,7 +567,12 @@ def _stage(name, previous, read):
             # A row that returns is compared with the row that left.
             earlier = gone.get(key)
         elif accepted["value"] == record["value"]:
-            unchanged.append(accepted)
+            # The basis and the formula are this package's words about the value.
+            kept = {**accepted, "basis": record["basis"]}
+            if "derivation" in record:
+                formula = record["derivation"]["formula"]
+                kept["derivation"] = {**accepted["derivation"], "formula": formula}
+            unchanged.append(kept)
             continue
         else:
             corrected.append((accepted, record))
@@ -571,8 +651,33 @@ def _stage(name, previous, read):
     return _Staged(added, corrected, unchanged, removed, frozen, review)
 
 
+def _reworded(previous, meta):
+    """
+    Tell whether this package now describes an accepted edition in other words.
+
+    The address and the date of an edition belong to its accepted reading, so
+    they do not count.
+    """
+
+    def described(edition):
+        dated = ("source_url", "source_date")
+        return {name: value for name, value in edition.items() if name not in dated}
+
+    accepted = {tuple(e["key"]): described(e) for e in previous["editions"]}
+    return any(
+        accepted.get(tuple(edition["key"]), described(edition)) != described(edition)
+        for edition in meta["editions"]
+    )
+
+
 def _confirm(staged, first, again):
     """Require a separate read to show the same changes."""
+    dates = {tuple(e["key"]): e.get("source_date") for e in again.meta["editions"]}
+    for edition in first.meta["editions"]:
+        if dates.get(tuple(edition["key"])) != edition.get("source_date"):
+            raise CollectionError(
+                f"A second read did not confirm the date of {edition['key']}"
+            )
     for record in [*staged.added, *(new for _, new in staged.corrected)]:
         second = again.records.get(tuple(record["key"]))
         if second is None or second["value"] != record["value"]:
@@ -790,7 +895,9 @@ def run(
             waiting = [item["id"] for item in outcome["review"]]
             if outcome["review"]:
                 status = "held"
-            elif any(outcome[kind] for kind in _CHANGES):
+            elif any(outcome[kind] for kind in _CHANGES) or (
+                name in data and _reworded(data[name], first.meta)
+            ):
                 if recheck_after and saved is None:
                     time.sleep(recheck_after)
                 _confirm(staged, first, _collect(name, options, saved, log))
@@ -1069,35 +1176,51 @@ def reports(snapshot):
     return deepcopy(found)
 
 
-def evaluations(snapshot):
-    """
-    Rebuild the refreshed comparisons for `rankings`, superseded editions included.
-
-    Each comparison takes the date of its most recent accepted change, which
-    may be the withdrawal of a row.
-    """
+def _comparisons(snapshot, kind, rebuild):
+    """Rebuild each comparison that has results of one kind."""
     found = []
     for source in snapshot["data"].values():
         rows, dates = {}, {}
         for record in (*source["records"], *source["frozen"]):
-            if record["kind"] == "score":
-                rows.setdefault(_edition(record), []).append(record)
+            if record["kind"] == kind:
+                rows.setdefault(_edition(record), []).append(record["value"])
                 dates.setdefault(_edition(record), []).append(record["observed_at"])
         for record in source["withdrawn"]:
-            if record["kind"] == "score":
+            if record["kind"] == kind:
                 dates.setdefault(_edition(record), []).append(record["withdrawn_at"])
         for edition in source["editions"]:
             key = tuple(edition["key"])
-            found.append(
-                artificial_analysis._evaluation(
-                    {
-                        **edition,
-                        "source_date": max(dates[key])[:10],
-                        "results": [record["value"] for record in rows[key]],
-                    }
-                )
-            )
+            if key in rows:
+                # A published table has a date of its own, which goes first.
+                changed = {"source_date": max(dates[key])[:10]}
+                found.append(rebuild({**changed, **edition, "results": rows[key]}))
     return tuple(found)
+
+
+def evaluations(snapshot):
+    """
+    Rebuild the refreshed comparisons for `rankings`, superseded editions included.
+
+    A comparison from a published table keeps the date of the table. Any other
+    takes the date of its most recent accepted change, which may be the
+    withdrawal of a row.
+    """
+    return _comparisons(snapshot, "score", _benchmarks._evaluation)
+
+
+def outcomes(snapshot):
+    """Rebuild the refreshed counts for `rates`, as `evaluations` does for scores."""
+    return _comparisons(snapshot, "count", rates._evaluation)
+
+
+def bundled():
+    """
+    Return the snapshot of the published tables that this package ships.
+
+    `rankings` and `rates` compare its results by default. Pass it to `run` with
+    the names of those tables to read them again.
+    """
+    return deepcopy(published_tables._SHIPPED)
 
 
 def _frequency(runs):
@@ -1157,13 +1280,13 @@ def _coverage(name, part):
     # A base can be unsettled for both deployment types. It counts once.
     unsettled = {r["key"][3] for r in part["records"] if r["kind"] == "review"}
     # A retired edition keeps its rows for ranking and is no longer refreshed.
-    current = {_edition(row) for row in part["records"] if row["kind"] == "score"}
+    current = {_edition(row) for row in part["records"]} - {None}
     editions = [row for row in part["editions"] if tuple(row["key"]) in current]
     listed = {"data": {name: {**part, "editions": editions}}}
     return {
         "offerings": dict(offers),
         "unsettled": len(unsettled),
-        "comparisons": _compared(evaluations(listed)),
+        "comparisons": _compared((*evaluations(listed), *outcomes(listed))),
     }
 
 
@@ -1171,25 +1294,25 @@ def inventory(snapshot=None):
     """
     List every source: how often it is refreshed, what it covers, and what stays manual.
 
-    The list includes the tables that a maintainer entered by hand, which no run
-    reads. Nothing is fetched.
+    Nothing is fetched.
 
     # Parameters
     - `snapshot`: the state of the sources that a run collects, from `run`,
-      `load`, or `published`. Without one, their dates and counts are `None`.
+      `load`, or `published`. The published tables that it lacks are listed as
+      this package ships them. Any other source that it lacks has `None` for its
+      dates and counts.
 
     # Returns
     - A JSON-compatible list with one dictionary per source.
       `refreshed` is `daily` for a source that the refresh workflow collects,
-      `on_demand` for one that waits for somebody to start it, `by_hand` for an
-      entered table, and `unknown` for a source of another version of this
-      package. `reason` says why a source is not daily.
+      `on_demand` for one that waits for somebody to start it, and `unknown` for
+      a source of another version of this package. `reason` says why a source is
+      not daily.
       `status` is `current`, `held`, or `failed` after the last run that
       collected the source.
       `confirmed_at` is when a run last read the source and accepted what it
-      found, changed or not. For an entered table, it is when a maintainer last
-      compared every entry with the source. `accepted_at` is when a run last
-      accepted a change, and `source_date` is the date of an entered table.
+      found, changed or not. `accepted_at` is when a run last accepted a change,
+      and `source_date` is the date that a published table has from its publisher.
       `runs` counts the recorded runs since the first of them, those that
       confirmed the source, and how many of those changed it. It also gives the
       longest time without a confirmation in hours, which is `None` after the
@@ -1200,15 +1323,15 @@ def inventory(snapshot=None):
       neither `runs` nor `covers`, because its state can have another shape.
       `manual_steps` lists what a maintainer does, and `waiting` holds the `id`
       of each item that a maintainer has yet to decide on.
-
-    # Raises
-    - `ValueError` if a comparison was entered from a table that is not listed.
     """
     snapshot = {"data": {}, "health": {}} if snapshot is None else snapshot
     found = []
     for name in dict.fromkeys((*_SOURCES, *sorted(snapshot["health"]))):
-        state, part = snapshot["health"].get(name, {}), snapshot["data"].get(name)
         known = name in _SOURCES
+        held = snapshot if name in snapshot["health"] else published_tables._SHIPPED
+        state, part = held["health"].get(name, {}), held["data"].get(name)
+        # Another version may store its runs and records in another shape.
+        editions = part["editions"] if part and known else ()
         found.append(
             {
                 "source": name,
@@ -1216,41 +1339,16 @@ def inventory(snapshot=None):
                 "status": state.get("status"),
                 "confirmed_at": state.get("confirmed_at"),
                 "accepted_at": part and part["accepted_at"],
-                "source_date": None,
-                # Another version may store its runs and records in another shape.
+                "source_date": max(
+                    (row["source_date"] for row in editions if "source_date" in row),
+                    default=None,
+                ),
                 "runs": _frequency(state.get("runs")) if known else None,
                 "covers": _coverage(name, part) if part and known else None,
                 "waiting": state.get("review", []),
             }
         )
-    for tables, comparisons in (
-        (_benchmarks.ENTERED, _benchmarks.PUBLISHED),
-        (rates.ENTERED, rates.PUBLISHED),
-    ):
-        listed = {table["url"] for table in tables}
-        unlisted = {c.source_url for c in comparisons} - listed
-        if unlisted:
-            raise ValueError(f"No entry describes the tables at {sorted(unlisted)}")
-        for table in tables:
-            entered = [c for c in comparisons if c.source_url == table["url"]]
-            found.append(
-                {
-                    **table,
-                    "refreshed": "by_hand",
-                    "manual_steps": _ENTRY_STEPS,
-                    "status": None,
-                    "accepted_at": None,
-                    "source_date": max((c.source_date for c in entered), default=None),
-                    "runs": None,
-                    "covers": {
-                        "offerings": {},
-                        "unsettled": 0,
-                        "comparisons": _compared(entered),
-                    },
-                    "waiting": [],
-                }
-            )
-    # Copied one by one, because the entered tables share their list of steps.
+    # Copied one by one, because several sources share their list of steps.
     return [deepcopy(entry) for entry in found]
 
 

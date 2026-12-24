@@ -1,7 +1,7 @@
-"""Dated comparisons. Each evaluation is one set of comparable results."""
+"""Describe results and comparisons. Each evaluation is one set of comparable results."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from fractions import Fraction
 from math import isfinite
 
@@ -99,226 +99,42 @@ class Evaluation:
             raise ValueError(f"Expected {self.view} results")
 
 
-_QWEN_CARD = (
-    "https://huggingface.co/Qwen/Qwen3.8-27B/blob/"
-    "37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
-)
-
-# The four columns in the opening comparison table, in source order.
-_LAUNCH = "https://openai.com/index/introducing-gpt-6-3-astra/"
-_LAUNCH_DATE = "2026-12-11"
-
-
-def _launch_results(astra, opus, fable, neon):
-    return (
-        Result("GPT-6.3 Astra", Fraction(astra)),
-        Result("Claude Opus 5.5", Fraction(opus)),
-        Result("Claude Fable 5.2", Fraction(fable)),
-        Result("Gemini 4 Neon", Fraction(neon)),
-    )
-
-
 _TERMINAL_CREDIT = "An attempt passes when all tests for the terminal task pass."
 _PATCH_CREDIT = (
     "Mean patch grade. A failed blocking check or verified solution lookup earns "
     "zero. The remaining rubric awards 70 to 100 percent."
 )
 
-# Each agent configuration includes the tool and its reasoning effort.
-# Keep the 0–1 values in the dated capture of AA's board until conversion.
-_AGENT_SOURCE = (
-    "https://github.com/fstandhartinger/model-market-comparison/blob/"
-    "aa67710d60b3e5959787368109846f9c2b9f45cb/data/raw/benchmarks/daily-evidence/"
-    "2026-12-15T05-18-34-064Z/aa-coding-agents-v2.1.json"
-)
-_AGENT_DATE = "2026-12-15"
-_AGENT_SETTINGS = (
-    "AA Coding Agent Index 2.1, three attempts per task with each agent's tools."
-)
+
+def _identity(comparison):
+    """Identify what the results of one comparison measure, from its JSON form."""
+    if "outcome" in comparison:
+        names = ("task", "benchmark", "version", "request_category", "outcome")
+    else:
+        group = _comparison_field(comparison["view"])
+        names = ("view", group, "benchmark", "version")
+    return [comparison[name] for name in names]
 
 
-def _agent_results(*scores):
-    codex, claude, antigravity, copilot = (100 * Fraction(s) for s in scores)
-    return (
-        Result("GPT-6.3 Astra", codex, agent="Codex (Max)"),
+def _evaluation(comparison):
+    """
+    Rebuild one comparison of scores for `rankings` from its JSON form.
+
+    A source may state its scores on another scale than the unit that they are
+    shown in. The comparison then has a `scale`, which each score is multiplied by.
+    """
+    names = [field.name for field in fields(Evaluation) if field.name in comparison]
+    results = tuple(
         Result(
-            "Claude Fable 5.2", claude, agent="Claude Code (Xhigh, Default Fallback)"
-        ),
-        Result("Gemini 4 Neon", antigravity, agent="Antigravity CLI (Xhigh)"),
-        Result("MAI Code 2.1", copilot, agent="GitHub Copilot CLI (Max)"),
+            row["model_version"],
+            None
+            if row["score"] is None
+            else Fraction(row["score"]) * comparison.get("scale", 1),
+            agent=row["agent"],
+            base_ids=tuple(map(tuple, row.get("base_ids", ()))),
+        )
+        for row in comparison["results"]
     )
-
-
-PUBLISHED = (
-    Evaluation(
-        task="terminal",
-        benchmark="Terminal-Bench",
-        version="2.1",
-        credit=_TERMINAL_CREDIT,
-        settings="Qwen3.8-27B model card, Terminus harness, Opus 4.6 at Max effort.",
-        source_date="2026-11-07",
-        source_url=_QWEN_CARD,
-        results=(
-            Result(
-                "Qwen/Qwen3.8-27B",
-                Fraction("73.0"),
-                base_ids=(("Fireworks", "accounts/fireworks/models/qwen3p8-27b"),),
-            ),
-            Result(
-                "Qwen/Qwen3.6-27B",
-                Fraction("63.4"),
-                base_ids=(("Fireworks", "accounts/fireworks/models/qwen3p6-27b"),),
-            ),
-            Result("Qwen3.7-Plus", Fraction("64.0")),
-            Result(
-                "Muse Glimmer-30B",
-                Fraction("51.7"),
-                base_ids=(("Fireworks", "accounts/fireworks/models/muse-glimmer-30b"),),
-            ),
-            Result("Claude Opus 4.6", Fraction("78.2")),
-        ),
-    ),
-    Evaluation(
-        task="terminal",
-        benchmark="Terminal-Bench",
-        version="4.1",
-        credit=_TERMINAL_CREDIT,
-        settings="OpenAI launch comparison, harness unspecified in the table.",
-        source_date=_LAUNCH_DATE,
-        source_url=_LAUNCH,
-        results=_launch_results("67.3", "65.8", "65.8", "61.2"),
-    ),
-    Evaluation(
-        task="patches",
-        benchmark="FrontierCode-AA",
-        version="2.0",
-        credit=_PATCH_CREDIT,
-        settings="AA Stirrup, 132 tasks, three attempts each, up to 500 turns per attempt.",
-        source_date=_LAUNCH_DATE,
-        source_url=_LAUNCH,
-        results=_launch_results("48.4", "46.9", "48.8", "44.4"),
-    ),
-    Evaluation(
-        task="migration",
-        benchmark="Code Migration",
-        version="1.1",
-        credit="Hidden-test pass rates weighted 75% CLI and 25% COBOL.",
-        settings=(
-            "Launch scores match the Vals Index 2.3 subset of Code Migration "
-            "1.1 with the Pi harness, 50 CLI tasks, and 10 COBOL tasks."
-        ),
-        source_date=_LAUNCH_DATE,
-        source_url=_LAUNCH,
-        results=_launch_results("89.6", "80.5", "85.8", "75.8"),
-    ),
-    Evaluation(
-        view="index",
-        scope="general",
-        benchmark="AA Intelligence Index",
-        version="5.0.2",
-        unit="points",
-        credit="Equal weight for knowledge work, coding, science and general capabilities.",
-        settings="Nine evaluations in OpenAI's launch comparison.",
-        source_date=_LAUNCH_DATE,
-        source_url=_LAUNCH,
-        results=_launch_results("64.0", "59.1", "64.8", "61.5"),
-    ),
-    Evaluation(
-        view="agent",
-        task="terminal",
-        benchmark="Terminal-Bench",
-        version="4.1",
-        credit=_TERMINAL_CREDIT,
-        settings=_AGENT_SETTINGS,
-        source_date=_AGENT_DATE,
-        source_url=_AGENT_SOURCE,
-        display_places=2,
-        results=_agent_results(
-            "0.661616161616162",
-            "0.641414141414142",
-            "0.651515151515151",
-            "0.535353535353535",
-        ),
-    ),
-    Evaluation(
-        view="agent",
-        task="patches",
-        benchmark="FrontierCode-AA",
-        version="2.0",
-        credit=_PATCH_CREDIT,
-        settings=_AGENT_SETTINGS,
-        source_date=_AGENT_DATE,
-        source_url=_AGENT_SOURCE,
-        display_places=2,
-        results=_agent_results(
-            "0.445936363636364",
-            "0.491775252525253",
-            "0.430252272727273",
-            "0.392177525252525",
-        ),
-    ),
-    Evaluation(
-        view="agent",
-        task="codebase-qa",
-        benchmark="SWE-Atlas-QnA-AA",
-        version=_AGENT_DATE,
-        credit="Pass every rubric criterion and leave tracked files intact.",
-        settings=_AGENT_SETTINGS + " 124 repository questions.",
-        source_date=_AGENT_DATE,
-        source_url=_AGENT_SOURCE,
-        display_places=2,
-        results=_agent_results(
-            "0.551075268817204",
-            "0.620967741935484",
-            "0.67741935483871",
-            "0.67741935483871",
-        ),
-    ),
-    Evaluation(
-        view="index",
-        scope="coding",
-        benchmark="AA Coding Agent Index",
-        version="2.1",
-        unit="points",
-        credit="Equal weight for patch grades, terminal tasks and codebase questions.",
-        settings=_AGENT_SETTINGS,
-        source_date=_AGENT_DATE,
-        source_url=_AGENT_SOURCE,
-        display_places=2,
-        results=_agent_results(
-            "0.552875931356577",
-            "0.584719045291626",
-            "0.586395593027045",
-            "0.534983471814923",
-        ),
-    ),
-)
-
-# The tables that a maintainer entered the comparisons from. Update
-# `confirmed_at` after comparing every entered score with its table again.
-ENTERED = (
-    {
-        "source": "qwen_card",
-        "title": "Qwen3.8-27B model card",
-        "url": _QWEN_CARD,
-        "reason": "The card is cited at one commit, so its scores do not change.",
-        "confirmed_at": "2026-12-23",
-        "leaves_out": "The card's other benchmarks.",
-    },
-    {
-        "source": "openai_launch",
-        "title": "OpenAI's launch table for GPT-6.3 Astra",
-        "url": _LAUNCH,
-        "reason": "The table is part of a dated announcement.",
-        "confirmed_at": "2026-12-23",
-        "leaves_out": "The table's five other benchmarks and its costs.",
-    },
-    {
-        "source": "agent_board_capture",
-        "title": "Benchmark Heaven's capture of AA's coding agent board",
-        "url": _AGENT_SOURCE,
-        "reason": "The capture is cited at one commit, so its scores do not change.",
-        "confirmed_at": "2026-12-23",
-        "leaves_out": "74 of the 78 agent setups in the capture.",
-    },
-)
+    return Evaluation(
+        **{name: comparison[name] for name in names} | {"results": results}
+    )
