@@ -995,6 +995,18 @@ class RateTests(unittest.TestCase):
                 source.access_rules_url if supported else None,
             )
 
+    def test_a_policy_supplied_name_needs_tested_conditions(self):
+        source = replace(STANDARD, program="first")
+        for origin in (None, False, True):
+            record = replace(source, policy_added_program=origin)
+            (board,) = boards(record)
+            row = board["ranked"][0]
+            self.assertEqual(row["program"], None if origin else source.program)
+            self.assertEqual(
+                row["access_rules_url"], None if origin else source.access_rules_url
+            )
+            self.assertEqual(Evaluation.from_board(board).results, (record,))
+
     def test_a_companion_field_alone_does_not_establish_a_policy_check(self):
         facts = access.Conditions(path="project", workspace_approval="Daybreak Blue")
         source = replace(
@@ -1874,6 +1886,61 @@ class RateTests(unittest.TestCase):
                     self.assertEqual(
                         [r["program"] for r in board["unranked"]], [None] * size
                     )
+
+    def test_repeating_a_study_check_cannot_settle_a_mutual_exclusion(self):
+        blue = access.Conditions(
+            path="workspace",
+            organization_approval="Daybreak Blue",
+            individual_approved=False,
+            retention="standard",
+        )
+        red = replace(blue, organization_approval="Daybreak Red")
+        source = replace(
+            STANDARD,
+            tested=blue,
+            program="first",
+            additional_conditions=("organization_approval", "retention"),
+            numerator=None,
+        )
+        linked = replace(source, tested=red, additional_conditions=None, numerator=3)
+        # The first report repeats the split established in Blue. The second
+        # makes approval apply first and confines the retention check to Blue.
+        repeated = replace(
+            source,
+            tested=replace(red, individual_approved=True),
+            access_rules_url=None,
+            program=None,
+        )
+        local = replace(
+            repeated,
+            tested=replace(red, retention="zdr_validated"),
+            additional_conditions=("organization_approval", "individual_approved"),
+        )
+        for report in (repeated, local):
+            (single,) = boards(source, linked, report)
+            self.assertEqual(single["unranked"][-1]["program"], linked.program)
+
+        # Together both checks apply in Red. Neither report fits the link.
+        control = replace(STANDARD, settings="Other", numerator=9)
+        for count, other in product((3, 7), (None, 5)):
+            reports = (
+                replace(repeated, numerator=count),
+                replace(local, numerator=other),
+            )
+            for rows in permutations((source, linked, *reports)):
+                (board,) = boards(*rows, control, higher_is_better=False)
+                self.assertEqual(
+                    board["ranked"][-1]["position"], 3 if other is None else 4
+                )
+                self.assertEqual(
+                    [r["program"] for r in board["ranked"] if r["program"]],
+                    [linked.program],
+                )
+                self.assertTrue(
+                    all(r["reason"] == "missing_rate" for r in board["unranked"])
+                )
+                restored = Evaluation.from_board(json.loads(json.dumps(board)))
+                self.assertEqual(rates.leaderboards(evaluations=[restored]), [board])
 
     def test_repeating_a_policy_field_cannot_change_a_program_match(self):
         self._check_repeated_retention(("retention",), ("retention",))

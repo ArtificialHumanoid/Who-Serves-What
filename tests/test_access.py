@@ -2829,15 +2829,99 @@ class MeasuredResultsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replace(linked, policy_checks_outside_path=True)
 
+    def test_an_empty_list_of_extra_checks_preserves_study_grant_dependencies(self):
+        facts = replace(
+            WORKSPACE, organization_approval=BLUE, project_tier=BLUE, named_project=True
+        )
+        run = replace(
+            self.measured,
+            tested=facts,
+            additional_conditions=("organization_approval",),
+        )
+        linked = access.link_result(run, tested=facts, as_of=CHECKED)
+        # Early check lists used null when all policy checks were on the
+        # sign-in path. Only the study explains the extra project fields.
+        self.assertEqual(
+            linked.policy_added_conditions, ("named_project", "project_tier")
+        )
+        for project in (True, None):
+            corrected = replace(facts, project_tier="Standard", named_project=project)
+            fresh = access.link_result(
+                replace(run, tested=corrected), tested=corrected, as_of=CHECKED
+            )
+            self.assertEqual(fresh.policy_added_conditions, ("project_tier",))
+            for count in (run.numerator, 7):
+                other = replace(
+                    run, tested=replace(corrected, named_project=False), numerator=count
+                )
+                expected = replace(self.study, results=(fresh, other))
+                (control,) = rates.leaderboards(evaluations=[expected])
+                saved = self._board_with_older_link(linked, other, keep_checks=True)
+                saved["observations"][0]["policy_conditions"] = None
+                for resave in (False, True):
+                    board = json.loads(json.dumps(saved))
+                    if resave:
+                        restored = rates.Evaluation.from_board(board)
+                        (board,) = rates.leaderboards(evaluations=[restored])
+                    source = board["observations"][0]
+                    source["tested"].update(
+                        project_tier="Standard", named_project=project
+                    )
+                    restored = rates.Evaluation.from_board(board)
+                    (actual,) = rates.leaderboards(evaluations=[restored])
+                    for key in ("ranked", "unranked"):
+                        self.assertEqual(actual[key], control[key])
+                    self.assertEqual(
+                        actual["observations"][0]["policy_added_conditions"],
+                        ["named_project", "project_tier"],
+                    )
+                    again = rates.Evaluation.from_board(json.loads(json.dumps(actual)))
+                    self.assertEqual(rates.leaderboards(evaluations=[again]), [actual])
+
+    def test_a_policy_supplied_program_still_needs_evidence_without_the_rules(self):
+        linked, other = self._retention_study(shared=True)
+        linked = replace(linked, policy_added_program=True)
+        for status, available in (
+            ("unknown", True),
+            ("unavailable", True),
+            (linked.safeguards, None),
+            (linked.safeguards, False),
+            (linked.safeguards, True),
+        ):
+            study = replace(self.study, results=(linked, other))
+            (saved,) = rates.leaderboards(evaluations=[study])
+            for row in saved["observations"]:
+                row["safeguards"] = status
+                row["tested"]["model_access"] = available
+            full = rates.Evaluation.from_board(saved)
+            (expected,) = rates.leaderboards(evaluations=[full])
+            source = saved["observations"][0]
+            del source["policy_conditions"], source["policy_rules"]
+            restored = rates.Evaluation.from_board(json.loads(json.dumps(saved)))
+            (board,) = rates.leaderboards(evaluations=[restored])
+            self.assertEqual(board["unranked"], expected["unranked"])
+            self.assertFalse(board["ranked"])
+            self.assertTrue(board["observations"][0]["policy_added_program"])
+            self.assertEqual(
+                board["observations"][0]["access_rules_url"], linked.access_rules_url
+            )
+
     def test_older_policy_additions_still_require_third_party_model_access(self):
         linked, other = self._retention_study()
-        saved = self._board_with_older_link(linked, other)
-        self.assertEqual(
-            saved["observations"][0]["policy_added_conditions"], ["retention"]
-        )
-        for observation in saved["observations"]:
-            observation["tested"]["model_access"] = None
-        self._assert_withdrawn_link(saved)
+        for filled in (False, True):
+            saved = self._board_with_older_link(linked, other)
+            source = saved["observations"][0]
+            self.assertEqual(source["policy_added_conditions"], ["retention"])
+            if filled:
+                # A later writer can fill in a missing list with null. The
+                # study's approval requirement cannot explain retention.
+                source["policy_conditions"] = None
+                source["additional_conditions"].append("individual_approved")
+            for observation in saved["observations"]:
+                observation["tested"].update(
+                    model_access=None, individual_approved=True
+                )
+            self._assert_withdrawn_link(saved)
 
     def test_older_third_party_policies_need_a_definite_safeguards_outcome(self):
         linked, other = self._retention_study()

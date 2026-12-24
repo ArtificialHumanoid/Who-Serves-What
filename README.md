@@ -492,6 +492,9 @@ different retention setting.
 If every study checking retention also checks approval, a retention-only
 report can make retention apply more widely. The same report can rule
 out another program that tested a different retention setting.
+Even a report that repeats a check in isolation can change which
+measurements it applies to when another study joins. If the two
+reports then rule each other out, both keep their program unknown.
 
 The leaderboard rechecks each assignment against the final groups. A later
 retention check can separate a measurement from the only link
@@ -565,7 +568,9 @@ An unknown request setting cannot establish that fallback.
 For other providers, a study can cite a source without recording model
 access. An explicit denial invalidates the citation. If the record shows
 that a policy was checked, replay requires confirmed model access and
-a safeguards outcome. A study label such as `Content review` can describe
+a safeguards outcome. A program name supplied by the policy establishes
+that requirement even if the saved rules and checks are missing.
+A study label such as `Content review` can describe
 that outcome. Neither `unknown` nor `unavailable` establishes it.
 
 If the recorded fields rule out the corrected sign-in path or the saved
@@ -579,7 +584,9 @@ the link still requires a known retention setting. Some older records
 list only checks outside the sign-in path. Replay preserves that
 constraint even for checks the study already required. When a grant
 changes, replay uses the recorded checks to update the displayed
-requirements, including on rows with a missing rate.
+requirements, including on rows with a missing rate. For example, if a
+workspace study corrects a project grant from Blue to Standard, the
+project type stops separating runs unless independently required.
 
 ## Find hosts for your adapter
 

@@ -81,7 +81,7 @@ class Result:
             object.__setattr__(self, field, self.tested._study_fields(names))
         if type(self.policy_checks_outside_path) is not bool or (
             self.policy_checks_outside_path
-            and (not self.policy_conditions or self.policy_rules is not None)
+            and (self.policy_rules is not None or not self._fits_extra_checks())
         ):
             raise ValueError("Only older policy check lists can omit the sign-in path")
         if self.policy_rules is not None and (
@@ -135,7 +135,7 @@ class Result:
         outside = set(self.policy_added_conditions or ())
         if self.policy_checks_outside_path:
             # Even checks shared with the study were outside the original path.
-            outside.update(self.policy_conditions)
+            outside.update(self.policy_conditions or ())
         return extra.issubset(self.additional_conditions or ()) and outside.isdisjoint(
             conditions._path_fields()
         )
@@ -146,10 +146,30 @@ class Result:
             self.policy_added_conditions or ()
         )
 
+    def _fits_extra_checks(self):
+        """Could an early link have recorded this list of off-path checks?"""
+        if self.policy_conditions:
+            return "model_access" not in self.policy_conditions
+        # A null list can also be a default filled in by a later writer.
+        # The study alone must be able to explain every added field, even
+        # if the original grant has since been corrected.
+        study = self._study_requirements()
+        if not self.access_rules_url or not study:
+            return False
+        possible = self.tested._comparison_fields(study, any_grant=True)
+        return set(self.policy_added_conditions or ()) <= possible
+
+    @property
+    def _recorded_checks(self):
+        """An empty list of extra checks is distinct from an unrecorded list."""
+        if self.policy_checks_outside_path:
+            return self.policy_conditions or ()
+        return self.policy_conditions
+
     def _extra_policy_fields(self):
         """Identify checks beyond the sign-in path from the available evidence."""
-        if self.policy_conditions:
-            return self.tested._additional_fields(self.policy_conditions)
+        if self._recorded_checks is not None:
+            return self.tested._additional_fields(self._recorded_checks)
         if self.policy_added_conditions:
             # Older links can add companion fields for the study alone.
             study = self.tested._comparison_fields(self._study_requirements())
@@ -171,7 +191,9 @@ class Result:
         if self.policy_rules:
             return self._matches_snapshot
         required = self._study_requirements()
-        if not self.access_rules_url or self.tested is None:
+        if self.tested is None:
+            return not self.policy_added_program
+        if not self.access_rules_url:
             return not required or self.tested._supports_link(required)
         if (
             not access._present(self.access_rules_url)
@@ -179,8 +201,8 @@ class Result:
             or not self._checks_fit(self.tested)
         ):
             return False
-        if self.policy_conditions:
-            required.update(self.policy_conditions)
+        if self._recorded_checks is not None:
+            required.update(self._recorded_checks)
         elif self.policy_added_conditions:
             # Older observations recorded additions without identifying the
             # policy checks. Only a companion of a known field can be absent.
@@ -196,7 +218,11 @@ class Result:
             self,
             self.tested,
             required,
-            policy_link=bool(self.policy_conditions or self._extra_policy_fields()),
+            policy_link=bool(
+                self.policy_added_program
+                or self.policy_conditions
+                or self._extra_policy_fields()
+            ),
         )
 
     def _has_link(self):
@@ -211,7 +237,7 @@ class Result:
             return replace(
                 self,
                 program=None if self.policy_added_program else self.program,
-                additional_conditions=tuple(study),
+                additional_conditions=tuple(study) or None,
                 policy_added_program=None,
                 policy_conditions=None,
                 policy_checks_outside_path=False,
@@ -219,9 +245,9 @@ class Result:
                 policy_rules=None,
                 access_rules_url=None,
             )
-        if not self.policy_conditions:
+        if self._recorded_checks is None:
             return self
-        added = self.tested._policy_additions(study, self.policy_conditions)
+        added = self.tested._policy_additions(study, self._recorded_checks)
         if added == set(self.policy_added_conditions or ()):
             return self
         return replace(
@@ -262,15 +288,15 @@ class Result:
                 raise ValueError("Expected an integer pair with a positive denominator")
             row = {**row, "rate": Fraction(*rate)}
         result = cls(**row)
-        # The first check lists excluded sign-in fields. Later complete
-        # lists always include model access. Preserve the distinction before
-        # saving a board fills in missing keys with their current defaults.
+        # Early writers saved null when all checks were on the sign-in path.
+        # For those links, only the study could add comparison fields. Older
+        # writers omitted the key entirely. Full lists include model access.
         if (
             "policy_checks_outside_path" not in row
             and "policy_rules" not in row
             and "policy_added_program" not in row
-            and result.policy_conditions
-            and "model_access" not in result.policy_conditions
+            and "policy_conditions" in row
+            and result._fits_extra_checks()
         ):
             result = replace(result, policy_checks_outside_path=True)
         if (
@@ -564,15 +590,13 @@ def _matching_groups(reports, candidates, choices=None):
                 yield result, candidate, named, repeated
 
 
-def _program_matches(pending, candidates, choices=None, *, repeats_only=False):
+def _program_matches(pending, candidates, choices=None):
     """Distinguish competing programs from those with a supporting link."""
     matches = {result: (set(), set()) for result in pending}
-    for result, candidate, named, repeated in _matching_groups(
-        matches, candidates, choices
-    ):
+    for result, candidate, named, _ in _matching_groups(matches, candidates, choices):
         matching, linked = matches[result]
         matching.add(candidate)
-        if (not repeats_only or repeated) and any(s._has_link() for s in named):
+        if any(s._has_link() for s in named):
             linked.add(candidate)
     return matches
 
@@ -581,7 +605,7 @@ def _contested(result, proposal, programs, assigned, pending):
     """Can a competing study and this proposal exclude each other at the link?"""
     (key,) = proposal
     for other, keys in pending.items():
-        if key not in keys:
+        if other == result or key not in keys:
             continue
         pair = {result: proposal, other: proposal}
         matches = _program_matches(pair, {key: programs[key]}, assigned | pair)
@@ -652,6 +676,39 @@ def _infer_programs(programs, choices):
     return assigned
 
 
+def _repeated_programs(programs, available, assigned, choices):
+    """Check repeated declarations against all remaining unique matches."""
+    pending = [r for r in available if r not in assigned]
+    matches = defaultdict(list)
+    for report, key, named, repeated in _matching_groups(pending, programs, assigned):
+        matches[report].append((key, named, repeated))
+
+    # A report can repeat a declaration in one program and add a check
+    # in another. Both still count as competing matches.
+    contenders = {}
+    proposals = {}
+    for report, options in matches.items():
+        if len(options) != 1:
+            continue
+        key, named, repeated = options[0]
+        if key not in available[report] or not any(s._has_link() for s in named):
+            continue
+        # Reports that only repeat fixed policy fields cannot change a split.
+        if key in choices.get(report, ()):
+            contenders[report] = {key}
+        if repeated:
+            proposals[report] = {key}
+
+    # A check that repeats a split in isolation can change its scope
+    # when paired with a different study. Decide all proposals together.
+    return {
+        r: keys
+        for r, keys in proposals.items()
+        if r not in contenders
+        or not _contested(r, keys, programs, assigned, contenders)
+    }
+
+
 def _assign_programs(programs, reports):
     """Commit assignments only while each has a unique link in its final group."""
     available = {
@@ -669,14 +726,7 @@ def _assign_programs(programs, reports):
             if extra:
                 choices[result] = extra
         assigned = _infer_programs(programs, choices)
-        # A report can repeat a study declaration in one program and add a
-        # new check in another. Both still count as competing matches.
-        pending = (r for r in available if r not in assigned)
-        for result, (matches, repeated) in _program_matches(
-            pending, programs, assigned, repeats_only=True
-        ).items():
-            if len(matches) == 1 and repeated & available[result]:
-                assigned[result] = repeated
+        assigned.update(_repeated_programs(programs, available, assigned, choices))
 
         checked = _program_matches(assigned, programs, assigned)
         # A later declaration can separate an earlier match from its source.

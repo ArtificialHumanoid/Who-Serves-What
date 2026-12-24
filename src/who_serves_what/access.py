@@ -100,10 +100,12 @@ class Conditions:
         """Identify the settings shared by every rule for this sign-in path."""
         return self.path, tuple(getattr(self, name) for name in self._path_fields())
 
-    def _grant_checks(self, path):
-        """Return the evidence needed for a reported Daybreak grant."""
+    def _grant_checks(self, path, *, any_grant=False):
+        """Consider all grants only when reconstructing possible earlier checks."""
         _, field = _GRANTS[path]
-        return _daybreak_grants(path, getattr(self, field))
+        tiers = _TIERS if any_grant else (getattr(self, field),)
+        for tier in tiers:
+            yield from _daybreak_grants(path, tier)
 
     def _supports_link(self, required, *, check_path=False):
         """Require the named facts and verify any relevant grant, even if unused."""
@@ -124,11 +126,12 @@ class Conditions:
             fields.update(_GRANTS[path])
         return fields
 
-    def _comparison_fields(self, names):
-        """Resolve grant prerequisites for this tested configuration alone."""
+    def _comparison_fields(self, names, *, any_grant=False):
+        """Resolve prerequisites for the reported grant or a prior unknown grant."""
         fields = self._paired_fields(names)
         for path in _grant_paths(fields):
-            fields.update(c.condition for c in self._grant_checks(path))
+            checks = self._grant_checks(path, any_grant=any_grant)
+            fields.update(c.condition for c in checks)
         return fields
 
     def _policy_additions(self, study, policy):

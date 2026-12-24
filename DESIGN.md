@@ -649,12 +649,22 @@ Changing the path to a project invalidates that link because project
 sign-in already includes retention.
 
 Preserve this restriction in `policy_checks_outside_path` on the
-observation. When the flag is absent, infer it only if the record lacks
-both `policy_rules` and `policy_added_program` and has a nonempty check
-list without `model_access`. Later complete lists include model access.
-A value of `False` leaves the path unrestricted by this convention.
-If an earlier replay filled in the missing keys without recording the
-scope, the saved list alone cannot recover it.
+observation. An explicit flag takes precedence. If the flag,
+`policy_rules`, and `policy_added_program` are all absent, look for a
+`policy_conditions` entry. A nonempty list without `model_access`
+identifies the earlier format. Later complete lists include model access.
+
+An explicit `null` in that format recorded zero extra checks. For a
+linked study, accept that interpretation only when its own declarations
+could explain every added field under some earlier grant. For example,
+a workspace study that checked organization approval could have gained
+a project type check through a Blue grant. Recompute those fields using
+the corrected grant before ranking. An added retention check cannot come
+from approval alone, so it remains evidence of a policy.
+
+If the key is absent, the checks are unknown. Keep using the recorded
+additions as evidence. An earlier replay that filled missing keys
+with defaults may have erased the original distinction.
 
 For a linked program, store `policy_added_program` as `True` when
 the policy supplied the name and `False` when the study named it.
@@ -684,17 +694,16 @@ cannot supply a program match.
 For every citation with tested conditions, require a source URL and
 the same configuration as a new link. The study must identify the
 provider, product, access tier, settings, and safeguards. Keep a
-standalone citation without tested conditions as supplied. A third-party
+standalone study citation without tested conditions as supplied. A third-party
 citation can omit model access when there is no evidence of a policy
 check. An explicit denial invalidates the link.
 
-A nonempty list of checks or an addition unexplained by the study establishes
-that the link used a policy. For example, adding retention to a workspace
-study that only required approval establishes a policy check. Adding the
-paired user tier alone does not. Require confirmed model access and a
-definite safeguards outcome for a third-party policy link. Accept a
-descriptive label such as `Content review`. Reject `unknown` and
-`unavailable`.
+A policy-supplied program name, a nonempty list of checks, or an
+addition unexplained by the study establishes that the link used a
+policy. Even if only `policy_added_program=True` survives, require
+tested conditions, confirmed model access, and a definite safeguards
+outcome for a third-party policy link. Accept a descriptive label
+such as `Content review`. Reject `unknown` and `unavailable`.
 
 Check grant prerequisites even when the study supplied every field.
 For example, a Blue project grant requires a named project and
@@ -791,6 +800,15 @@ measurements need approval. Keep that distinction local to each
 program. A competing program still counts even when the report would
 introduce a new check there. Accept a repeated declaration only on a
 unique match with a supporting link.
+
+Check repeated declarations against the remaining studies that each
+have one supported match. Suppose only the Blue organization supplied
+a study checking both organization approval and retention. A Red study
+repeats those checks. Another Red study checks organization approval
+and individual approval. Together the Red reports make both retention
+and individual approval relevant within Red. If neither then matches
+the linked Red source, leave both unnamed. A report confined to fixed
+policy fields cannot change the split and needs no pairwise check.
 
 Recheck every assignment with all accepted declarations in place.
 A later check can split an earlier
