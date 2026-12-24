@@ -33,6 +33,9 @@ _PATH = re.compile(r"(?m)^\+\+\+ b/(.+?)\t?$")
 # How many records a run reads on their own. An edit of the store can touch
 # thousands of records at once, and most of what they state was listed before.
 _MOST_ALONE = 500
+# The time to compare a name grows with the square of its length. The longest one
+# that a source gave in a week had 136 characters.
+_LONGEST_NAME = 1000
 
 # What sources call a bundled benchmark, if that is not only its own name. The
 # bundled Code Migration scores belong to the subset in the Vals Index, and Vals
@@ -55,8 +58,9 @@ _EVALUATORS = {"Code Migration": "vals-ai"}
 _SCALES = {"percent": 1, "points": 1, "proportion": 100}
 # A table states its scores to one decimal place.
 _ROUNDING = Fraction(1, 20)
+# A plus or a percent sign can give a name or a number another meaning.
 _VERSIONED = re.compile(
-    r"(.+?)[\W_]*v?([0-9]+(?:\.[0-9]+)*)(?![+%])(?:[\W_]*overall)?[\W_]*",
+    r"(?![^+%]*[+%])(.+?)[\W_]*v?([0-9]+(?:\.[0-9]+)*)(?:[\W_]*overall)?[\W_]*",
     re.IGNORECASE,
 )
 _AA_INDEX = "artificial_analysis.artificial_analysis_intelligence_index"
@@ -87,8 +91,15 @@ def _joined(text):
 
 
 def _whole(name):
-    """Write a question mark for half a character, at which a source can cut a name."""
-    return name.encode("utf-8", "replace").decode("utf-8")
+    """
+    Refuse a name that is too long, and write a question mark for half a character.
+
+    A source can cut a name in the middle of a character pair.
+    """
+    name = name.encode("utf-8", "replace").decode("utf-8")
+    if len(name) > _LONGEST_NAME:
+        raise ValueError("The name is too long to compare")
+    return name
 
 
 def _order(version):
@@ -286,12 +297,15 @@ class _Names:
     def versioned(self, record, result):
         """Return the benchmark and the version that a result states."""
         name = result["source_data"]["dataset_name"]
-        index = result["evaluation_name"] == _AA_INDEX
+        index = (
+            result["evaluation_name"] == _AA_INDEX
+            and "AA Intelligence Index" in self.exact.values()
+        )
         if index:
             # AA states the version once for the whole record.
             details = record["source_metadata"]["additional_details"]
             name = f"AA Intelligence Index {details['api_intelligence_index_version']}"
-        stated = _VERSIONED.fullmatch(name)
+        stated = _VERSIONED.fullmatch(_whole(name))
         benchmark = self.exact.get(_joined(stated[1])) if stated else None
         if index and not benchmark:
             raise ValueError("The record states no version of the index")

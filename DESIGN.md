@@ -1062,14 +1062,17 @@ uploads of that week showed before the edit still counts.
 
 **Comparing names.** A result counts if its name is that of a bundled benchmark
 followed by a version, whatever the case and the punctuation. The word “Overall”
-can follow the version. `_ALIASES` in the module holds the other names that
-sources use for three of the benchmarks. If a similar name is another spelling
-of a benchmark, add it there without its version, beside the benchmark’s own
-name. AA’s records give the version of its index in a field of its own. Versions
-are compared number by number, so 4.10 is newer than 4.2. A model is known if a
-bundled result or an earlier run had its name, apart from the effort in brackets
-and the lab with which a bundled name can start. Another spelling of a known
-model is therefore listed once more.
+can follow the version. A name with a plus or a percent sign is at most a
+similar one, because the sign can change its meaning. `_ALIASES` in the module
+holds the other names that sources use for three of the benchmarks. If a similar
+name is another spelling of a benchmark, add it there without its version,
+beside the benchmark’s own name. AA’s records give the version of its index in a
+field of its own. Versions are compared number by number, so 4.10 is newer than
+4.2. A model is known if a bundled result or an earlier run had its name, apart
+from the effort in brackets and the lab with which a bundled name can start.
+Another spelling of a known model is therefore listed once more. A run does not
+compare a name of more than 1,000 characters, because that can take hours, and
+counts its record as unread.
 
 **What is kept.** The lists hold names, versions, and links, and no score,
 because each record keeps the terms of its source. What a run listed is stored

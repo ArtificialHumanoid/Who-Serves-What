@@ -399,10 +399,11 @@ class WatchTests(unittest.TestCase):
             "Terminal-Bench 5.0 - Overall Hardware",
             "Terminal-Bench 5.0-AA",
             "Terminal-Bench 5.0+",
+            "Terminal-Bench+ 5.0",
             "Terminal-Bench-Science 5.0",
             "Terminal-Bench",
             "XSTest (H)",
-            "XSTest 50% (overall)",
+            "XSTest 50 % (overall)",
         ):
             with self.subTest(name=name):
                 report = self.listed(result(name))
@@ -431,8 +432,12 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(set(names.exact.values()), described)
         self.assertNotIn("", names.parts)
         # The version is cut from a name before the name is looked up.
-        for name in (name for names in watch._ALIASES.values() for name in names):
-            self.assertIsNone(watch._VERSIONED.fullmatch(name), name)
+        for benchmark in described:
+            for name in watch._ALIASES.get(benchmark, (benchmark,)):
+                with self.subTest(name=name):
+                    self.assertIsNone(watch._VERSIONED.fullmatch(name))
+                    stated = names.versioned({}, result(f"{name} 9.1"))
+                    self.assertEqual(stated, (benchmark, "9.1"))
 
     def test_the_index_of_aa_has_its_version_in_the_record(self):
         index = result(
@@ -456,6 +461,12 @@ class WatchTests(unittest.TestCase):
             report = self.listed(index, **details)
             self.assertEqual(len(report["unread"]["records"]), 1)
             self.assertEqual(report["names"], [])
+        # The package can also stop comparing models on the index.
+        others = [group for group in BUNDLED if "Intelligence" not in group.benchmark]
+        with patch.object(rankings, "PUBLISHED", others):
+            report = self.listed(index, api_intelligence_index_version="5.1")
+        self.assertEqual((report["versions"], report["names"]), ([], []))
+        self.assertFalse(report["alert"])
 
     def test_a_model_is_known_under_its_other_spellings(self):
         for model, new in (
@@ -833,6 +844,18 @@ class WatchTests(unittest.TestCase):
         other = result("Vals Index - Code Migration v1.1", unit=SCORE)
         report = self.listed(other, model="lab-2-large", folder="vals-ai")
         self.assertEqual(report["unread"]["records"][0]["error"], "ValueError")
+        # Comparing a name that is much longer than any real one could take hours.
+        for length, compared in (1000, True), (1001, False):
+            name = "Terminal-Bench 5".ljust(length, "0")
+            for kind, model, stated in (
+                ("versions", "lab-2-large", result(name)),
+                ("names", "lab-2-large", result("Another benchmark", name)),
+                ("models", name, result("Terminal-Bench 4.1")),
+            ):
+                with self.subTest(length=length, kind=kind):
+                    report = self.listed(stated, model=model)
+                    self.assertEqual(len(report[kind]), compared)
+                    self.assertEqual(len(report["unread"]["records"]), not compared)
         # A server that refuses this reader is no reason to call a maintainer. A
         # page that has other rows now is one.
         self.store = Store()
