@@ -6,9 +6,11 @@ from . import (
     coreweave,
     fireworks,
     providers,
+    published_tables,
     rankings,
     rates,
     refresh,
+    watch,
 )
 from ._sources import CollectionError
 
@@ -19,7 +21,9 @@ __all__ = [
     "coreweave",
     "fireworks",
     "providers",
+    "published_tables",
     "rankings",
     "rates",
     "refresh",
+    "watch",
 ]

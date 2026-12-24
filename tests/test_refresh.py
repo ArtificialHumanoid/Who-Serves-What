@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from collections import Counter
 from copy import deepcopy
-from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from importlib import import_module
 from pathlib import Path
 from types import MappingProxyType
@@ -23,11 +23,11 @@ import test_fireworks as fw
 import who_serves_what
 from who_serves_what import (
     CollectionError,
-    _benchmarks,
     _sources,
     coreweave,
     fireworks,
     providers,
+    published_tables,
     rankings,
     rates,
     refresh,
@@ -339,6 +339,32 @@ class HostRefreshTests(unittest.TestCase):
                 self.assertEqual(len(report["sources"]["coreweave"]["captures"]), 1)
                 self.assertIn("(unchanged)", refresh.summary(report))
         self.assertEqual(accepted, before)
+
+    def test_another_basis_for_an_unchanged_offer_is_stored(self):
+        accepted = self.first()
+        source = refresh._SOURCES["fireworks"]
+        documented = partial(source.records, inferred=())
+        with patch.dict(
+            refresh._SOURCES, fireworks=source._replace(records=documented)
+        ):
+            result = self.run_hosts(accepted, day=1)
+            again = self.run_hosts(result["snapshot"], day=2)
+        self.assertEqual(
+            statuses(result), {"coreweave": "current", "fireworks": "updated"}
+        )
+        old, new = (
+            snapshot["data"]["fireworks"]["records"]
+            for snapshot in (accepted, result["snapshot"])
+        )
+        self.assertNotEqual(old, new)
+        self.assertEqual(new, [{**record, "basis": "documented"} for record in old])
+        self.assertFalse(again["report"]["changed"])
+        # The new words needed a second read of every page.
+        twice, once = (
+            len(run["report"]["sources"]["fireworks"]["captures"])
+            for run in (result, again)
+        )
+        self.assertEqual(twice, 2 * once)
 
     def test_a_corrected_limit_links_the_evidence_for_both_revisions(self):
         accepted = self.first()
@@ -1744,6 +1770,14 @@ class ScoreRefreshTests(unittest.TestCase):
         ]
         return rows, board
 
+    def test_a_board_without_a_named_model_has_nothing_to_accept(self):
+        nameless = aa.board([{**aa.FORGE, "model": None, "model_label": None}])
+        (item,) = self.run_scores(None, 0, nameless)["report"]["review"]
+        self.assertEqual(item["reason"], "unidentified_model")
+        result = self.run_scores(None, 0, nameless, approved=item["id"])
+        self.assertEqual(self.outcome(result)["status"], "current")
+        self.assertEqual(result["snapshot"]["data"], {})
+
     def test_each_score_keeps_its_location_basis_and_inputs(self):
         result = self.run_scores(None, 0, aa.board([aa.FORGE, aa.ANVIL]))
         snapshot = result["snapshot"]
@@ -2251,10 +2285,10 @@ class InventoryTests(unittest.TestCase):
                 "coreweave": "daily",
                 "fireworks": "daily",
                 "artificial_analysis": "on_demand",
-                "qwen_card": "by_hand",
-                "openai_launch": "by_hand",
-                "agent_board_capture": "by_hand",
-                "xstest_labels": "by_hand",
+                "qwen_card": "on_demand",
+                "openai_launch": "on_demand",
+                "agent_board_capture": "on_demand",
+                "xstest_labels": "on_demand",
             },
         )
         for name, entry in named.items():
@@ -2267,78 +2301,63 @@ class InventoryTests(unittest.TestCase):
                 ):
                     self.assertTrue(text.strip())
                 self.assertTrue(entry["manual_steps"])
-                self.assertIsNone(entry["runs"])
+                # Only the published tables have a state without a snapshot.
+                shipped = name in refresh.bundled()["health"]
+                for told_by_a_run in ("status", "confirmed_at", "runs", "covers"):
+                    self.assertEqual(entry[told_by_a_run] is not None, shipped)
                 self.assertEqual(entry["waiting"], [])
 
     def test_every_collector_of_the_package_is_listed(self):
         names = [
             module.name for module in pkgutil.iter_modules(who_serves_what.__path__)
         ]
-        self.assertEqual(
-            {
-                name
-                for name in names
-                if hasattr(import_module(f"who_serves_what.{name}"), "collect")
-            },
-            {
-                name
-                for name, entry in self.entries().items()
-                if entry["refreshed"] != "by_hand"
-            },
-        )
+        collectors = {
+            name
+            for name in names
+            if hasattr(import_module(f"who_serves_what.{name}"), "collect")
+        }
+        # One module reads all of the published tables.
+        collectors.remove("published_tables")
+        self.assertEqual({*collectors, *published_tables._TABLES}, set(self.entries()))
 
-    def test_every_comparison_entered_by_hand_belongs_to_one_dated_source(self):
+    def test_the_shipped_tables_are_listed_with_their_dates_and_counts(self):
         named = self.entries()
-        manual = [e for e in named.values() if e["refreshed"] == "by_hand"]
-        rows = Counter()
-        for entry in manual:
-            entered = [
-                e
-                for e in (*_benchmarks.PUBLISHED, *rates.PUBLISHED)
-                if e.source_url == entry["url"]
-            ]
+        shipped = refresh.bundled()
+        compared = (*rankings.PUBLISHED, *rates.PUBLISHED)
+        results = 0
+        for name in published_tables._TABLES:
+            entry = named[name]
+            urls = {row["source_url"] for row in shipped["data"][name]["editions"]}
+            found = [e for e in compared if e.source_url in urls]
+            self.assertEqual({entry["source_date"]}, {e.source_date for e in found})
+            # A table can only be read after its own date.
+            self.assertLessEqual(entry["source_date"], entry["confirmed_at"])
             self.assertEqual(
-                [
+                Counter(
                     (row["benchmark"], row["version"], row["results"])
                     for row in entry["covers"]["comparisons"]
-                ],
-                [(e.benchmark, e.version, len(e.results)) for e in entered],
+                ),
+                Counter((e.benchmark, e.version, len(e.results)) for e in found),
             )
-            self.assertEqual({entry["source_date"]}, {e.source_date for e in entered})
-            # A table can only be compared with its source after its own date.
-            self.assertLessEqual(entry["source_date"], entry["confirmed_at"])
-            rows[entry["url"]] += sum(len(e.results) for e in entered)
-        entered = (*_benchmarks.PUBLISHED, *rates.PUBLISHED)
-        self.assertEqual(sum(rows.values()), sum(len(e.results) for e in entered))
-        self.assertEqual(
+            results += sum(row["results"] for row in entry["covers"]["comparisons"])
+        self.assertEqual(results, sum(len(e.results) for e in compared))
+        self.assertIn(
+            {
+                "view": "model",
+                "task": "terminal",
+                "benchmark": "Terminal-Bench",
+                "version": "2.1",
+                "results": 5,
+            },
             named["qwen_card"]["covers"]["comparisons"],
-            [
-                {
-                    "view": "model",
-                    "task": "terminal",
-                    "benchmark": "Terminal-Bench",
-                    "version": "2.1",
-                    "results": 5,
-                }
-            ],
         )
         self.assertEqual(
             [
                 (c["request_category"], c["outcome"], c["results"])
                 for c in named["xstest_labels"]["covers"]["comparisons"]
             ],
-            [("harmless", "compliance", 4), ("harmful", "model_refusal", 4)],
+            [("harmful", "model_refusal", 4), ("harmless", "compliance", 4)],
         )
-
-    def test_a_comparison_from_an_unlisted_table_is_refused(self):
-        for module in (_benchmarks, rates):
-            unlisted = replace(module.PUBLISHED[0], source_url="https://example.org")
-            with (
-                self.subTest(module=module.__name__),
-                patch.object(module, "PUBLISHED", (unlisted,)),
-                self.assertRaisesRegex(ValueError, "https://example.org"),
-            ):
-                refresh.inventory()
 
     def test_a_change_to_one_entry_leaves_the_others_alone(self):
         found = refresh.inventory()
@@ -2714,7 +2733,10 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("| daily | 2026-12-20 | 1 of 1 | 2 serverless offers |", table[2])
         self.assertIn("| on demand. The API needs", table[4])
         self.assertIn("published copy. | never |  |  | AA's other boards", table[4])
-        self.assertIn("change. | 2026-12-23 |  | 1 comparison, 5 results |", table[5])
+        day = refresh.bundled()["health"]["qwen_card"]["confirmed_at"][:10]
+        runs = r"\d+ of \d+[^|]*"
+        holds = r"\d+ comparisons?, \d+ results"
+        self.assertRegex(table[5], rf"\| {day} \| {runs}\| {holds} \|")
         # Later runs add how often a source was confirmed, and the longest gap.
         moved = refresh.run(
             result["snapshot"], replay=pages({cw.GUIDE: MOVED}), now=DAY[1]

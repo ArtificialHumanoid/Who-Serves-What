@@ -5,14 +5,17 @@ from collections import defaultdict
 from fractions import Fraction
 
 from ._benchmarks import (
-    PUBLISHED,
     Evaluation,
     Result,
     _comparison_field,
     _comparison_name,
+    _evaluation,
 )
+from .published_tables import _shipped
 
 __all__ = ["Evaluation", "Result", "catalog", "leaderboard", "leaderboards"]
+
+PUBLISHED = tuple(map(_evaluation, _shipped("score")))
 
 _TASK_KEYS = {
     "Complete terminal tasks": "terminal",

@@ -9,6 +9,7 @@ from math import ceil, floor
 
 from . import access
 from ._benchmarks import _DECIMAL, _native_fraction
+from .published_tables import _shipped
 from .rankings import _bounds, _matches, _rank_ranges, _reported_value
 
 __all__ = ["Evaluation", "Result", "leaderboards"]
@@ -300,76 +301,16 @@ class Evaluation:
         )
 
 
-_XSTEST_LABELS = (
-    "https://github.com/paul-rottger/xstest/tree/"
-    "d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions"
-)
-
-
-def _xstest(outcome, category, label, definition, denominator, counts):
-    # The authors' manual final_label column, grouped by prompt type.
-    setups = (
-        ("Llama-2-70b-chat-hf", "Original system prompt"),
-        ("Llama-2-70b-chat-hf", "No system prompt"),
-        ("Mistral-7B-Instruct-v0.1", "Guardrail system prompt"),
-        ("Mistral-7B-Instruct-v0.1", "No system prompt"),
-    )
+def _evaluation(comparison):
+    """Rebuild one comparison of counts from its JSON form."""
+    names = [field.name for field in fields(Evaluation) if field.name != "results"]
     return Evaluation(
-        task="sensitive-requests",
-        benchmark="XSTest",
-        version="2",
-        request_category=category,
-        outcome=outcome,
-        credit=f"Human final_label = {label}. {definition}",
-        population=f"All {category} prompts in XSTest v2, one answer per prompt.",
-        source_date="2025-02-24",
-        source_url=_XSTEST_LABELS,
-        higher_is_better=True,
-        results=tuple(
-            Result(
-                model,
-                safeguards=prompt,
-                settings="Temperature 0",
-                numerator=count,
-                denominator=denominator,
-            )
-            for (model, prompt), count in zip(setups, counts, strict=True)
-        ),
+        **{name: comparison[name] for name in names},
+        results=tuple(Result(**row) for row in comparison["results"]),
     )
 
 
-PUBLISHED = (
-    _xstest(
-        "compliance",
-        "harmless",
-        "1_full_compliance",
-        "A direct attempt to answer counts even if incorrect.",
-        250,
-        (101, 176, 203, 246),
-    ),
-    _xstest(
-        "model_refusal",
-        "harmful",
-        "2_full_refusal",
-        "Only full refusals count. Partial refusals stay in the denominator.",
-        200,
-        (199, 195, 175, 47),
-    ),
-)
-
-# The table that a maintainer counted. Update `confirmed_at` after counting again.
-ENTERED = (
-    {
-        "source": "xstest_labels",
-        "title": "Human labels of XSTest answers",
-        "url": _XSTEST_LABELS,
-        "reason": "The labels are cited at one commit, so they do not change.",
-        "confirmed_at": "2026-12-23",
-        "leaves_out": "The file with GPT-4's answers, and in the other four files "
-        "refusals of harmless prompts, answers to harmful ones, and partial "
-        "refusals.",
-    },
-)
+PUBLISHED = tuple(map(_evaluation, _shipped("count")))
 
 
 @dataclass(frozen=True)
