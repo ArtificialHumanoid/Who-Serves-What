@@ -244,6 +244,7 @@ class WatchTests(unittest.TestCase):
         files = {path[5:]: text for _, path, text in self.store.files}
         files["vals-ai/lab/new/1.json"] = record("new-3")
         files["llm-stats/3.json"] = record("New 3", result("Terminal-Bench 4.1"))
+        files["a/4.json"] = record("new-3", result("Terminal-Bench 4.1 - Hardware"))
         self.store.add("Again", files, day=29)
         state = json.loads(json.dumps(first["state"]))
         kept = deepcopy(state)
@@ -265,7 +266,34 @@ class WatchTests(unittest.TestCase):
             self.assertEqual(left["versions"], [])
         # Earlier records can be read once more, for example after a repair.
         more = self.run_check(state | {"read_to": None}, now=NEXT, days=15)["report"]
-        self.assertEqual((more["records"], more["models"]), (5, []))
+        self.assertEqual(more["records"], 6)
+        self.assertEqual((more["models"], more["names"]), ([], []))
+
+    def test_every_run_adds_to_what_the_next_one_knows(self):
+        state, times = None, [NOW, NEXT, "2027-01-11T01:13:00+00:00"]
+        for n in (1, 2, 3):
+            # Each upload repeats the models and the names of those before it.
+            files = {
+                f"board-{n}/{m}.json": record(
+                    f"new-{m}", result("Terminal-Bench 4.1"), result(f"XSTest ({m})")
+                )
+                for m in range(1, n + 1)
+            }
+            files[f"board-{n}/9.json"] = record("new-1", result(f"Terminal-Bench {n}0"))
+            self.store.add("Upload", files, day=20 + n)
+            found = self.run_check(state, since=n, now=times[n - 1])
+            state, report = found["state"], found["report"]
+            dates = ["2026-12-21", "2026-12-22", "2026-12-23"]
+            for name, field, listed in (
+                ("versions", "version", ["10", "20", "30"][:n]),
+                ("versions", "listed_at", times[:n]),
+                ("models", "model", [f"new-{n}"]),
+                ("names", "name", [f"XSTest ({n})"]),
+                ("sources", "source", ["board-1", "board-2", "board-3"][:n]),
+                ("sources", "last_upload", dates[:n]),
+            ):
+                with self.subTest(run=n, field=field):
+                    self.assertEqual([entry[field] for entry in report[name]], listed)
 
     def test_a_version_counts_if_its_benchmark_is_bundled(self):
         for name, newer in (
@@ -332,6 +360,9 @@ class WatchTests(unittest.TestCase):
         names = watch._Names(described)
         self.assertEqual(set(names.exact.values()), described)
         self.assertNotIn("", names.parts)
+        # The version is cut from a name before the name is looked up.
+        for name in (name for names in watch._ALIASES.values() for name in names):
+            self.assertIsNone(watch._VERSIONED.fullmatch(name), name)
 
     def test_the_index_of_aa_has_its_version_in_the_record(self):
         index = result(
@@ -391,10 +422,28 @@ class WatchTests(unittest.TestCase):
                 report = self.listed(result("Terminal-Bench 4.1"), model=model)
                 self.assertEqual(report["models"], [])
 
+    def test_a_name_that_ends_in_half_a_character_is_listed_once(self):
+        # JSON can hold one half of a character pair, and UTF-8 cannot.
+        results = result("Terminal-Bench 4.1"), result("XSTest \ud83d")
+        cut = record("lab-9 \ud83d", *results)
+        state = None
+        for since, listed in (1, (["lab-9 ?"], ["XSTest ?"])), (2, ([], [])):
+            self.store.add("Upload", {f"a/{since}.json": cut})
+            found = self.run_check(state, since=since)
+            report = found["report"]
+            models = [entry["model"] for entry in report["models"]]
+            names = [entry["name"] for entry in report["names"]]
+            self.assertEqual((models, names), listed)
+            stored = json.dumps(found, ensure_ascii=False).encode("utf-8")
+            state = json.loads(stored)["state"]
+
     def test_a_record_that_no_upload_shows_is_read_alone(self):
         shown = record("shown", result("Terminal-Bench 4.1"))
+        self.store.add("Earlier")
         # An upload can lack a file, or show it damaged. Either is noticed.
-        self.store.add("Upload", {"a/m/1.json": shown, "a/m/2.txt": "No record.\n"})
+        first = self.store.add(
+            "Upload", {"a/m/1.json": shown, "a/m/2.txt": "No record.\n"}
+        )
         self.store.add(
             "Damaged",
             {"a/m/3.json": record("three", result("Terminal-Bench 4.1"))},
@@ -418,11 +467,12 @@ class WatchTests(unittest.TestCase):
         with patch.object(self.store, "pages", lambda *a, **k: pages(*a, **k) + alone):
             report = self.run_check()["report"]
             self.assertEqual(
+                [(entry["model"], entry["record"]) for entry in report["models"]],
                 [
-                    (m["model"], m["record"].rpartition("/")[2])
-                    for m in report["models"]
+                    ("shown", f"{STORE}blob/{first}/data/a/m/1.json"),
+                    ("three", f"{STORE}blob/{end}/data/a/m/3.json"),
+                    ("four", f"{STORE}blob/{end}/data/a/m%20n/4.json"),
                 ],
-                [("shown", "1.json"), ("three", "3.json"), ("four", "4.json")],
             )
             self.assertEqual(report["records"], 3)
             self.assertFalse(report["alert"])
@@ -452,16 +502,31 @@ class WatchTests(unittest.TestCase):
 
     def test_a_record_that_is_read_alone_does_not_date_its_source(self):
         self.store.add("Upload", {"old/1.json": record("one", result("XSTest 2"))})
-        moved = {"old/2.json": record("one", result("XSTest 2"))}
-        self.store.add("Renamed", moved, day=24, deliver=False)
-        address = f"{STORE}raw/{self.store.commits[-1]['id']}/data/old/2.json"
-        pages = [*self.store.pages(), {"url": address, "text": self.store.files[-1][2]}]
+        moved = {
+            path: record("one", result("XSTest 2"))
+            for path in ("old/2.json", "new/3.json")
+        }
+        end = self.store.add("Renamed", moved, day=24, deliver=False)
+        pages = [
+            *self.store.pages(),
+            *(
+                {"url": f"{STORE}raw/{end}/{path}", "text": text}
+                for _, path, text in self.store.files[1:]
+            ),
+        ]
         self.store.pages = lambda *_, **__: pages
-        report = self.run_check()["report"]
+        found = self.run_check()
+        report = found["report"]
         self.assertEqual(
             report["sources"],
-            [{"source": "old", "results": 2, "last_upload": "2026-12-22"}],
+            [
+                {"source": "new", "results": 1, "last_upload": None},
+                {"source": "old", "results": 2, "last_upload": "2026-12-22"},
+            ],
         )
+        self.assertIn("| `new` | 1 | Unknown |\n", watch.summary(report))
+        later = self.run_check(found["state"])["report"]["sources"]
+        self.assertEqual([row["last_upload"] for row in later], [None, "2026-12-22"])
 
     def test_an_edit_hides_nothing_that_an_upload_showed(self):
         # An edit can change every record of the week, and only some are read alone.
@@ -584,6 +649,13 @@ class WatchTests(unittest.TestCase):
                 "a/m/3.json": record("one"),
                 "a/m/4.json": [],
                 "a/m/5.json": {"model_info": {"id": 1, "name": "m"}},
+                "b/m/6.json": "{",
+                "vals-ai/m/7.json": record(
+                    "lab-2-large",
+                    result("Vals Index - Code Migration v1.1", score="1/0"),
+                ),
+                "vals-ai/m/8.json": record(None, result("Terminal-Bench 4.1")),
+                "vals-ai/m/9.json": "[" * 100_000,
             },
         )
         report = self.run_check()["report"]
@@ -596,6 +668,10 @@ class WatchTests(unittest.TestCase):
                 (1, "1.json", "JSONDecodeError"),
                 (2, "2.json", "KeyError('evaluation_results')"),
                 (1, "4.json", "TypeError"),
+                (1, "6.json", "JSONDecodeError"),
+                (1, "7.json", "ZeroDivisionError"),
+                (1, "8.json", "AttributeError"),
+                (1, "9.json", "RecursionError"),
             ],
         )
         self.assertTrue(report["alert"])

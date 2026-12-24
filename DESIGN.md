@@ -1027,7 +1027,7 @@ shows five lists.
 | List | Holds | Fails the run |
 | --- | --- | --- |
 | Newer versions | Each version of a bundled benchmark that is newer than the bundled one, until the package ships it | When it is first listed |
-| Scores that a source no longer states | Each bundled score that its table no longer states, and each score for Code Migration that differs from the one last read at Vals. Vals runs that benchmark, and OpenAI’s page quotes it | Yes |
+| Scores that a source no longer states | Each bundled score that its table no longer states, and each score for Code Migration that differs from Vals’s latest one among the new records. Vals runs that benchmark, and OpenAI’s page quotes it | Yes |
 | New models | Each model that has a result for a bundled version but is not in the package, once | No |
 | Similar names | Each name that resembles a bundled benchmark but is not one of its known names with a version, once | No |
 | Not read | How many records could not be read, by source and reason, and how many went beyond the 500 that a run reads one by one. Each table that could not be read | Yes, except for a table whose page or date could not be fetched |
@@ -1047,10 +1047,11 @@ the 45 bundled numbers, which is why the run also reads the tables.
 commits, each with its Git hash. The run reads every upload as one difference
 and checks each file in it against that hash. A record that no upload shows in
 its last state, such as an edited one, is read on its own, and so are the
-records of an upload that cannot be fetched. If any other request still fails
-after two more attempts, the run fails, and the next one starts from the same
-commit. A record that is not valid UTF-8 therefore fails every run until a
-maintainer acts, and the error names it. The store also rebuilds copies of its
+records of an upload that cannot be fetched. If more than 500 records are left
+after such an upload, or if any other request still fails after two more
+attempts, the run fails, and the next one starts from the same commit. A record
+that is not valid UTF-8 therefore fails every run until a maintainer acts, and
+the error names it or its upload. The store also rebuilds copies of its
 records after each upload, and the run leaves those out. Now and then an edit of
 the store changes thousands of its records at once. The run then reads 500 of
 them and counts the others, so that the next run can go on after the edit. What
@@ -1059,12 +1060,12 @@ the uploads of that week showed before the edit still counts.
 **Comparing names.** A result counts if its name is that of a bundled benchmark
 followed by a version, whatever the case and the punctuation. `_ALIASES` in the
 module holds the other names that sources use for three of the benchmarks. If a
-similar name is another spelling of a benchmark, add it there beside the
-benchmark’s own name. AA’s records give the version of its index in a field of
-its own. Versions are compared number by number, so 4.10 is newer than 4.2. A
-model is known if a bundled result or an earlier run had its name, apart from
-the effort in brackets and the lab with which a bundled name can start. Another
-spelling of a known model is therefore listed once more.
+similar name is another spelling of a benchmark, add it there without its
+version, beside the benchmark’s own name. AA’s records give the version of its
+index in a field of its own. Versions are compared number by number, so 4.10 is
+newer than 4.2. A model is known if a bundled result or an earlier run had its
+name, apart from the effort in brackets and the lab with which a bundled name
+can start. Another spelling of a known model is therefore listed once more.
 
 **What is kept.** The lists hold names, versions, and links, and no score,
 because each record keeps the terms of its source. What a run listed is stored
@@ -1154,8 +1155,8 @@ offer.
 | Where to read it | The registry and the outcomes of each published run for the benchmark sources are in the repository, with the scripts that compute the reports on health and coverage from them. For a provider catalog, the repository holds the accepted copy with its date, and no record of failures. The job’s own reports stay on its server | The schedule and the reasons are in the code. The state of each collector and the reports of its runs are in the private dataset. Workflow runs and the messages of the dataset’s commits are public | `refresh.inventory` with the published snapshot, and the summary of each run |
 
 Benchmark Heaven gives the fullest account of one run, because every registry
-entry has a row in it. Every Eval Ever is the only one that reads some sources
-daily and others weekly.
+entry has a row in it. Every Eval Ever is the only one that refreshes some
+sources daily and others weekly.
 
 This project publishes its record of runs in the snapshot, and Benchmark Heaven
 commits the outcomes for its benchmark sources to its repository. A reader can

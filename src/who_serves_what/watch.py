@@ -74,6 +74,11 @@ def _joined(text):
     return _slug(text).replace("-", "")
 
 
+def _whole(name):
+    """Write a question mark for half a character, at which a source can cut a name."""
+    return name.encode("utf-8", "replace").decode("utf-8")
+
+
 def _order(version):
     """Compare versions by their numbers. A date has none, so it comes first."""
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", version):
@@ -268,7 +273,7 @@ class _Names:
             # dot before a digit belongs to a version.
             joined = _joined(re.sub(r"^(\w+\.)+(?!\d)", "", name))
             if any(part in joined for part in self.parts):
-                return name
+                return _whole(name)
         return None
 
 
@@ -325,7 +330,14 @@ class _Findings:
             record = json.loads(text)
             for result in record["evaluation_results"]:
                 self._add(record, result, place)
-        except (AttributeError, KeyError, TypeError, ValueError) as error:
+        except (
+            ArithmeticError,
+            AttributeError,
+            KeyError,
+            RecursionError,
+            TypeError,
+            ValueError,
+        ) as error:
             # A missing field is named. Another message could quote a score.
             kind = repr(error) if isinstance(error, KeyError) else type(error).__name__
             first = {**place, "error": kind, "records": 0}
@@ -340,7 +352,7 @@ class _Findings:
                 self.related.append({"name": name, **place})
             return
         self.results[place["source"]] += 1
-        model = record["model_info"]["name"]
+        model = _whole(record["model_info"]["name"])
         key = _model_key(model)
         order = _order(version)
         stated = {"benchmark": benchmark, "version": version}
@@ -428,14 +440,16 @@ def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None)
       commit read, and the versions, models, and names that were listed.
       `report` lists the `versions` that are newer than the bundled ones until
       the package ships them, and the `changes`, scores that a table or its
-      evaluator no longer states. It lists each of the `models` that has a result
-      for a bundled version once, and each of the `names` that looks like a
-      bundled benchmark without stating one of its versions. `unread` counts the
-      records that could not be read, by source and reason, and the `edited`
-      ones beyond the number that a run reads one by one, and lists such tables.
-      `rewritten` tells that the store no longer has the last commit that was
-      read, so that records can be missing. `alert` tells whether a maintainer
-      is needed.
+      evaluator no longer states. It lists once each of the `models` that has a
+      result for a bundled version but is not in the package, and each of the
+      `names` that resembles a bundled benchmark but is not one of its known names
+      with a version. `unread` counts the records that could not be read, by
+      source and reason, and the `edited` ones beyond the number that a run reads
+      one by one, and lists such tables. `rewritten` tells that the store no
+      longer has the last commit that was read, so that records can be missing.
+      `sources` lists each source that had a result for a bundled benchmark, with
+      the number in this run and the day of its last upload, `None` if unknown.
+      `alert` tells whether a maintainer is needed.
 
     # Raises
     - `CollectionError` if the records could not be read. The next run then
@@ -461,9 +475,11 @@ def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None)
     changes, tables = _reread(recheck_after, replay)
     changes = found.changes() + changes
     rewritten = state["read_to"] not in (None, start)
-    # A source counts from its first result for a bundled benchmark.
-    for source in {*found.uploads, *found.results} & found.uploaded.keys():
-        found.uploads[source] = found.uploaded[source]
+    # A source counts from its first result for a bundled benchmark. A record that
+    # was read alone does not date it.
+    for source in {*found.uploads, *found.results}:
+        known = found.uploads.get(source)
+        found.uploads[source] = found.uploaded.get(source, known)
     report = {
         "checked_at": found.now,
         "since": commits[0]["date"] if commits else None,
@@ -583,5 +599,6 @@ def summary(report):
     ]
     for row in report["sources"]:
         source = code(row["source"]).replace("|", r"\|")
-        lines += [f"| {source} | {row['results']} | {row['last_upload']} |"]
+        uploaded = row["last_upload"] or "Unknown"
+        lines += [f"| {source} | {row['results']} | {uploaded} |"]
     return "\n".join(lines) + "\n"
