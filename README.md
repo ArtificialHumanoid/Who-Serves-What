@@ -6,6 +6,8 @@ Who-Serves-What ranks models on a benchmark you choose and checks CoreWeave
 and Fireworks for supported bases, LoRA rank limits, and upload requirements.
 You can also [compare compatible hosts](#compare-hosts-for-a-workload)
 by cost, time to first token, and output speed for your workload.
+For hosted models, [check access requirements](#check-model-access)
+by provider, product, model version, and tier.
 It offers a Python alternative to
 [Benchmark Heaven’s provider explorer](https://benchmarkheaven.com/provider-explorer)
 for choosing a host by adapter compatibility, which the explorer does not cover.
@@ -310,8 +312,8 @@ an unreported numerator unset. For example, 67% and 68% for the same
 
 Keep `provider`, `product`, `access_tier`, `safeguards`, and other `settings`
 with the run they describe. Use `access_rules_url` for documented rules
-that apply to that configuration, as tracked in
-[#3](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/3).
+that apply to that configuration, or [link a tested configuration](#link-a-tested-configuration)
+to a dated policy.
 Agreeing measurements of one configuration with the same positive
 denominator share a row. If several distinct links apply,
 `access_rules_url` holds the first and
@@ -344,6 +346,247 @@ saved = json.loads(json.dumps(board))
 study = rates.Evaluation.from_board(saved)
 assert rates.leaderboards(evaluations=[study]) == [board]
 ```
+
+## Check model access
+
+Which models qualify for reduced refusals under Daybreak Blue alone?
+This offline example compares the three releases in the
+[December 16, 2026 report](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/3).
+It assumes the user can already select each model in Codex.
+
+```python
+from dataclasses import replace
+
+from who_serves_what import access
+
+workspace = access.Conditions(
+    path="workspace", model_access=True, request_enabled=True,
+    workspace_approval="Daybreak Blue", user_tier="Daybreak Blue",
+)
+query = {
+    "provider": "OpenAI", "product": "Codex",
+    "access_tier": "Daybreak Blue", "as_of": "2026-12-16",
+}
+report = access.compare(workspace, **query)
+for row in report["results"] + report["review"]:
+    print(row["model_version"], row["status"], row["reason"])
+
+assert {r["model_version"] for r in report["results"]
+        if r["status"] == "reduced_refusals"} == {"GPT-6 Sol", "GPT-6 Luna"}
+
+red_workspace = replace(workspace, workspace_approval="Daybreak Red")
+astra = access.compare(red_workspace, model_version="GPT-6 Astra", **query)
+assert astra["results"][0]["status"] == "reduced_refusals"
+```
+
+The user's tier stays Blue. [OpenAI's table](https://help.openai.com/en/articles/20001258-openai-daybreak-trusted-access)
+gives GPT-6 Astra standard safeguards in the first workspace. Changing the
+workspace approval to Red changes the outcome. Reduced refusals describe
+the documented safeguards for authorized internal defensive work. They
+predict no particular answer or refusal rate.
+
+### Supply the access conditions
+
+Use `access.catalog(**query)` to inspect rules without account information.
+Each filter is optional and matches exactly. Omit `as_of` for the latest
+bundled snapshot. Supply a date as `YYYY-MM-DD` to use the most recent
+check on or before that day. The [source register](DESIGN.md#model-access)
+lists the releases covered by each snapshot.
+
+Choose the path used for the request. `model_access` records whether the
+account or project can use the selected model. Set it to `True` across
+several models only if that assumption applies to each. `request_enabled`
+records whether Daybreak is on for this request. Leave unknown facts
+unset. A missing control alone cannot establish that Daybreak is off.
+
+| `path` | Product and sign-in | Additional facts |
+| --- | --- | --- |
+| `individual` | Codex with the individual's ChatGPT account | `individual_approved` records individual Blue approval. It grants no API entitlement. |
+| `workspace` | Codex with a managed ChatGPT account | `workspace_approval` and the effective `user_tier` for that user or role. |
+| `project` | Responses API or Codex with a project key | `organization_approval`, `named_project` (a non-default project), and the effective `project_tier` for that project. |
+
+Use `"Standard"`, `"Daybreak Blue"`, or `"Daybreak Red"` for the
+tier and workspace or organization approval fields. For example, check
+the [Responses API](https://developers.openai.com/api/docs/guides/daybreak)
+with a Blue-enabled project in a Blue-approved organization.
+
+```python
+from who_serves_what import access
+
+project = access.Conditions(
+    path="project", model_access=True, request_enabled=True,
+    organization_approval="Daybreak Blue", named_project=True,
+    project_tier="Daybreak Blue",
+)
+api = access.compare(
+    project, provider="OpenAI", product="Responses API",
+    model_version="GPT-6 Astra", access_tier="Daybreak Blue",
+)
+(row,) = api["results"]
+assert row["program"] == "daybreak_blue"
+assert row["status"] == "standard_safeguards"
+assert row["reason"] == "organization_approval"
+```
+
+For GPT-6.2 and later, project comparisons also check `retention` when
+it can affect the outcome. Use `"standard"` for ordinary retention.
+For Zero Data Retention, use `"zdr_validated"` or `"zdr_unvalidated"`
+according to the project's Private Safety Processing status.
+
+- `results` separates `standard_safeguards`, `reduced_refusals`, and
+  `unavailable`. Unavailable applies to the requested configuration.
+- `review` holds `unknown` cases. Check `reason` for a missing fact,
+  conflicting evidence, or a configuration outside the catalog.
+- `rules` preserves the requirements, documented outcomes, sources, and
+  check dates. Save the whole report as JSON and pass the decoded report
+  to `access.replay` to recompute it from those rules.
+
+### Link a tested configuration
+
+If a study documents the tested conditions, replace its `rates.Result`
+before building the leaderboard. Use
+`result = access.link_result(result, tested=conditions, as_of=study_date)`
+with the test date and the study's own conditions.
+Use `standard_safeguards` or `reduced_refusals`
+for `safeguards` when the study establishes that status. The helper
+returns a copy with the policy URL and the study's `access.Conditions`
+in `result.tested`. It preserves counts and rates. Incomplete, conflicting,
+and already linked results stay unchanged.
+
+For the OpenAI Responses API, set `program` on `rates.Result` if the
+study reports it. The value must agree with the rule. The linked copy
+records the rule's program and whether the policy supplied the name
+in `policy_added_program`. For OpenAI Codex, leave `program` unset even
+on custom tiers.
+
+The leaderboard keeps different programs on separate rows. An original
+with the same `tested` conditions and no program shares a row with its
+linked copy when the program is unambiguous. If the original lacks
+`tested`, keeping both counts the run twice and can change other ranks.
+The leaderboard cannot tell whether a run with unknown conditions is
+the same run.
+
+If several programs match, the leaderboard leaves `program` unset.
+It considers each report's own requirements when finding possible
+programs. It combines unnamed reports only when the same programs
+match and the reports agree on the relevant settings.
+A report that fits A or B stays separate from one that fits
+C or D, even when their counts agree. If a study explicitly
+names a program, that statement can make another study's choice
+ambiguous even without a link. An inferred name cannot supply that
+independent evidence.
+
+Before combining studies that add requirements, the leaderboard checks
+each one against the linked sources for each program. If the study
+cannot join a program on its own, its requirements cannot decide which
+other study joins that program. The leaderboard repeats the comparison
+after ruling out ambiguous choices. If two studies each fit alone
+but exclude each other when paired, a third study with a missing
+rate cannot settle the choice between them.
+
+It then matches studies that repeat an existing requirement. For
+example, if a policy or study already separates measurements by
+retention alone, repeating that check leaves the grouping unchanged.
+This holds even when the study that established the split used a
+different retention setting.
+If every study checking retention also checks approval, a retention-only
+report can make retention apply more widely. The same report can rule
+out another program that tested a different retention setting.
+Even a report that repeats a check in isolation can change which
+measurements it applies to when another study joins. If the two
+reports then rule each other out, both keep their program unknown.
+
+The leaderboard rechecks each assignment against the final groups. A later
+retention check can separate a measurement from the only link
+supporting its program.
+
+The leaderboard also checks settings for products such as Codex
+that have no program.
+For example, when a project rule checks workspace approval, a study
+in a Red workspace cannot add an individual approval requirement
+to runs in a Blue workspace. The same distinction holds when the
+studies themselves specify workspace approval. Adding a report with
+no rate or study requirements leaves that distinction intact.
+
+For a custom access tier, pass the dated policy in `rules=` and use
+the same tier name in the rule and the study. For example, a custom
+tier can require a Blue workspace grant. Record the custom name in
+`result.access_tier` and the actual grant in `conditions.user_tier`.
+
+To require a setting from the study, name it in `additional_conditions`
+on the `rates.Result` with its `tested` conditions. For example,
+`additional_conditions=("retention",)` leaves a project measurement
+unlinked until the study reports retention, even if the model's rule
+leaves that setting optional. A second measurement of the same
+configuration cannot supply a policy link for the combined row while
+that evidence is missing. The rate and rank are unaffected. If the
+counts conflict, each separate unranked row keeps the links supported
+by its own reports.
+
+The leaderboard groups runs by the conditions for the sign-in path used.
+A Codex run with an individual sign-in and one with a project key keep
+separate rows even if both recorded three refusals in ten attempts.
+The bundled project rules ignore individual approval. If a custom
+rule checks another condition, such as retention for a workspace,
+`access.link_result` records its name in `result.additional_conditions`.
+The linked observation records all required policy fields in
+`result.policy_conditions`, including sign-in facts and checks the
+study already required.
+`result.policy_added_conditions` records only the fields linking added.
+For example, if both the study and the policy require retention,
+`retention` appears in the first list and stays out of the second.
+The leaderboard then compares retention across all otherwise matching
+measurements. If a project rule also checks workspace approval, the
+leaderboard compares both that approval and the user tier. For a
+workspace sign-in, a Blue or Red project grant requires a named
+project. That requirement applies only to runs with those grants.
+
+Even a source with a missing rate can identify retention
+as relevant. Its own row stays unranked. Different retention settings
+keep separate rows.
+The board's `observations` keep each source's facts, field declarations,
+and policy link for `rates.Evaluation.from_board`. New links also save
+the matching dated rules in `policy_rules`. Replay applies those rules
+to the saved facts. If the evidence is incomplete or the rules now
+give a different safeguards status, the link loses its influence on
+grouping and program assignment and disappears from the displayed
+rows. Correcting the sign-in path also withdraws a link to a rule for
+the original path. Another source's valid link can still appear on the
+combined row, even when neither policy names a program. The source
+observation keeps its original URL and program.
+For ranking, replay withdraws a name supplied only by that policy.
+A name reported by the study stays in effect. Older records without
+a program origin retain the recorded name.
+
+Without saved rules, replay can perform only the checks the recorded
+fields establish. A citation with `tested` needs a source URL, provider,
+product, access tier, settings, and safeguards. For OpenAI, the study
+must establish `standard_safeguards` or `reduced_refusals`. A Blue or
+Red request with `request_enabled=False` can support standard safeguards.
+An unknown request setting cannot establish that fallback.
+
+For other providers, a study can cite a source without recording model
+access. An explicit denial invalidates the citation. If the record shows
+that a policy was checked, replay requires confirmed model access and
+a safeguards outcome. A program name supplied by the policy establishes
+that requirement even if the saved rules and checks are missing.
+A study label such as `Content review` can describe
+that outcome. Neither `unknown` nor `unavailable` establishes it.
+
+If the recorded fields rule out the corrected sign-in path or the saved
+program conflicts with the OpenAI product and tier, the citation can no longer
+support another report. For example, a Blue Responses API result named
+`standard` keeps that name on its own row and loses the link.
+An explicit denial of model access or a project grant above the
+organization's approval invalidates an older Daybreak link even
+when linking added no fields. If an older link added retention,
+the link still requires a known retention setting. Some older records
+list only checks outside the sign-in path. Replay preserves that
+constraint even for checks the study already required. When a grant
+changes, replay uses the recorded checks to update the displayed
+requirements, including on rows with a missing rate. For example, if a
+workspace study corrects a project grant from Blue to Standard, the
+project type stops separating runs unless independently required.
 
 ## Find hosts for your adapter
 
@@ -801,7 +1044,8 @@ for source in refresh.inventory(refresh.published()):
     print("  manual", source["manual_steps"])
 ```
 
-- `refreshed` is the intended frequency: `daily` or `on_demand`.
+- `refreshed` is `daily` or `on_demand` for collectors and `by_hand` for
+  the two OpenAI access policy pages.
   `reason` says why a source is not daily. A source that your version of the
   package does not know is `unknown` and has no counts.
 - `runs` counts up to 30 recorded runs and says how many confirmed the source,
@@ -809,7 +1053,9 @@ for source in refresh.inventory(refresh.published()):
   is `None` for a source without a recorded run.
 - `confirmed_at` is the last time a run read the source and accepted what it
   found, changed or not. `source_date` is the date that a published table has
-  from its publisher.
+  from its publisher. For a manual policy source, `confirmed_at` gives
+  the latest check date in the package. `covers["access_rules"]` lists
+  the rule count, model count, and supporting references for each date.
 
 The summary of each run ends with the same list as a table.
 [DESIGN.md](DESIGN.md#tracking-by-source) shows it and compares it with

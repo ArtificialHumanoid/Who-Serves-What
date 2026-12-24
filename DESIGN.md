@@ -13,6 +13,9 @@
 - [Measured outcomes](#measured-outcomes)
   - [Ranking rounded percentages](#ranking-rounded-percentages)
   - [Counting XSTest responses](#counting-xstest-responses)
+- [Model access](#model-access)
+  - [Applying the rules](#applying-the-rules)
+  - [Preserving comparisons](#preserving-comparisons)
 - [Comparison with Benchmark Heaven and Every Eval Ever](#comparison-with-benchmark-heaven-and-every-eval-ever)
   - [Naming](#naming)
     - [Where the sources overlap](#where-the-sources-overlap)
@@ -259,9 +262,9 @@ same run.
 
 [`rates.leaderboards`](src/who_serves_what/rates.py) compares tested
 configurations. A model can appear more than once on the same board.
-Keep the exact release, provider, product, tier, safeguards, and other
+Keep the exact release, provider, product, tier, program, safeguards, and other
 settings with each observation. Leave unreported fields unknown. A link
-to the [access rules tracked in #3](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/3)
+to the [access rules](#model-access)
 can explain the conditions of a run. Those rules cannot establish its result.
 
 Each `rates.Evaluation` defines one task, benchmark edition, source,
@@ -376,6 +379,503 @@ partial refusal stays in its group’s denominator. For example, the original
 Llama 2 system prompt yielded 101 compliant answers out of 250 and 199 full
 refusals out of 200. These counts measure different behaviors on different
 requests.
+
+## Model access
+
+[`access`](src/who_serves_what/access.py) compares documented conditions
+for using a hosted model. These records stand on their own. They require
+no LoRA offering, benchmark result, credentials, or inference request.
+The [examples](README.md#check-model-access) show the distinction between
+the model a caller can use and the safeguards that apply to a request.
+
+| Check date | Scope and source |
+| --- | --- |
+| 2026-12-16 | The Blue cases for GPT-6 Sol, Luna, and Astra recorded in [issue #3](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/3). The issue preserves the historical comparison. The provider links lead to live pages. |
+| 2026-12-22 | The general-purpose releases in the [Responses API table][daybreak-api]. These cover GPT-5.6 Sol, Terra, and Luna, GPT-6 Sol, Luna, and Astra, GPT-6.1 Sol and Terra, GPT-6.2 Astra and Sol, and GPT-6.3 Astra. The [access table][daybreak-table] gives the safeguards and the [admin guide][daybreak-admin] identifies the controls. |
+
+The catalog covers Codex and the Responses API. Dedicated Cyber models,
+account plans, client-specific defaults, and announced future changes
+fall outside these snapshots. A check date tells when the policy was
+observed. It does not establish when the policy took effect.
+
+### Applying the rules
+
+Each `Rule` identifies the provider, exact model version, product,
+access tier, and sign-in path. Its `program` records the API value for
+that tier. For general-purpose models, even a Red-approved organization
+uses the Blue program value for reduced refusals. A project can therefore
+send the same value for GPT-6 Sol and Astra and receive different
+treatment. A conditional OpenAI Codex rule must leave `program` unset,
+including for a custom tier. The caller supplies the effective request
+state for the selected client.
+
+Every conditional OpenAI Responses API rule must name a program.
+Standard uses `standard`. Blue and Red use `daybreak_blue`. A custom
+tier can name its own program. A missing or blank program, a program
+that conflicts with a built-in tier or product, and a Standard rule
+claiming reduced refusals all need review. None can validate a
+measurement. An unconditional denial needs no program.
+
+Each `Requirement` names a condition, its accepted values, and the
+outcome if it fails. Apply the requirements in order. Reordering or
+repeating values within one requirement leaves its meaning unchanged.
+If a check accepts every possible value, keep it in the source record
+and omit it when comparing rules, deciding access, and linking studies.
+For example, accepting all retention settings lets a study omit retention.
+
+Check model access first. For OpenAI's Blue and Red tiers, check
+request activation next. On an available general-purpose model,
+turning Daybreak off yields standard safeguards. With Daybreak on,
+a workspace user needs the appropriate grant, and a named project
+needs its own enablement in an approved organization. Individual
+approval applies only to the approved ChatGPT sign-in.
+
+For an active request, a user or project grant above the reported
+approval needs review. Check for that conflict at the first sign-in
+check. Earlier checks still apply in order. For example, if a custom
+rule checks retention before request activation, passing that check
+allows a disabled request to use its usual fallback.
+
+Check both sides of each grant and approval pair used by the rule.
+For example, a project rule can also require a Blue workspace user.
+A Blue grant in a Standard workspace needs review regardless of which
+field the rule checks first. If the rule requires a grant on another
+path, verify its approval and, for a project grant, its named project.
+An approval check alone does not require the study to report a grant.
+
+Apply the minimum checks only if a source supplies at least one
+requirement that can fail. Otherwise, an explicit denial stays
+`unavailable` even when Daybreak is off. Any other claim lacks
+evidence and goes to `review`.
+Neither case can supply a policy link for a measurement.
+
+Apply the same minimum checks to every conditional rule, even if it
+omits one of them. OpenAI's Responses API requires a project even
+when a caller supplies a custom tier. An individual sign-in cannot
+qualify for Red.
+
+First exclude source checks that can never fail or follow an unavoidable
+fallback. Otherwise, a redundant Blue-or-Red check after a Red-only
+check could displace the minimum Blue check. Match each remaining
+check by its condition and original accepted values. If the source
+supplies a required check, keep its explicit outcome on failure.
+For example, a source can leave the outcome of a failed user tier
+check unknown. Only the first occurrence of an identical test can
+fail. A more permissive test still needs the minimum check. A rule
+that assigns standard safeguards after denying model access contains
+conflicting evidence and goes to review.
+
+Recheck the order after filling gaps. For example, a Blue workspace
+requires Blue or Red approval. If a source then tests for Standard
+approval, no request can reach a user grant check that follows it.
+Restore the minimum user grant check in its usual position. Repeat
+until every source check standing in for a minimum can still fail.
+Each repetition restores at least one minimum check.
+
+The source supplies any further model-specific checks. For a Blue user
+on Astra, check the surrounding approval again for Red. The user can
+keep Blue in a Red-approved workspace.
+
+If a missing fact could change the outcome, return `unknown` in `review`.
+When successive checks use the same missing fact, only values that
+passed the earlier checks reach the next one. A check that rejects
+them all ends evaluation of that rule. A check that accepts them
+all cannot trigger its fallback. For example, after a Red-only check,
+a Blue-or-Red check on the same field cannot fail. Keep both checks
+in the saved rule and ignore the second when comparing sources.
+In the reverse order, Standard fails the first check and Blue fails
+the second. At that second check, accepting Standard or Red has the
+same effect as accepting Red alone. Standard has already failed.
+
+Compare only the values that can reach each check. If no value can
+pass, use that check's fallback for every request that reaches it.
+Later checks and the rule's success outcome remain in the source
+record. They cannot change the decision or add study requirements.
+Recheck the minimums after adding shared grant prerequisites.
+For example, a rule that accepts only Blue approval cannot pass the
+approval check implied by a Red project grant. A project type check
+after that approval is unreachable. On the Blue project path, restore
+the mandatory named-project check in its usual position. On a workspace
+path with an additional project grant, the unreachable check adds no
+study requirement. The same rules apply when the source states the
+Red approval explicitly.
+
+For an unreported grant, check the prerequisites of each tier that
+could pass the rule. Suppose a workspace rule also requires a Blue
+or Red project grant and otherwise returns `unavailable`. Standard
+fails the tier check. Blue and Red both require a named project.
+On a default project, all three possibilities give `unavailable`,
+even when the project tier is unknown.
+
+For an individual who can use GPT-6 Astra, standard safeguards apply
+whether Blue is on or off. The comparison can establish this outcome
+even if the study omits the setting. Likewise, a default project cannot
+use an explicitly requested Daybreak program regardless of the
+organization's approval.
+
+For project access to GPT-6.2 and later, the provider describes stricter
+safeguards under Zero Data Retention without validated Private Safety
+Processing. Leave the precise status in review in that case.
+
+### Preserving comparisons
+
+Supply `rules=` with complete dated snapshots per provider. Add a new
+snapshot when a table changes. Select the newest check on or before
+`as_of` for each provider **before** applying model and tier filters.
+This keeps removed rows from reappearing with obsolete terms.
+Undated evidence needs review.
+
+Compare sources using the same ordered requirements used to decide
+access and link measurements. Include prerequisites shared by all
+qualifying grants. For example, if two workspace rules require a
+Blue or Red project grant, they can agree even when only one states
+that the project must be named. If Standard also qualifies, the
+named project applies only to the Daybreak grants. An unconditional
+requirement for a named project would then change the rule.
+
+Keep tier-specific fallbacks in order. A missing workspace approval
+can leave the outcome uncertain even when a later project check would
+deny access. When several checks explain the same result, the completed
+order determines the reason. For example, the inferred project checks
+consider organization approval before project type.
+
+Agreeing sources share a decision and retain their individual links.
+Conflicting rules stay in `review`.
+
+The JSON report stores the filters, supplied facts, and full matching
+rules, including their requirements in the order supplied.
+`access.replay` reads those inputs and ignores saved decisions and
+subsequent catalog updates.
+
+`access.link_result` connects a [measured outcome](#measured-outcomes)
+to one documented URL only if the tested provider, product, exact model,
+tier, safeguards, settings, and required conditions are known and agree.
+Require the fields in reachable checks from any agreeing source, the
+minimum checks for the selected path, and any additional settings
+the study identifies for comparison.
+
+Match the study's access tier to the rule by exact name. If the study
+reports a `program`, match that value too. A successful link records
+the policy's program on the copy of the result. The program identifies
+the tier's API setting. The study's `request_enabled` still determines
+whether the request used it.
+
+For OpenAI's Standard, Daybreak Blue, and Daybreak Red tiers, also
+verify the tier against the tested sign-in path. A custom tier can require a Blue
+grant without sharing its name. In that case use the rule's checks
+and verify the approval behind any reported grant.
+
+A Standard run requires evidence that Daybreak was off. The study can
+omit the grant unless a rule checks it. If a workspace rule checks
+for a Blue or Red project grant and falls back to standard safeguards,
+a reported Standard project tier establishes that fallback. The study
+can omit organization approval and project type unless a source or
+the study explicitly requires them.
+
+If the study reports a Blue or Red grant, verify that the workspace
+or organization approved at least that tier. A project grant also
+requires confirmation that the study used a [named project][daybreak-admin].
+Leave the measurement unlinked if that evidence is missing or contradicts
+the grant, even when the safeguards are known.
+
+The caller supplies the conditions from the study. Each linked
+`rates.Result` keeps all these facts in `tested` for JSON replay.
+Grouping uses the sign-in path, model access, and request state,
+plus the approval and settings for that path. For instance, project
+access depends on organization approval, project type, project tier,
+and retention. The bundled project rules ignore personal and workspace
+permissions.
+
+List fields required by a study in `additional_conditions` even when
+the sign-in path already groups by them. For example, a project study
+can require `retention` for a model whose access rule leaves it optional.
+If retention is unknown, keep the measurement unlinked. Preserve the
+study's declaration in the source observation for replay, even if
+the policy also requires it. The ranked row already compares retention
+as part of the project settings.
+
+Custom rules can add conditions to a path. Preserve the values in
+`tested` and record the following sets of fields on each observation.
+
+| Field | What it records |
+| --- | --- |
+| `additional_conditions` | The study's declarations, extra policy checks, and their comparison fields. |
+| `policy_conditions` | All required policy fields, including sign-in facts and any fields the study also requires. |
+| `policy_added_conditions` | Fields added during linking. Subtract this subset from `additional_conditions` to recover the study's declarations. |
+
+Each linked observation also stores the matching dated rules in
+`policy_rules`. Include the original ordered requirements, accepted
+values, fallbacks, and source details from each agreeing rule. A
+combined row can have several sources, so keep each snapshot with
+its source observation.
+
+For example, if a project rule checks workspace approval, compare both
+the approval and the user tier. If the study already names the approval,
+only the tier needs adding. If it names both, linking adds neither.
+In both cases the approval remains a policy check. When replaying a
+comparison, require evidence for the policy and the study. A companion
+field such as the user tier may be unknown if neither requires it.
+A reported grant still needs supporting approval.
+
+Grouping by a sign-in setting does not establish that its value is
+required. For example, a project run always records retention, which
+some policies leave optional. Save the required fields when linking.
+On replay, run the original rules on the saved facts and verify the
+study requirements, grant prerequisites, program, source URL, and
+safeguards. For example, a known request setting of `False` fails to
+support a measurement claiming reduced refusals under the bundled
+Blue rules. An unsupported link gives its source no priority when
+grouping, supplies no program, and stays off the displayed rows.
+Preserve the original URL and rules in the observation.
+
+Validate the saved field lists using the path in the original rules.
+For example, a workspace rule can omit workspace approval from
+`additional_conditions` because the workspace path already compares it.
+If the study corrects its path to a project, the saved list is still
+well formed. The workspace rule no longer supports the measurement.
+
+Without saved rules, look for a single original path that accounts for
+all checks omitted from the extra fields. A policy addition must appear
+among the extra fields and cannot already belong to that path. For
+example, if the policy added individual approval, the original sign-in
+could not have been individual. This holds even if the record lists
+only the additions. If the corrected path fails either test, preserve
+the observation and withdraw the link.
+
+The earliest `policy_conditions` lists contained only checks outside
+the sign-in path. For example, a workspace policy could list retention
+even when the study already required it and linking added no fields.
+Changing the path to a project invalidates that link because project
+sign-in already includes retention.
+
+Preserve this restriction in `policy_checks_outside_path` on the
+observation. An explicit flag takes precedence. If the flag,
+`policy_rules`, and `policy_added_program` are all absent, look for a
+`policy_conditions` entry. A nonempty list without `model_access`
+identifies the earlier format. Later complete lists include model access.
+
+An explicit `null` in that format recorded zero extra checks. For a
+linked study, accept that interpretation only when its own declarations
+could explain every added field under some earlier grant. For example,
+a workspace study that checked organization approval could have gained
+a project type check through a Blue grant. Recompute those fields using
+the corrected grant before ranking. An added retention check cannot come
+from approval alone, so it remains evidence of a policy.
+
+If the key is absent, the checks are unknown. Keep using the recorded
+additions as evidence. An earlier replay that filled missing keys
+with defaults may have erased the original distinction.
+
+For a linked program, store `policy_added_program` as `True` when
+the policy supplied the name and `False` when the study named it.
+Leave it unset for links without a program and older observations
+with unknown origin. If a link fails on replay, use the study's own
+declarations for ranking, even when the policy has no program name.
+For example, if only the failed policy required standard retention,
+it cannot block a valid link from another source that allows the
+recorded retention setting. Remove a policy-supplied name before
+matching the report against other programs. Retain an explicit name
+or one of unknown origin. If this recovers an exact copy of another
+report, count it once and preserve both source observations.
+
+Older observations without `policy_rules` can still establish which
+fields must be present and which grants need approval. They can
+omit required sign-in fields from
+`policy_conditions` or lack the list entirely. Replay cannot recover
+an unrecorded requirement from a newer policy. Use recorded additions
+that the study's declarations and their dependencies cannot explain
+to identify settings for comparison. If linking added retention or
+individual approval, the corresponding fact must be present. A paired
+field can be absent when a reported value explains its inclusion.
+For instance, a known workspace approval can explain a missing user
+tier. If both are unknown, the link lacks supporting evidence and
+cannot supply a program match.
+
+For every citation with tested conditions, require a source URL and
+the same configuration as a new link. The study must identify the
+provider, product, access tier, settings, and safeguards. Keep a
+standalone study citation without tested conditions as supplied. A third-party
+citation can omit model access when there is no evidence of a policy
+check. An explicit denial invalidates the link.
+
+A policy-supplied program name, a nonempty list of checks, or an
+addition unexplained by the study establishes that the link used a
+policy. Even if only `policy_added_program=True` survives, require
+tested conditions, confirmed model access, and a definite safeguards
+outcome for a third-party policy link. Accept a descriptive label
+such as `Content review`. Reject `unknown` and `unavailable`.
+
+Check grant prerequisites even when the study supplied every field.
+For example, a Blue project grant requires a named project and
+sufficient organization approval. For OpenAI, require a definite
+safeguards outcome. Blue and Red also require a known request setting
+even if the saved checks omit activation. A disabled request can
+support standard safeguards but cannot support reduced refusals.
+Check a saved OpenAI program against the product and tier, too. Codex
+has no program, and a Blue Responses API link cannot support `standard`.
+An absent program remains unknown. A custom Responses API tier can
+still name its own program.
+
+The record cannot establish every check the policy and study shared.
+If `policy_added_conditions` is also
+absent, an unreported companion to a known approval or grant can still
+be identified as a comparison field. Keep reported fields as study
+requirements when their origin is ambiguous.
+
+Different programs define separate configurations even when the same
+policy URL covers both. For an unlinked report without a program,
+compare it with each candidate program separately. Use the tested
+settings, the additional conditions declared by the report and that
+program's sources, and their dependencies. For example, if only one
+program checks individual approval, that check cannot split two
+measurements of a different program.
+
+Separate configurations even when the product has no program. Start
+with policy checks. Within each group, identify the reports that
+declare each remaining setting. If every report that declares one
+setting also declares another, and some declare only the latter,
+compare the more widely declared setting first. Among independent
+settings, use those from linked reports first. Repeat within each
+resulting group until every applicable setting has been compared.
+Use the same procedure for each named program before matching
+unnamed reports.
+
+For example, suppose Blue and Red studies specify workspace approval
+and only the Red study specifies individual approval. Separate the
+workspaces before comparing individual approval within Red. A report
+declaring neither setting leaves both sets of declarations unchanged.
+
+First divide the sources naming each program by its policy fields,
+including any prerequisites of the reported grants. For each matching
+group, check whether the unnamed report adds fields beyond those
+already fixed by the policy. A report declaring retention can repeat
+one program's policy check and introduce a new check for another.
+
+When an unnamed report adds comparison fields, group it with the
+confirmed sources of each candidate program. Include the report's own
+declarations before deciding which settings apply. Only include the
+report in a program's joint comparison if it can join a linked source
+there on its own. Otherwise even a report with a missing rate could
+change which approval checks apply to two incompatible studies and
+cause one to receive the program name.
+
+Repeat the comparison with the remaining candidates. A competing program
+that matches only in the second comparison can depend on a report
+that will be rejected. Keep the original candidate for another round.
+When both comparisons rule out a choice, remove it and repeat before
+accepting any assignments. Propose an assignment only if both comparisons
+identify the same unique program with a supporting link.
+
+A source that names a program without supplying a link can make the
+choice ambiguous. An inferred match can add comparison fields but cannot
+provide independent evidence of a program. For example, suppose the
+only source naming program B tested a Red workspace. If another
+source explicitly names B in Blue, a Blue report may now have two
+possible programs. An inference alone cannot establish B in Blue.
+
+Check the proposed assignments together after excluding the other
+reports. Also pair each proposal with each remaining contender for
+the same program, keeping the confirmed sources in place. If both
+reports lose the supporting link when paired, withhold the proposal.
+Otherwise a third study could change which fields apply and break a
+tie between two incompatible studies, even without reporting a rate.
+Drop any proposal that lost support and repeat until all remaining
+proposals still have evidence. Apply them together and
+reconsider every unnamed report. For example, a confirmed workspace
+approval can rule out the only report that checks individual approval.
+Recheck the remaining reports without that condition before combining
+counts.
+Each round assigns another report or removes a possibility. If two
+reports each fit alone but exclude each other, keep both unnamed.
+
+Once those rounds stop, try the remaining reports against the groups
+they would join. A policy check is already fixed. For study checks,
+follow the report through each split. At each step compare the fields
+that determine the split with and without the report. If they stay
+the same throughout, the report repeats existing checks. A study that
+established a split by retention can itself end up on the other side
+of that split. If every study that checks retention
+also checks approval, checking retention alone can change which
+measurements need approval. Keep that distinction local to each
+program. A competing program still counts even when the report would
+introduce a new check there. Accept a repeated declaration only on a
+unique match with a supporting link.
+
+Check repeated declarations against the remaining studies that each
+have one supported match. Suppose only the Blue organization supplied
+a study checking both organization approval and retention. A Red study
+repeats those checks. Another Red study checks organization approval
+and individual approval. Together the Red reports make both retention
+and individual approval relevant within Red. If neither then matches
+the linked Red source, leave both unnamed. A report confined to fixed
+policy fields cannot change the split and needs no pairwise check.
+
+Recheck every assignment with all accepted declarations in place.
+A later check can split an earlier
+group. For example, a retention requirement can separate a measurement
+from the only linked source naming its program. If a match loses
+support or becomes ambiguous, exclude that program for that report
+and start again from the original sources. Each restart removes at
+least one possible pairing. Commit the assignments only when every
+report still has a unique match backed by a link in its final group.
+
+An older linked observation without a program keeps its link and its
+program stays unknown. Preserve the original observations for replay.
+
+After assignment, include any newly confirmed fields and recompute
+the candidate configurations for the remaining unnamed reports.
+Start from each program's policy requirements. Apply each unnamed
+report's declarations before splitting the studies into groups. Keep
+the confirmed configurations of the named sources it could join.
+Starting with the final groups can rule out every candidate when
+the report itself changes which checks apply. Two reports with the
+same facts might then appear to match even though one fits A or B
+and the other fits C or D.
+
+Only reports with the same candidates and the same values for each
+candidate's confirmed settings can share further study requirements.
+For example, suppose programs A and B both check workspace approval.
+A Red workspace study that checks individual approval cannot split
+two Blue workspace measurements, even if all three could belong to
+either program. A study of the same Blue configuration can still make
+individual approval relevant. A report that fits A or B also stays
+separate from one that fits B or C. These comparisons leave the
+program unknown and supply no policy link.
+
+Compare each grant with its paired approval even if only one is
+declared. Resolve further prerequisites using each run's own grant.
+For example, a workspace run that also reports a Blue or Red project
+grant needs a named project. A Standard grant on another run adds
+no such requirement. Project type always matters for project sign-in
+or when a study explicitly requires it. If a saved grant changes,
+recompute the fields supplied by linking from the recorded checks
+and the corrected grant. This also updates the displayed fields on
+a report without a rate. Keep the original field lists in the
+source observation.
+
+If one source requires workspace retention,
+use each observation's retention setting. A source can identify
+retention as relevant even when it omits the rate. Its row remains
+unranked and contributes no count or rate to the comparison.
+A known condition and an unknown condition remain distinct. When
+linking supplies the first record of the tested conditions, replace
+the original measurement to avoid counting it twice.
+
+Check the study requirements of the observations combined into each
+row. If evidence is missing or contradicts a required grant, leave the
+row unlinked. Keep its count bounds and rank, and retain the original
+links in the source observations. Conflicting counts produce separate
+unranked rows. A missing requirement for a report of six events cannot
+remove a valid link from a separate report of three. A source without
+a rate identifies no particular count, so its requirements apply to
+the entire configuration.
+
+The board keeps each source observation's original field names and
+values for replay. Multiple source URLs can still describe the same
+configuration. Save the dated report alongside the measurement to
+preserve the policy behind a live link.
+The bundled XSTest observations lack these access details and remain
+unlinked.
 
 ## Comparison with Benchmark Heaven and Every Eval Ever
 
@@ -812,6 +1312,16 @@ reading for the last four.
 | [Benchmark Heaven’s capture of AA’s coding agent board][capture] | On demand | 4 comparisons with 16 results | 74 of the 78 agent setups in the capture |
 | [Human labels of XSTest answers][labels] | On demand | 2 comparisons with 8 results | The file with GPT-4’s answers, and in the other four files refusals of harmless prompts, answers to harmful ones, and partial refusals |
 
+The inventory also lists two sources checked `by_hand`. The [Codex
+access table][daybreak-table] and [Responses API guide][daybreak-api]
+each account for 9 rules covering 3 models on December 16, 2026, and
+99 rules covering 11 models on December 22. Each rule counts once,
+under its primary URL. `covers["access_rules"]` lists the counts and
+supporting references by date. The summary totals the dated snapshots.
+`confirmed_at` gives the latest manual check date in
+[`access.PUBLISHED`](#model-access). These entries have no collector,
+run history, or claim about an account’s actual access.
+
 **Frequency.** `refreshed` is the intended frequency. Unless a caller names
 sources, `refresh.run` collects those called `daily`. The workflow names none,
 so this declaration decides what the scheduled run reads. How often a source
@@ -1142,7 +1652,7 @@ Ever calls it an adapter, which has nothing to do with a LoRA adapter.
 | | Benchmark Heaven | Every Eval Ever | Who-Serves-What |
 | --- | --- | --- | --- |
 | Schedule | Daily at 05:17 UTC, with a dry-run option. A price watch can start another run that reads prices only | Daily at 03:17 UTC, and on demand for one source or all, with a dry-run option. Each source is due daily or weekly | Daily at 06:23 UTC and on demand. Pull requests and library calls are dry runs. A [weekly check](#newer-benchmark-versions-and-models) publishes nothing |
-| Sources | The benchmark boards and vendor reports in its registry, DesignArena’s boards, Epoch’s capability scores, usage statistics from OpenRouter and Chutes, OpenRouter’s table of its providers’ data policies, and prices from OpenRouter and 16 provider catalogs | 28 scheduled collectors for leaderboards and other published results. It lists no provider’s offers | The LoRA documentation of two hosts. A library call can also read four published tables, and AA’s board with a key. The weekly check reads those tables and Every Eval Ever’s records |
+| Sources | The benchmark boards and vendor reports in its registry, DesignArena’s boards, Epoch’s capability scores, usage statistics from OpenRouter and Chutes, OpenRouter’s table of its providers’ data policies, and prices from OpenRouter and 16 provider catalogs | 28 scheduled collectors for leaderboards and other published results. It lists no provider’s offers | The LoRA documentation of two hosts. A library call can also read four published tables, and AA’s board with a key. The weekly check reads those tables and Every Eval Ever’s records. A maintainer checks two pages for the [access rules](#model-access) |
 | Evidence | Captured response bodies, each with its address, time, and hash. Each observation adds its dates and its [location in the source][observations] | Captured responses, each with its address, size, and hash, in a private dataset. For a source already hosted at a fixed revision, only the address and the revision. A public record names its source, the retrieval time, and the run that added it | The address, time, hash, location, and quoted row, cell, number, or count in each record. Only a private run stores the pages |
 | Checking a value | A program compares every number from its main sources, such as OpenRouter and AA’s coding agent board, with the captured body. A producer model and a critic model from another family review the collector of each main source with one or two example rows, each changed score of the other boards in the registry, and each vendor claim. If the review gives no usable answer, the program’s check suffices for a main source. Prices from the provider catalogs and Epoch’s scores get neither check in the repository’s code | A validator checks the format, and that each score lies within the range given for its metric. A few collectors also check a score against the source’s own counts, outputs, or logs. No step for all sources compares a score with the captured response | Every quoted location is read again in the captured page, and a second read has to agree. No model takes part |
 | Reordered tables | Unique identities survive reordering. A missing identity fails unless a reviewed record withdraws it, and a duplicate fails unless its rows are unchanged | The order of a list does not matter when a record is compared with earlier ones. A record that stores its rank counts as new when the rank changes. Two records in one run that differ only in ID and retrieval time fail it | Unique identities survive reordering, and duplicates fail. A row that a host or AA’s board no longer lists counts as withdrawn after a second read. A published table that lacks a described row fails |
@@ -1166,10 +1676,10 @@ offer.
 
 | | Benchmark Heaven | Every Eval Ever | Who-Serves-What |
 | --- | --- | --- | --- |
-| What is listed | 320 registry entries, one for each measure that a publisher reports for a version of a benchmark, so a score and its cost have separate entries. The prices from OpenRouter and the 16 provider catalogs, the usage statistics from OpenRouter and Chutes, OpenRouter’s table of data policies, DesignArena’s boards, and Epoch’s capability scores have collectors and no entry | 53 collectors. A test fails if one is missing | Seven sources, four of them published tables. A test fails if a collector is missing |
-| Intended frequency | One run for all sources is scheduled each day. The committed outcomes show a second full run on each day from December 17 to 21. The collection plan marks 113 entries as daily and 68 as manual snapshots, and the report on health repeats this. Each entry says whether its publisher states a schedule, which most do not, and recommends in words when to check | Each collector is declared daily or weekly, and the scheduler reads the declaration. Of the 28 scheduled ones, 22 are daily and 6 weekly. A source can be skipped while its version is unchanged | Each source is declared daily or on demand, and the daily run reads the declaration |
-| Actual frequency | For a benchmark source, the last good run, the start and length of a series of failures, and the number of runs. For a provider catalog, the last good day and the start of a series of failures. A source that has failed for three days or more is reported with the days since its last good data. The time between refreshes is not calculated | A report of every run with its date and outcome, and the date and status of the last run. The time between refreshes is not calculated | The time and outcome of the latest 30 runs, and the longest time without a confirmation |
-| Coverage | A row for each entry in every run, with the way it is collected, the outcome, the reason, and the number and dates of its observations. An entry that no run checked appears as such | The number of records produced, unchanged, and uploaded for each run, with the model and path of each unchanged or uploaded record. When a collector drops or excludes rows, also their number, that of all source rows, and examples of the reasons for the drops | The number of offers by deployment type and of results by comparison, with a sentence on what is left out |
+| What is listed | 320 registry entries, one for each measure that a publisher reports for a version of a benchmark, so a score and its cost have separate entries. The prices from OpenRouter and the 16 provider catalogs, the usage statistics from OpenRouter and Chutes, OpenRouter’s table of data policies, DesignArena’s boards, and Epoch’s capability scores have collectors and no entry | 53 collectors. A test fails if one is missing | Nine sources, including four published tables and two access policy pages. Tests check for missing collectors and unlisted primary sources of access rules |
+| Intended frequency | One run for all sources is scheduled each day. The committed outcomes show a second full run on each day from December 17 to 21. The collection plan marks 113 entries as daily and 68 as manual snapshots, and the report on health repeats this. Each entry says whether its publisher states a schedule, which most do not, and recommends in words when to check | Each collector is declared daily or weekly, and the scheduler reads the declaration. Of the 28 scheduled ones, 22 are daily and 6 weekly. A source can be skipped while its version is unchanged | The daily run reads the sources declared daily. Others are checked on demand or by hand |
+| Actual frequency | For a benchmark source, the last good run, the start and length of a series of failures, and the number of runs. For a provider catalog, the last good day and the start of a series of failures. A source that has failed for three days or more is reported with the days since its last good data. The time between refreshes is not calculated | A report of every run with its date and outcome, and the date and status of the last run. The time between refreshes is not calculated | The time and outcome of the latest 30 runs and the longest time without a confirmation for each collector. For access policies, the dates of manual checks |
+| Coverage | A row for each entry in every run, with the way it is collected, the outcome, the reason, and the number and dates of its observations. An entry that no run checked appears as such | The number of records produced, unchanged, and uploaded for each run, with the model and path of each unchanged or uploaded record. When a collector drops or excludes rows, also their number, that of all source rows, and examples of the reasons for the drops | Counts of offers by deployment type, results by comparison, and access rules and models by check date, with a sentence on what is left out |
 | Manual steps | 138 entries have a collector that can bring new scores. On each day from December 17 to 23, 88 to 90 of them kept their earlier scores after a failure. For 105 others, vendor reports and OpenRouter’s boards, the run compares the source with the accepted copy, and a change waits for a review. 60 are collected or reviewed by hand, 8 are readable only in a browser, and 9 are frozen or special cases. Every entry has instructions for collecting it. From AWS Bedrock, Azure, and Google Vertex AI, the run takes only the prices of models that somebody entered, so a new model is added by hand. So are details such as a provider’s country | 25 collectors are switched off, each with a reason, such as a frozen source or a file that somebody has to supply | A list of steps for each source, and a reason for each source that is not daily |
 | Where to read it | The registry and the outcomes of each published run for the benchmark sources are in the repository, with the scripts that compute the reports on health and coverage from them. For a provider catalog, the repository holds the accepted copy with its date, and no record of failures. The job’s own reports stay on its server | The schedule and the reasons are in the code. The state of each collector and the reports of its runs are in the private dataset. Workflow runs and the messages of the dataset’s commits are public | `refresh.inventory` with the published snapshot, and the summary of each run |
 
@@ -1184,7 +1694,8 @@ Eval Ever’s reports are private, but its public workflow runs show how each
 collector ended.
 
 This project’s inventory is short. It holds two daily sources, AA’s board, whose
-record stays out of the published snapshot, and four published tables. A [weekly
+record stays out of the published snapshot, four published tables, and two
+access policy pages. A [weekly
 check](#newer-benchmark-versions-and-models) of Every Eval Ever’s records looks
 for newer versions of their benchmarks.
 
@@ -1307,6 +1818,9 @@ does not fetch the source or infer whether two settings describe
 equivalent experiments.
 
 [xstest]: https://aclanthology.org/2024.naacl-long.301/
+[daybreak-table]: https://help.openai.com/en/articles/20001258-openai-daybreak-trusted-access
+[daybreak-api]: https://developers.openai.com/api/docs/guides/daybreak
+[daybreak-admin]: https://help.openai.com/en/articles/20001531-openai-daybreak-set-up-access-for-your-team
 [labels]: https://github.com/paul-rottger/xstest/tree/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions
 [qwen]: https://huggingface.co/Qwen/Qwen3.8-27B/blob/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md
 [tb21]: https://www.tbench.ai/news/terminal-bench-2-1

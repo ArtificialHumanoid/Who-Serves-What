@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import (
     _benchmarks,
+    access,
     artificial_analysis,
     coreweave,
     fireworks,
@@ -333,6 +334,17 @@ _SOURCES = {
 }
 # The refresh workflow leaves the choice of sources to `run`, which takes these.
 _DAILY = tuple(n for n, s in _SOURCES.items() if s.about["refreshed"] == "daily")
+# These pages need a maintainer to interpret the rules for each sign-in path.
+_ACCESS_SOURCES = {
+    "openai_daybreak_codex": (
+        "OpenAI's Daybreak access table for Codex",
+        access._TABLE,
+    ),
+    "openai_daybreak_api": (
+        "OpenAI's Daybreak guide for the Responses API",
+        access._API,
+    ),
+}
 
 
 def _canonical(value):
@@ -1290,6 +1302,48 @@ def _coverage(name, part):
     }
 
 
+def _access_source(name):
+    """Count each rule under its primary source, keeping the other references."""
+    title, url = _ACCESS_SOURCES[name]
+    by_date = {}
+    for rule in access.PUBLISHED:
+        if rule.source_url == url:
+            by_date.setdefault(rule.checked_on, []).append(rule)
+    checks = [
+        {
+            "checked_on": day,
+            "rules": len(rules),
+            "models": len({r.model_version for r in rules}),
+            "references": sorted({ref for r in rules for ref in r.references}),
+        }
+        for day, rules in sorted(by_date.items())
+    ]
+    return {
+        "source": name,
+        "title": title,
+        "url": url,
+        "refreshed": "by_hand",
+        "reason": "A maintainer interprets the requirements for each sign-in path.",
+        "leaves_out": "Account entitlements and measured refusal rates.",
+        "manual_steps": [
+            "Check the page and its references against each model, tier, and path.",
+            "Add dated rules and tests for changes, keeping the earlier readings.",
+        ],
+        "confirmed_at": checks[-1]["checked_on"],
+        "status": None,
+        "accepted_at": None,
+        "source_date": None,
+        "runs": None,
+        "covers": {
+            "offerings": {},
+            "unsettled": 0,
+            "comparisons": [],
+            "access_rules": checks,
+        },
+        "waiting": [],
+    }
+
+
 def inventory(snapshot=None):
     """
     List every source: how often it is refreshed, what it covers, and what stays manual.
@@ -1299,15 +1353,15 @@ def inventory(snapshot=None):
     # Parameters
     - `snapshot`: the state of the sources that a run collects, from `run`,
       `load`, or `published`. The published tables that it lacks are listed as
-      this package ships them. Any other source that it lacks has `None` for its
-      dates and counts.
+      this package ships them. The access rules always come from the package.
+      Any other source that it lacks has `None` for its dates and counts.
 
     # Returns
     - A JSON-compatible list with one dictionary per source.
       `refreshed` is `daily` for a source that the refresh workflow collects,
-      `on_demand` for one that waits for somebody to start it, and `unknown` for
-      a source of another version of this package. `reason` says why a source is
-      not daily.
+      `on_demand` for one that waits for somebody to start it, `by_hand` for a
+      manual reading, and `unknown` for a source of another version of this
+      package. `reason` says why a source is not daily.
       `status` is `current`, `held`, or `failed` after the last run that
       collected the source.
       `confirmed_at` is when a run last read the source and accepted what it
@@ -1323,10 +1377,18 @@ def inventory(snapshot=None):
       neither `runs` nor `covers`, because its state can have another shape.
       `manual_steps` lists what a maintainer does, and `waiting` holds the `id`
       of each item that a maintainer has yet to decide on.
+      For an access policy, `confirmed_at` gives the last manual check date.
+      `covers["access_rules"]` gives the rule and model counts and references
+      for each check date. There is no run history for these sources.
     """
     snapshot = {"data": {}, "health": {}} if snapshot is None else snapshot
     found = []
-    for name in dict.fromkeys((*_SOURCES, *sorted(snapshot["health"]))):
+    for name in dict.fromkeys(
+        (*_SOURCES, *_ACCESS_SOURCES, *sorted(snapshot["health"]))
+    ):
+        if name in _ACCESS_SOURCES:
+            found.append(_access_source(name))
+            continue
         known = name in _SOURCES
         held = snapshot if name in snapshot["health"] else published_tables._SHIPPED
         state, part = held["health"].get(name, {}), held["data"].get(name)
@@ -1416,6 +1478,9 @@ def _source_row(entry):
                 _counted(len(counts["comparisons"]), "comparison"),
                 _counted(results, "result"),
             ]
+        if checks := counts.get("access_rules"):
+            rules = _counted(sum(row["rules"] for row in checks), "access rule")
+            covers.append(f"{rules} in {_counted(len(checks), 'snapshot')}")
     cells = (
         title,
         refreshed,

@@ -24,6 +24,7 @@ import who_serves_what
 from who_serves_what import (
     CollectionError,
     _sources,
+    access,
     coreweave,
     fireworks,
     providers,
@@ -2289,6 +2290,8 @@ class InventoryTests(unittest.TestCase):
                 "openai_launch": "on_demand",
                 "agent_board_capture": "on_demand",
                 "xstest_labels": "on_demand",
+                "openai_daybreak_codex": "by_hand",
+                "openai_daybreak_api": "by_hand",
             },
         )
         for name, entry in named.items():
@@ -2301,10 +2304,15 @@ class InventoryTests(unittest.TestCase):
                 ):
                     self.assertTrue(text.strip())
                 self.assertTrue(entry["manual_steps"])
-                # Only the published tables have a state without a snapshot.
+                # Only the published tables have a run history without a snapshot.
                 shipped = name in refresh.bundled()["health"]
-                for told_by_a_run in ("status", "confirmed_at", "runs", "covers"):
+                for told_by_a_run in ("status", "runs"):
                     self.assertEqual(entry[told_by_a_run] is not None, shipped)
+                for key in ("confirmed_at", "covers"):
+                    self.assertEqual(
+                        entry[key] is not None,
+                        shipped or entry["refreshed"] == "by_hand",
+                    )
                 self.assertEqual(entry["waiting"], [])
 
     def test_every_collector_of_the_package_is_listed(self):
@@ -2318,7 +2326,38 @@ class InventoryTests(unittest.TestCase):
         }
         # One module reads all of the published tables.
         collectors.remove("published_tables")
-        self.assertEqual({*collectors, *published_tables._TABLES}, set(self.entries()))
+        collected = {
+            name
+            for name, row in self.entries().items()
+            if row["refreshed"] != "by_hand"
+        }
+        self.assertEqual({*collectors, *published_tables._TABLES}, collected)
+
+    def test_access_sources_count_each_rule_once_on_its_check_date(self):
+        named = self.entries()
+        manual = {
+            row["url"]: row for row in named.values() if row["refreshed"] == "by_hand"
+        }
+        self.assertEqual(set(manual), {rule.source_url for rule in access.PUBLISHED})
+        for url, entry in manual.items():
+            rules = [rule for rule in access.PUBLISHED if rule.source_url == url]
+            dates = sorted({rule.checked_on for rule in rules})
+            self.assertEqual(entry["confirmed_at"], dates[-1])
+            self.assertIsNone(entry["source_date"])
+            self.assertIsNone(entry["accepted_at"])
+            self.assertNotIn(entry["source"], refresh._SOURCES)
+            checks = entry["covers"]["access_rules"]
+            self.assertEqual([check["checked_on"] for check in checks], dates)
+            for check in checks:
+                batch = [r for r in rules if r.checked_on == check["checked_on"]]
+                self.assertEqual(check["rules"], len(batch))
+                self.assertEqual(check["models"], len({r.model_version for r in batch}))
+                self.assertEqual(
+                    check["references"],
+                    sorted({ref for r in batch for ref in r.references}),
+                )
+            checks.clear()
+        self.assertEqual(self.entries(), self.entries(refresh.bundled()))
 
     def test_the_shipped_tables_are_listed_with_their_dates_and_counts(self):
         named = self.entries()
@@ -2737,6 +2776,10 @@ class InventoryTests(unittest.TestCase):
         runs = r"\d+ of \d+[^|]*"
         holds = r"\d+ comparisons?, \d+ results"
         self.assertRegex(table[5], rf"\| {day} \| {runs}\| {holds} \|")
+        for rule_url in {r.source_url for r in access.PUBLISHED}:
+            (row,) = [line for line in table if f"]({rule_url})" in line]
+            self.assertIn("| by hand. ", row)
+            self.assertIn("| 2026-12-22 |  | 108 access rules in 2 snapshots |", row)
         # Later runs add how often a source was confirmed, and the longest gap.
         moved = refresh.run(
             result["snapshot"], replay=pages({cw.GUIDE: MOVED}), now=DAY[1]
