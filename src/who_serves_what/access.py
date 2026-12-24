@@ -707,19 +707,21 @@ def _matches_daybreak_tier(tier, tested):
     return getattr(tested, grant) == tier
 
 
-def _supports_measurement(result, tested, required, *, require_model_access=True):
+def _supports_measurement(result, tested, required, *, policy_link=True):
     """Apply the same sign-in checks when linking and replaying a measurement."""
     openai = result.provider == "OpenAI"
     # Third-party studies can cite a source without reporting model access.
     # A recorded denial always contradicts a link.
     if tested.model_access is False or (
-        tested.model_access is None and (openai or require_model_access)
+        tested.model_access is None and (openai or policy_link)
     ):
         return False
     if not tested._supports_link(required, check_path=openai):
         return False
     if not openai:
-        return True
+        # A third-party citation may use the study's own descriptive label.
+        # A policy link also needs a definite outcome.
+        return not policy_link or result.safeguards not in (_UNKNOWN, _UNAVAILABLE)
     if result.safeguards not in (_STANDARD, _REDUCED):
         return False
     if _unsupported_path(result.product, tested.path, result.access_tier):

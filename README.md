@@ -467,8 +467,11 @@ The leaderboard cannot tell whether a run with unknown conditions is
 the same run.
 
 If several programs match, the leaderboard leaves `program` unset.
-It combines unnamed reports only when the same programs match and
-the reports agree on the relevant settings. If a study explicitly
+It considers each report's own requirements when finding possible
+programs. It combines unnamed reports only when the same programs
+match and the reports agree on the relevant settings.
+A report that fits A or B stays separate from one that fits
+C or D, even when their counts agree. If a study explicitly
 names a program, that statement can make another study's choice
 ambiguous even without a link. An inferred name cannot supply that
 independent evidence.
@@ -477,7 +480,9 @@ Before combining studies that add requirements, the leaderboard checks
 each one against the linked sources for each program. If the study
 cannot join a program on its own, its requirements cannot decide which
 other study joins that program. The leaderboard repeats the comparison
-after ruling out ambiguous choices.
+after ruling out ambiguous choices. If two studies each fit alone
+but exclude each other when paired, a third study with a missing
+rate cannot settle the choice between them.
 
 It then matches studies that repeat an existing requirement. For
 example, if a policy or study already separates measurements by
@@ -557,6 +562,12 @@ must establish `standard_safeguards` or `reduced_refusals`. A Blue or
 Red request with `request_enabled=False` can support standard safeguards.
 An unknown request setting cannot establish that fallback.
 
+For other providers, a study can cite a source without recording model
+access. An explicit denial invalidates the citation. If the record shows
+that a policy was checked, replay requires confirmed model access and
+a safeguards outcome. A study label such as `Content review` can describe
+that outcome. Neither `unknown` nor `unavailable` establishes it.
+
 If the recorded fields rule out the corrected sign-in path or the saved
 program conflicts with the OpenAI product and tier, the citation can no longer
 support another report. For example, a Blue Responses API result named
@@ -564,7 +575,9 @@ support another report. For example, a Blue Responses API result named
 An explicit denial of model access or a project grant above the
 organization's approval invalidates an older Daybreak link even
 when linking added no fields. If an older link added retention,
-the link still requires a known retention setting. When a grant
+the link still requires a known retention setting. Some older records
+list only checks outside the sign-in path. Replay preserves that
+constraint even for checks the study already required. When a grant
 changes, replay uses the recorded checks to update the displayed
 requirements, including on rows with a missing rate.
 

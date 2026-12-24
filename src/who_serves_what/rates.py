@@ -48,6 +48,7 @@ class Result:
     tested: "access.Conditions | None" = None
     additional_conditions: tuple[str, ...] | None = None
     policy_conditions: tuple[str, ...] | None = None
+    policy_checks_outside_path: bool = False
     policy_added_conditions: tuple[str, ...] | None = None
     policy_added_program: bool | None = None
     policy_rules: "tuple[access.Rule, ...] | None" = None
@@ -78,6 +79,11 @@ class Result:
                     "Supply tested conditions and a sequence of field names"
                 )
             object.__setattr__(self, field, self.tested._study_fields(names))
+        if type(self.policy_checks_outside_path) is not bool or (
+            self.policy_checks_outside_path
+            and (not self.policy_conditions or self.policy_rules is not None)
+        ):
+            raise ValueError("Only older policy check lists can omit the sign-in path")
         if self.policy_rules is not None and (
             not self.policy_conditions
             or not isinstance(self.policy_rules, tuple)
@@ -124,10 +130,13 @@ class Result:
                 raise ValueError("Supply a percentage only when a count is missing")
 
     def _checks_fit(self, conditions):
-        """The path covers implicit checks and excludes every policy addition."""
+        """Check which policy fields must fall inside or outside the sign-in path."""
         extra = conditions._additional_fields(self.policy_conditions or ())
-        added = set(self.policy_added_conditions or ())
-        return extra.issubset(self.additional_conditions or ()) and added.isdisjoint(
+        outside = set(self.policy_added_conditions or ())
+        if self.policy_checks_outside_path:
+            # Even checks shared with the study were outside the original path.
+            outside.update(self.policy_conditions)
+        return extra.issubset(self.additional_conditions or ()) and outside.isdisjoint(
             conditions._path_fields()
         )
 
@@ -136,6 +145,16 @@ class Result:
         return set(self.additional_conditions or ()).difference(
             self.policy_added_conditions or ()
         )
+
+    def _extra_policy_fields(self):
+        """Identify checks beyond the sign-in path from the available evidence."""
+        if self.policy_conditions:
+            return self.tested._additional_fields(self.policy_conditions)
+        if self.policy_added_conditions:
+            # Older links can add companion fields for the study alone.
+            study = self.tested._comparison_fields(self._study_requirements())
+            return set(self.policy_added_conditions) - study
+        return set()
 
     @cached_property
     def _matches_snapshot(self):
@@ -177,7 +196,7 @@ class Result:
             self,
             self.tested,
             required,
-            require_model_access=bool(self.policy_conditions),
+            policy_link=bool(self.policy_conditions or self._extra_policy_fields()),
         )
 
     def _has_link(self):
@@ -195,6 +214,7 @@ class Result:
                 additional_conditions=tuple(study),
                 policy_added_program=None,
                 policy_conditions=None,
+                policy_checks_outside_path=False,
                 policy_added_conditions=None,
                 policy_rules=None,
                 access_rules_url=None,
@@ -242,6 +262,17 @@ class Result:
                 raise ValueError("Expected an integer pair with a positive denominator")
             row = {**row, "rate": Fraction(*rate)}
         result = cls(**row)
+        # The first check lists excluded sign-in fields. Later complete
+        # lists always include model access. Preserve the distinction before
+        # saving a board fills in missing keys with their current defaults.
+        if (
+            "policy_checks_outside_path" not in row
+            and "policy_rules" not in row
+            and "policy_added_program" not in row
+            and result.policy_conditions
+            and "model_access" not in result.policy_conditions
+        ):
+            result = replace(result, policy_checks_outside_path=True)
         if (
             "policy_added_conditions" not in row
             and result.access_rules_url
@@ -393,16 +424,8 @@ def _policy_fields(results):
     """Keep policy checks independent of the fields each study declared."""
     names = set()
     for result in results:
-        if not result._has_link():
-            continue
-        if result.policy_conditions:
-            names.update(result.tested._additional_fields(result.policy_conditions))
-        elif result.policy_added_conditions:
-            # An older link can establish additions beyond those explained
-            # by the study's own declarations and their companions.
-            study = result.tested._comparison_fields(result._study_requirements())
-            added = result.tested._additional_fields(result.policy_added_conditions)
-            names.update(added - study)
+        if result._has_link():
+            names.update(result._extra_policy_fields())
     return names
 
 
@@ -516,18 +539,17 @@ def _configurations(observations):
         yield (key, config), list(config.names), row, result
 
 
-def _program_matches(pending, candidates, choices=None, *, repeats_only=False):
-    """Test each report within the configuration it would join."""
-    matches = {result: (set(), set()) for result in pending}
-    if not matches:
-        return matches
+def _matching_groups(reports, candidates, choices=None):
+    """Find the named sources each report would join under its own declarations."""
+    if not reports:
+        return
     options = choices or {}
     for candidate, sources in candidates.items():
         additions = [r for r, keys in options.items() if candidate in keys]
         combined = [*sources, *additions]
         groups = _confirmed_settings({candidate: combined}) if additions else {}
         together = {r: group for group in groups.values() for r in group}
-        for result, (matching, linked) in matches.items():
+        for result in reports:
             if not candidate.matches(result):
                 continue
             # The report's own declarations can make another study's checks
@@ -539,10 +561,33 @@ def _program_matches(pending, candidates, choices=None, *, repeats_only=False):
             # Inferred reports contribute fields but cannot establish a program.
             named = [source for source in group if source.program]
             if named:
-                matching.add(candidate)
-                if (not repeats_only or repeated) and any(s._has_link() for s in named):
-                    linked.add(candidate)
+                yield result, candidate, named, repeated
+
+
+def _program_matches(pending, candidates, choices=None, *, repeats_only=False):
+    """Distinguish competing programs from those with a supporting link."""
+    matches = {result: (set(), set()) for result in pending}
+    for result, candidate, named, repeated in _matching_groups(
+        matches, candidates, choices
+    ):
+        matching, linked = matches[result]
+        matching.add(candidate)
+        if (not repeats_only or repeated) and any(s._has_link() for s in named):
+            linked.add(candidate)
     return matches
+
+
+def _contested(result, proposal, programs, assigned, pending):
+    """Can a competing study and this proposal exclude each other at the link?"""
+    (key,) = proposal
+    for other, keys in pending.items():
+        if key not in keys:
+            continue
+        pair = {result: proposal, other: proposal}
+        matches = _program_matches(pair, {key: programs[key]}, assigned | pair)
+        if not any(linked for _, linked in matches.values()):
+            return True
+    return False
 
 
 def _infer_programs(programs, choices):
@@ -581,12 +626,17 @@ def _infer_programs(programs, choices):
             possible = remaining
             continue
 
-        # Check the proposed assignments together, without declarations
-        # from reports that will stay unnamed. Each retry drops a proposal.
+        # A third declaration can make two incompatible studies appear
+        # to have a winner. Check the proposals together and each one
+        # in a pair with each remaining contender.
         while proposed and proposed != possible:
+            pending = {r: keys for r, keys in possible.items() if r not in proposed}
             checked = _program_matches(proposed, programs, assigned | proposed)
             accepted = {
-                r: keys for r, keys in proposed.items() if checked[r] == (keys, keys)
+                r: keys
+                for r, keys in proposed.items()
+                if checked[r] == (keys, keys)
+                and not _contested(r, keys, programs, assigned, pending)
             }
             if accepted == proposed:
                 break
@@ -667,8 +717,14 @@ def _resolve_programs(observations):
         for key, sources in final.items():
             for source in sources:
                 resolved[source] = frozenset((key,))
-        unnamed = (result for result, row in reports.items() if row["program"] is None)
-        for result, (matches, _) in _program_matches(unnamed, final).items():
+        # Try the report before the study splits. Its own declaration can
+        # change which split applies. Keep the confirmed configurations
+        # of the named sources it could join, even for ambiguous reports.
+        unnamed = {r: set() for r, row in reports.items() if row["program"] is None}
+        for result, _, sources, _ in _matching_groups(unnamed, programs):
+            for source in sources:
+                unnamed[result].update(resolved[source])
+        for result, matches in unnamed.items():
             resolved[result] = frozenset(matches)
     return resolved
 
@@ -680,6 +736,7 @@ def _group_measurements(observations):
     for configuration, names, row, result in _configurations(observations):
         linkable = result._linkable()
         row["policy_conditions"] = None
+        row["policy_checks_outside_path"] = False
         row["policy_added_conditions"] = None
         row["policy_added_program"] = None
         if "reason" in row:

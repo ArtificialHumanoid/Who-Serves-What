@@ -642,6 +642,20 @@ could not have been individual. This holds even if the record lists
 only the additions. If the corrected path fails either test, preserve
 the observation and withdraw the link.
 
+The earliest `policy_conditions` lists contained only checks outside
+the sign-in path. For example, a workspace policy could list retention
+even when the study already required it and linking added no fields.
+Changing the path to a project invalidates that link because project
+sign-in already includes retention.
+
+Preserve this restriction in `policy_checks_outside_path` on the
+observation. When the flag is absent, infer it only if the record lacks
+both `policy_rules` and `policy_added_program` and has a nonempty check
+list without `model_access`. Later complete lists include model access.
+A value of `False` leaves the path unrestricted by this convention.
+If an earlier replay filled in the missing keys without recording the
+scope, the saved list alone cannot recover it.
+
 For a linked program, store `policy_added_program` as `True` when
 the policy supplied the name and `False` when the study named it.
 Leave it unset for links without a program and older observations
@@ -670,9 +684,17 @@ cannot supply a program match.
 For every citation with tested conditions, require a source URL and
 the same configuration as a new link. The study must identify the
 provider, product, access tier, settings, and safeguards. Keep a
-standalone citation without tested conditions as supplied. An older
-third-party citation can omit model access if it records no policy
-checks. An explicit denial invalidates the link.
+standalone citation without tested conditions as supplied. A third-party
+citation can omit model access when there is no evidence of a policy
+check. An explicit denial invalidates the link.
+
+A nonempty list of checks or an addition unexplained by the study establishes
+that the link used a policy. For example, adding retention to a workspace
+study that only required approval establishes a policy check. Adding the
+paired user tier alone does not. Require confirmed model access and a
+definite safeguards outcome for a third-party policy link. Accept a
+descriptive label such as `Content review`. Reject `unknown` and
+`unavailable`.
 
 Check grant prerequisites even when the study supplied every field.
 For example, a Blue project grant requires a named project and
@@ -743,8 +765,13 @@ source explicitly names B in Blue, a Blue report may now have two
 possible programs. An inference alone cannot establish B in Blue.
 
 Check the proposed assignments together after excluding the other
-reports. Drop any proposal that lost support and repeat until all
-remaining proposals still have evidence. Apply them together and
+reports. Also pair each proposal with each remaining contender for
+the same program, keeping the confirmed sources in place. If both
+reports lose the supporting link when paired, withhold the proposal.
+Otherwise a third study could change which fields apply and break a
+tie between two incompatible studies, even without reporting a rate.
+Drop any proposal that lost support and repeat until all remaining
+proposals still have evidence. Apply them together and
 reconsider every unnamed report. For example, a confirmed workspace
 approval can rule out the only report that checks individual approval.
 Recheck the remaining reports without that condition before combining
@@ -779,6 +806,14 @@ program stays unknown. Preserve the original observations for replay.
 
 After assignment, include any newly confirmed fields and recompute
 the candidate configurations for the remaining unnamed reports.
+Start from each program's policy requirements. Apply each unnamed
+report's declarations before splitting the studies into groups. Keep
+the confirmed configurations of the named sources it could join.
+Starting with the final groups can rule out every candidate when
+the report itself changes which checks apply. Two reports with the
+same facts might then appear to match even though one fits A or B
+and the other fits C or D.
+
 Only reports with the same candidates and the same values for each
 candidate's confirmed settings can share further study requirements.
 For example, suppose programs A and B both check workspace approval.

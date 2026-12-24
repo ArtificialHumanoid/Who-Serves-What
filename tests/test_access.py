@@ -2743,6 +2743,7 @@ class MeasuredResultsTests(unittest.TestCase):
         saved = json.loads(json.dumps(board))
         for row in saved["observations"]:
             del row["policy_rules"], row["policy_added_program"]
+            del row["policy_checks_outside_path"]
             if not keep_checks:
                 del row["policy_conditions"]
         return saved
@@ -2758,6 +2759,100 @@ class MeasuredResultsTests(unittest.TestCase):
         )
         for key in ("program", "access_rules_url", "policy_added_conditions"):
             self.assertEqual(board["observations"][0][key], source[key])
+        restored = rates.Evaluation.from_board(json.loads(json.dumps(board)))
+        self.assertEqual(rates.leaderboards(evaluations=[restored]), [board])
+
+    def _retention_study(self, *, shared=False):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        rule = replace(
+            base,
+            provider="Example",
+            product="API",
+            program="first",
+            source_url="https://example.org/policy",
+            requirements=(
+                access.Requirement("retention", ("standard",), "unavailable"),
+            ),
+        )
+        facts = replace(WORKSPACE, retention="standard")
+        run = replace(
+            self.measured,
+            provider=rule.provider,
+            product=rule.product,
+            tested=facts,
+            program=rule.program,
+            additional_conditions=("retention",) if shared else None,
+        )
+        linked = access.link_result(run, tested=facts, as_of=CHECKED, rules=[rule])
+        self.assertEqual(linked.access_rules_url, rule.source_url)
+        return linked, replace(run, numerator=7, program=None)
+
+    def test_shared_checks_can_exclude_a_corrected_path_on_replay(self):
+        linked, other = self._retention_study(shared=True)
+        saved = self._board_with_older_link(linked, other, keep_checks=True)
+        # The first format with policy checks listed only checks outside
+        # the sign-in path. Retention was already a study requirement.
+        source = saved["observations"][0]
+        source["policy_conditions"] = ["retention"]
+        self.assertIsNone(source["policy_added_conditions"])
+        for _ in range(2):
+            restored = rates.Evaluation.from_board(json.loads(json.dumps(saved)))
+            (saved,) = rates.leaderboards(evaluations=[restored])
+            self.assertFalse(saved["ranked"])
+            self.assertEqual(
+                saved["observations"][0]["policy_conditions"], ["retention"]
+            )
+            self.assertTrue(saved["observations"][0]["policy_checks_outside_path"])
+
+        for observation in saved["observations"]:
+            observation["tested"]["path"] = "project"
+        self._assert_withdrawn_link(saved)
+
+        # A contemporary citation can expressly check a path field.
+        current = replace(
+            linked,
+            tested=replace(linked.tested, path="project"),
+            policy_rules=None,
+            policy_added_program=None,
+            policy_conditions=("retention",),
+        )
+        study = replace(self.study, results=(current,))
+        (board,) = rates.leaderboards(evaluations=[study])
+        self.assertEqual(
+            only(board, "ranked")["access_rules_url"], linked.access_rules_url
+        )
+        self.assertEqual(rates.Evaluation.from_board(board), study)
+        # A writer that omits null fields can still state the scope explicitly.
+        record = only(board, "observations")
+        del record["policy_rules"], record["policy_added_program"]
+        self.assertEqual(rates.Evaluation.from_board(board), study)
+        with self.assertRaises(ValueError):
+            replace(linked, policy_checks_outside_path=True)
+
+    def test_older_policy_additions_still_require_third_party_model_access(self):
+        linked, other = self._retention_study()
+        saved = self._board_with_older_link(linked, other)
+        self.assertEqual(
+            saved["observations"][0]["policy_added_conditions"], ["retention"]
+        )
+        for observation in saved["observations"]:
+            observation["tested"]["model_access"] = None
+        self._assert_withdrawn_link(saved)
+
+    def test_older_third_party_policies_need_a_definite_safeguards_outcome(self):
+        linked, other = self._retention_study()
+        for checks in (None, ["retention"], list(linked.policy_conditions)):
+            saved = self._board_with_older_link(linked, other)
+            if checks:
+                saved["observations"][0]["policy_conditions"] = checks
+            restored = rates.Evaluation.from_board(saved)
+            (board,) = rates.leaderboards(evaluations=[restored])
+            self.assertFalse(board["ranked"])
+            for status in ("unknown", "unavailable"):
+                with self.subTest(checks=checks, status=status):
+                    for observation in saved["observations"]:
+                        observation["safeguards"] = status
+                    self._assert_withdrawn_link(saved)
 
     def test_a_policy_addition_can_rule_out_the_corrected_path(self):
         (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")

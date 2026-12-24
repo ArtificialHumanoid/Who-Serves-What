@@ -6,7 +6,7 @@ from dataclasses import replace
 from decimal import localcontext
 from fractions import Fraction
 from importlib.util import find_spec
-from itertools import permutations
+from itertools import combinations, permutations, product
 
 from who_serves_what import access, rates
 from who_serves_what.rates import Evaluation, Result
@@ -855,7 +855,10 @@ class RateTests(unittest.TestCase):
 
     def test_study_requirements_stay_with_the_matching_program_settings(self):
         blue = access.Conditions(
-            path="project", workspace_approval="Daybreak Blue", individual_approved=True
+            path="project",
+            model_access=True,
+            workspace_approval="Daybreak Blue",
+            individual_approved=True,
         )
         red = replace(blue, workspace_approval="Daybreak Red")
         sources = [
@@ -992,6 +995,32 @@ class RateTests(unittest.TestCase):
                 source.access_rules_url if supported else None,
             )
 
+    def test_a_companion_field_alone_does_not_establish_a_policy_check(self):
+        facts = access.Conditions(path="project", workspace_approval="Daybreak Blue")
+        source = replace(
+            STANDARD,
+            tested=facts,
+            additional_conditions=("workspace_approval", "user_tier"),
+        )
+        # The study can explain the missing tier when it requires approval.
+        # If the link added both fields, it must have checked a policy.
+        for added, supported in (
+            (("user_tier",), True),
+            (source.additional_conditions, False),
+        ):
+            for access_known in (None, True, False):
+                record = replace(
+                    source,
+                    policy_added_conditions=added,
+                    tested=replace(facts, model_access=access_known),
+                )
+                (board,) = boards(record)
+                expected = supported if access_known is None else access_known
+                self.assertEqual(
+                    board["ranked"][0]["access_rules_url"],
+                    source.access_rules_url if expected else None,
+                )
+
     def test_missing_settings_withdraw_only_the_tested_citation(self):
         for settings in (None, " "):
             source = replace(STANDARD, settings=settings)
@@ -1086,6 +1115,64 @@ class RateTests(unittest.TestCase):
                         [(r["program"], r["numerator"]) for r in board["ranked"]],
                         [(None, 7), (None, 6)],
                     )
+
+    def test_unnamed_reports_keep_candidates_from_their_own_declarations(self):
+        standard = access.Conditions(
+            path="workspace", individual_approved=False, retention="standard"
+        )
+        validated = replace(
+            standard, individual_approved=True, retention="zdr_validated"
+        )
+        both = ("individual_approved", "retention")
+        # A and B require both fields for the standard run. C and D require
+        # them for the other run. Each also has a source with no requirements.
+        sources = [
+            replace(
+                STANDARD,
+                tested=facts,
+                program=program,
+                additional_conditions=fields,
+                numerator=None,
+            )
+            for programs, checked, other in (
+                (("A", "B"), standard, validated),
+                (("C", "D"), validated, standard),
+            )
+            for program in programs
+            for facts, fields in ((checked, both), (other, None))
+        ]
+        # The same facts can fit A or B through approval, and C or D
+        # through retention. The studies cannot describe the same run.
+        approval = replace(
+            STANDARD,
+            tested=replace(standard, individual_approved=True),
+            additional_conditions=("individual_approved",),
+            access_rules_url=None,
+        )
+        control = replace(STANDARD, settings="Other", numerator=9)
+        for count in (approval.numerator, 7):
+            retention = replace(
+                approval, additional_conditions=("retention",), numerator=count
+            )
+            for report, candidates in ((approval, "AB"), (retention, "CD")):
+                for name in "ABCD":
+                    pair = [r for r in sources if r.program == name]
+                    (trial,) = boards(*pair, report)
+                    expected = name if name in candidates else None
+                    self.assertEqual(trial["ranked"][0]["program"], expected)
+            for reports in permutations((approval, retention)):
+                (board,) = boards(*sources, *reports, control, higher_is_better=False)
+                self.assertEqual(
+                    [(row["program"], row["position"]) for row in board["ranked"]],
+                    [
+                        (None, 1),
+                        (None, 1 if count == approval.numerator else 2),
+                        (None, 3),
+                    ],
+                )
+                self.assertEqual(len(board["unranked"]), len(sources))
+                restored = Evaluation.from_board(json.loads(json.dumps(board)))
+                self.assertEqual(rates.leaderboards(evaluations=[restored]), [board])
 
     def test_unnamed_reports_must_match_the_link_on_all_shared_conditions(self):
         project = access.Conditions(path="project", individual_approved=True)
@@ -1703,6 +1790,91 @@ class RateTests(unittest.TestCase):
                         (missing["program"], missing["reason"]), (None, "missing_rate")
                     )
 
+    def test_a_missing_rate_cannot_break_a_three_way_program_tie(self):
+        facts = access.Conditions(
+            path="workspace",
+            individual_approved=False,
+            named_project=False,
+            organization_approval="Daybreak Blue",
+            retention="standard",
+        )
+        source = replace(STANDARD, tested=facts, program="first", numerator=3)
+        organization = replace(
+            STANDARD,
+            access_rules_url=None,
+            numerator=5,
+            tested=replace(facts, individual_approved=True),
+            additional_conditions=("organization_approval", "retention"),
+        )
+        missing = replace(
+            organization,
+            numerator=None,
+            tested=replace(facts, organization_approval="Daybreak Red"),
+            additional_conditions=("individual_approved", "named_project"),
+        )
+        control = replace(STANDARD, settings="Other", numerator=9)
+        for count in (source.numerator, 7):
+            approvals = replace(
+                organization,
+                numerator=count,
+                tested=replace(facts, retention="zdr_validated", named_project=True),
+                additional_conditions=("individual_approved", "organization_approval"),
+            )
+            for rows in permutations((source, organization, approvals, missing)):
+                (board,) = boards(*rows, control, higher_is_better=False)
+                self.assertEqual(board["ranked"][-1]["position"], 4)
+                self.assertEqual(
+                    [r["program"] for r in board["ranked"] if r["program"]],
+                    [source.program],
+                )
+                (unranked,) = board["unranked"]
+                self.assertEqual(
+                    (unranked["program"], unranked["reason"]), (None, "missing_rate")
+                )
+
+    def test_pairwise_incompatible_studies_keep_their_program_unknown(self):
+        facts = access.Conditions(
+            path="workspace",
+            individual_approved=False,
+            named_project=False,
+            organization_approval="Daybreak Blue",
+            retention="standard",
+        )
+        source = replace(STANDARD, tested=facts, program="first")
+        alternatives = {
+            "individual_approved": True,
+            "named_project": True,
+            "organization_approval": "Daybreak Red",
+            "retention": "zdr_validated",
+        }
+        # Each study agrees with the link on everything it declares.
+        # Require each pair to disagree on a field declared by each side.
+        studies = []
+        for roles in product(("check", "change", "ignore"), repeat=len(alternatives)):
+            fields = dict(zip(alternatives, roles))
+            checks = {k for k, role in fields.items() if role == "check"}
+            changes = {
+                k: alternatives[k] for k, role in fields.items() if role == "change"
+            }
+            if checks and changes:
+                study = replace(
+                    STANDARD,
+                    tested=replace(facts, **changes),
+                    additional_conditions=tuple(checks),
+                    access_rules_url=None,
+                    numerator=None,
+                )
+                studies.append((checks, set(changes), study))
+        for size in (2, 3, 4):
+            for group in combinations(studies, size):
+                if all(
+                    a & y and b & x for (a, x, _), (b, y, _) in combinations(group, 2)
+                ):
+                    (board,) = boards(source, *(r for _, _, r in group))
+                    self.assertEqual(
+                        [r["program"] for r in board["unranked"]], [None] * size
+                    )
+
     def test_repeating_a_policy_field_cannot_change_a_program_match(self):
         self._check_repeated_retention(("retention",), ("retention",))
 
@@ -1895,6 +2067,8 @@ class RateTests(unittest.TestCase):
             {"program": " "},
             {"program": 1},
             {"policy_added_program": True},
+            {"policy_checks_outside_path": True},
+            {"policy_checks_outside_path": 1},
             {"program": "first", "policy_added_program": 1},
             {
                 "program": "first",
