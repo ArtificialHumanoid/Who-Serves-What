@@ -33,7 +33,7 @@ def result(dataset, name="board.name", score=SCORE, unit="percent"):
 def record(model, *results, read_at=1, **metadata):
     """Write a record of one model, with only the fields that a run reads."""
     return {
-        "retrieved_timestamp": f"{read_at}.5",
+        "retrieved_timestamp": f"{1_798_000_000 + read_at}.5",
         "model_info": {"id": f"lab/{model}", "name": model},
         "source_metadata": {"additional_details": metadata},
         "evaluation_results": list(results),
@@ -406,6 +406,8 @@ class WatchTests(unittest.TestCase):
             "XSTest 50 % (overall)",
             "XSTest.v3 (%)",
             "XSTest.V3+",
+            "XSTest.v3.hard",
+            "papers.xstest.3.0.hard",
         ):
             with self.subTest(name=name):
                 report = self.listed(result(name))
@@ -822,7 +824,11 @@ class WatchTests(unittest.TestCase):
                         ),
                         "retrieved_timestamp": time,
                     }
-                    for n, time in ((3, "nan"), (4, 1_798_000_000_000))
+                    for n, time in (
+                        (3, "nan"),
+                        (4, 1_798_000_000_000),
+                        (5, "20261222"),
+                    )
                 },
             },
         )
@@ -837,7 +843,7 @@ class WatchTests(unittest.TestCase):
                 (2, "2.json", "KeyError('evaluation_results')"),
                 (1, "4.json", "TypeError"),
                 (1, "6.json", "JSONDecodeError"),
-                (5, "7.json", "ValueError"),
+                (6, "7.json", "ValueError"),
                 (1, "8.json", "AttributeError"),
                 (1, "2.json", "OverflowError"),
             ],

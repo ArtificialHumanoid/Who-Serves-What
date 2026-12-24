@@ -315,8 +315,8 @@ class _Names:
         """Return the name of a result that looks like one of the benchmarks."""
         for name in (result["source_data"]["dataset_name"], result["evaluation_name"]):
             # A name such as source.category.benchmark starts with other words. One
-            # such as benchmark.v2 does not.
-            joined = _joined(re.sub(r"^(\w+\.)+(?![vV]?\d)", "", name))
+            # such as benchmark.v2 or benchmark.v2.hard does not.
+            joined = _joined(re.sub(r"^((?![vV]?\d)\w+\.)+(?![vV]?\d)", "", name))
             if any(part in joined for part in self.parts):
                 return _whole(name)
         return None
@@ -424,7 +424,7 @@ class _Findings:
                     read_at = float(record["retrieved_timestamp"])
                     # A time in another form could hide what was read later. In
                     # seconds, it has ten digits until the year 2286.
-                    if not read_at < 1e10:
+                    if not 1e9 <= read_at < 1e10:
                         raise ValueError("The record gives no time in seconds")
                     for bundled in results:
                         if key in _bundled_keys(bundled.model_version):
@@ -525,6 +525,7 @@ def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None)
             "uploads": {},
         }
     found = _Findings(state, moment.isoformat())
+    listed_before = len(found.versions)
     since = (moment - timedelta(days=days)).isoformat()
     saved = None if replay is None else saved_responses(replay)
     with nullcontext() if saved is None else capturing(saved):
@@ -564,7 +565,7 @@ def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None)
         ],
         # A page that a server refuses to this run may be unchanged.
         "alert": bool(changes or found.unread or found.edited or rewritten)
-        or any(entry not in state["versions"] for entry in found.versions)
+        or len(found.versions) > listed_before
         or any(table["fetched"] for table in tables),
     }
     state = {
