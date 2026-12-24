@@ -1,0 +1,587 @@
+"""Look for what the bundled comparisons lack: newer versions, new models, changed scores."""
+
+import hashlib
+import json
+import re
+import time
+from collections import Counter, defaultdict
+from contextlib import nullcontext
+from copy import deepcopy
+from datetime import timedelta
+from fractions import Fraction
+from urllib.parse import quote
+
+from . import published_tables, rankings, rates, refresh
+from ._sources import CollectionError, capturing, read, saved_responses, utc_now
+
+__all__ = ["run", "summary"]
+
+_STORE = "https://huggingface.co/datasets/evaleval/EEE_datastore/"
+_API = "https://huggingface.co/api/datasets/evaleval/EEE_datastore/"
+_FORMAT = 1
+_PAGE = 1000
+# The store rebuilds these copies of its records after each upload.
+_COPY = re.compile(
+    "cron: flat rebuild .*|Update viewer parquets and dataset card configs"
+)
+_LISTED = re.compile(
+    r"[A-Z] (?:\d+|-)\t:\d{6} \d{6} [0-9a-f]{40}\.{3} ([0-9a-f]{40})\.{3} "
+    r"([A-Z])\d*\t(.+)"
+)
+_BLOB = re.compile(r"(?m)^index 0{40}\.\.([0-9a-f]{40})$")
+_PATH = re.compile(r"(?m)^\+\+\+ b/(.+?)\t?$")
+# How many records a run reads on their own. An edit of the store can touch
+# thousands of records at once, and most of what they state was listed before.
+_MOST_ALONE = 500
+
+# What sources call a bundled benchmark, if that is not only its own name. The
+# bundled Code Migration scores belong to the subset in the Vals Index, and Vals
+# gives the whole benchmark the bare name.
+_ALIASES = {
+    "AA Coding Agent Index": (
+        "AA Coding Agent Index",
+        "Artificial Analysis Coding Agent Index",
+        "Coding Agent Index",
+    ),
+    "AA Intelligence Index": (
+        "AA Intelligence Index",
+        "Artificial Analysis Intelligence Index",
+        "AA Index",
+    ),
+    "Code Migration": ("Vals Index - Code Migration",),
+}
+# The evaluator of a benchmark whose bundled scores were quoted by another page.
+_EVALUATORS = {"Code Migration": "vals-ai"}
+_SCALES = {"percent": 1, "points": 1, "proportion": 100}
+# A table states its scores to one decimal place.
+_ROUNDING = Fraction(1, 20)
+_VERSIONED = re.compile(r"(.+?)[\W_]*[vV]?([0-9]+(?:\.[0-9]+)*)(?: - Overall)?")
+_AA_INDEX = "artificial_analysis.artificial_analysis_intelligence_index"
+_EFFORT = (
+    "(?:(?:non-)?reasoning|thinking|adaptive|default fallback|with fallbacks|none"
+    "|(?:minimal|low|medium|high|xhigh|max|ultra)(?: effort| reasoning)?)"
+)
+_SETTINGS = re.compile(rf"\s*\({_EFFORT}(?:,\s*{_EFFORT})*\)\s*$", re.IGNORECASE)
+
+
+def _slug(text):
+    """Even out the case and the punctuation in which sources write a name."""
+    return re.sub(r"[\W_]+", "-", text.lower()).strip("-")
+
+
+def _joined(text):
+    """Write a name without its case and its punctuation."""
+    return _slug(text).replace("-", "")
+
+
+def _order(version):
+    """Compare versions by their numbers. A date has none, so it comes first."""
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", version):
+        return ()
+    return tuple(map(int, re.sub(r"(?:\.0+)+$", "", version).split(".")))
+
+
+def _model_key(name):
+    """
+    Reduce the name of a model to a form that its other spellings share.
+
+    The effort that a source adds in brackets is dropped. A size or a date stays,
+    because it tells two models apart.
+    """
+    name = _SETTINGS.sub("", name).replace("+", " plus ")
+    return re.sub("(?<=[a-z])-(?=[0-9])", "", _slug(name))
+
+
+def _bundled_keys(name):
+    """Reduce the name of a bundled model, which can start with its lab and a slash."""
+    return {_model_key(name), _model_key(name.rpartition("/")[2])}
+
+
+def _fetch(address, pause):
+    """Read one address of the store, and try again after a failure."""
+    # The store counts the requests of an address over five minutes.
+    for wait in (pause, 30 * pause, 300 * pause):
+        time.sleep(wait)
+        try:
+            return read(address)
+        except CollectionError as error:
+            failure = error
+    raise failure
+
+
+def _commits(newest, page, pause):
+    """Return one page of the store's history, newest first."""
+    listing = _fetch(f"{_API}commits/{newest}?limit={_PAGE}&p={page}", pause)
+    try:
+        return [
+            {name: commit[name] for name in ("id", "title", "date")}
+            for commit in json.loads(listing)
+        ]
+    except (KeyError, TypeError, ValueError):
+        raise CollectionError("The store lists its history in another form") from None
+
+
+def _window(read_to, since, pause):
+    """
+    List the commits after the last one read, oldest first.
+
+    # Returns
+    - The commits, and the id of the one before them. Without `read_to`, or
+      when the history no longer holds it, that is the last commit before `since`.
+    """
+    commits, newest, page = [], "main", 0
+    while batch := _commits(newest, page, pause):
+        if commits and batch[0]["id"] == newest:
+            raise CollectionError("The store repeats a page of its history")
+        for commit in batch:
+            if commit["id"] == read_to if read_to else commit["date"] < since:
+                return commits[::-1], commit["id"]
+            commits.append(commit)
+        newest, page = commits[0]["id"], page + 1
+    if not commits:
+        raise CollectionError("The store lists no history")
+    if read_to:
+        return _window(None, since, pause)
+    return commits[:-1][::-1], commits[-1]["id"]
+
+
+def _is_record(path):
+    return path.startswith("data/") and path.endswith(".json")
+
+
+def _listing(start, end, pause):
+    """Map each record that the window added or changed to its Git blob."""
+    records = {}
+    listing = _fetch(f"{_API}compare/{start}..{end}?raw=true", pause)
+    *lines, rest = listing.split("\n")
+    if rest:
+        raise CollectionError("The store cut its list of changes")
+    for line in lines:
+        listed = _LISTED.fullmatch(line)
+        if listed is None:
+            raise CollectionError("The store lists its changes in another form")
+        blob, status, path = listed.groups()
+        if status != "D" and _is_record(path):
+            records[path] = blob
+    return records
+
+
+def _blob(text):
+    content = text.encode("utf-8")
+    return hashlib.sha1(b"blob %d\0%s" % (len(content), content)).hexdigest()
+
+
+def _added(diff):
+    """Yield the path, the blob, and the text of each new file that a diff holds."""
+    for part in re.split("(?m)^diff --git ", diff)[1:]:
+        head, _, body = part.partition("\n@@ ")
+        path, blob = _PATH.search(head), _BLOB.search(head)
+        # The rest of the line with the @@ mark comes first.
+        lines = body.split("\n")[1:-1]
+        if not (path and blob and lines):
+            continue
+        end = "\n"
+        if lines[-1].startswith("\\"):
+            # Git marks a file whose last line has no line feed.
+            lines, end = lines[:-1], ""
+        text = "\n".join(line[1:] for line in lines) + end
+        if _blob(text) == blob[1]:
+            yield path[1], blob[1], text
+
+
+def _records(commits, start, pause):
+    """
+    Yield each record that the commits added or changed, with its commit.
+
+    The uploads hold most records in bulk. Each counts as its upload shows it,
+    because a later edit can change more of them than a run reads one by one. The
+    list of changes names the records that the store holds in the end. One that
+    no upload shows in that state, such as an edited one, is read on its own. Its
+    commit has no date, because nothing tells when its source uploaded it. A
+    record beyond the limit comes without its text.
+    """
+    listed, failure = _listing(start, commits[-1]["id"], pause), None
+    for before, commit in zip([start, *(c["id"] for c in commits)], commits):
+        if _COPY.fullmatch(commit["title"]):
+            continue
+        try:
+            diff = _fetch(f"{_API}compare/{before}..{commit['id']}", pause)
+        except CollectionError as error:
+            # Its records are still in the list of changes.
+            failure = error
+            continue
+        for path, blob, text in _added(diff):
+            if _is_record(path):
+                if listed.get(path) == blob:
+                    del listed[path]
+                yield commit, path, text
+    if failure and len(listed) > _MOST_ALONE:
+        raise failure
+    for number, (path, blob) in enumerate(listed.items()):
+        text = None
+        if number < _MOST_ALONE:
+            text = _fetch(f"{_STORE}raw/{commits[-1]['id']}/{quote(path)}", pause)
+            if _blob(text) != blob:
+                raise CollectionError("A record differs from the list of changes")
+        yield {**commits[-1], "date": None}, path, text
+
+
+def _bundled():
+    """Group the results that this package ships by benchmark and version."""
+    found = defaultdict(list)
+    for evaluation in (*rankings.PUBLISHED, *rates.PUBLISHED):
+        found[evaluation.benchmark, evaluation.version] += evaluation.results
+    return found
+
+
+class _Names:
+    """The names under which a source can list one of these benchmarks."""
+
+    def __init__(self, benchmarks):
+        self.exact = {
+            _joined(name): benchmark
+            for benchmark in benchmarks
+            for name in _ALIASES.get(benchmark, (benchmark,))
+        }
+        # A name that holds one of these can be another spelling. The first two
+        # words of a name tell it from others, and AA adds its own to any name.
+        self.parts = {*self.exact} | {
+            "".join([word for word in _slug(name).split("-") if word != "aa"][:2])
+            for name in benchmarks
+        }
+
+    def versioned(self, record, result):
+        """Return the benchmark and the version that a result states."""
+        name = result["source_data"]["dataset_name"]
+        if result["evaluation_name"] == _AA_INDEX:
+            # AA states the version once for the whole record.
+            details = record["source_metadata"]["additional_details"]
+            name = f"AA Intelligence Index {details['api_intelligence_index_version']}"
+        stated = _VERSIONED.fullmatch(name)
+        benchmark = self.exact.get(_joined(stated[1])) if stated else None
+        return benchmark, stated[2] if benchmark else None
+
+    def similar(self, result):
+        """Return the name of a result that looks like one of the benchmarks."""
+        for name in (result["source_data"]["dataset_name"], result["evaluation_name"]):
+            # A name such as source.category.benchmark starts with other words. A
+            # dot before a digit belongs to a version.
+            joined = _joined(re.sub(r"^(\w+\.)+(?!\d)", "", name))
+            if any(part in joined for part in self.parts):
+                return name
+        return None
+
+
+def _agrees(score, result):
+    """Tell whether a result states a bundled score, apart from the rounding."""
+    scale = _SCALES[result["metric_config"]["metric_unit"]]
+    stated = Fraction(str(result["score_details"]["score"])) * scale
+    return abs(stated - score) <= _ROUNDING
+
+
+class _Findings:
+    """What the records of one run state about the bundled benchmarks."""
+
+    def __init__(self, state, now):
+        self.now = now
+        self.bundled = _bundled()
+        self.benchmarks = _Names({benchmark for benchmark, _ in self.bundled})
+        self.newest = defaultdict(tuple)
+        for benchmark, version in self.bundled:
+            self.newest[benchmark] = max(self.newest[benchmark], _order(version))
+        self.versions = [
+            entry
+            for entry in state["versions"]
+            if entry["benchmark"] in self.newest
+            and _order(entry["version"]) > self.newest[entry["benchmark"]]
+        ]
+        self.known = {name: set(keys) for name, keys in state["models"].items()}
+        for (benchmark, version), results in self.bundled.items():
+            self.known.setdefault(f"{benchmark} {version}", set()).update(
+                *(_bundled_keys(result.model_version) for result in results)
+            )
+        self.names = set(state["names"])
+        self.uploads = dict(state["uploads"])
+        self.models, self.related, self.unread = [], [], {}
+        self.count, self.edited, self.uploaded, self.results = 0, 0, {}, Counter()
+        # For each bundled score and each time at which its evaluator was read,
+        # whether each record agrees.
+        self.agreed = defaultdict(dict)
+
+    def add(self, commit, path, text):
+        """Take what one record states, or count it if it comes without its text."""
+        if text is None:
+            self.edited += 1
+            return
+        source = path.split("/")[1]
+        place = {
+            "source": source,
+            "record": f"{_STORE}blob/{commit['id']}/{quote(path)}",
+        }
+        self.count += 1
+        if commit["date"]:
+            self.uploaded[source] = commit["date"][:10]
+        try:
+            record = json.loads(text)
+            for result in record["evaluation_results"]:
+                self._add(record, result, place)
+        except (AttributeError, KeyError, TypeError, ValueError) as error:
+            # A missing field is named. Another message could quote a score.
+            kind = repr(error) if isinstance(error, KeyError) else type(error).__name__
+            first = {**place, "error": kind, "records": 0}
+            self.unread.setdefault((source, kind), first)["records"] += 1
+
+    def _add(self, record, result, place):
+        benchmark, version = self.benchmarks.versioned(record, result)
+        if benchmark is None:
+            name = self.benchmarks.similar(result)
+            if name and name not in self.names:
+                self.names.add(name)
+                self.related.append({"name": name, **place})
+            return
+        self.results[place["source"]] += 1
+        model = record["model_info"]["name"]
+        key = _model_key(model)
+        order = _order(version)
+        stated = {"benchmark": benchmark, "version": version}
+        if order > self.newest[benchmark]:
+            listed = {(e["benchmark"], _order(e["version"])) for e in self.versions}
+            if (benchmark, order) not in listed:
+                self.versions.append({**stated, **place, "listed_at": self.now})
+        for (name, shipped), results in self.bundled.items():
+            if name == benchmark and _order(shipped) == order:
+                known = self.known[f"{name} {shipped}"]
+                if key not in known:
+                    self.models.append({**stated, "model": model, **place})
+                known.add(key)
+                if _EVALUATORS.get(name) == place["source"]:
+                    read_at = float(record["retrieved_timestamp"])
+                    for bundled in results:
+                        if key in _bundled_keys(bundled.model_version):
+                            named = (*stated.values(), bundled.model_version)
+                            agrees = _agrees(bundled.score, result)
+                            said = self.agreed[named].setdefault(read_at, [])
+                            said.append((agrees, place))
+
+    def changes(self):
+        """List each bundled score that its evaluator did not state when last read."""
+        last = {named: said[max(said)] for named, said in self.agreed.items()}
+        return [
+            {"result": " · ".join(named), **said[-1][1]}
+            for named, said in last.items()
+            if not any(agrees for agrees, _ in said)
+        ]
+
+
+def _reread(recheck_after, replay):
+    """
+    Read the published tables again.
+
+    # Returns
+    - The results that the tables no longer state as this package ships them, and
+      the tables that could not be read. If a page was `fetched`, it has changed.
+    """
+    outcomes = refresh.run(
+        refresh.bundled(),
+        sources=tuple(published_tables._TABLES),
+        recheck_after=recheck_after,
+        replay=replay,
+    )["report"]["sources"]
+    changes, unread = [], []
+    for name, outcome in outcomes.items():
+        table = published_tables._TABLES[name]
+        place = {"source": table.title, "record": table.url}
+        if outcome["error"]:
+            fetched = not any("error" in page for page in outcome["captures"])
+            unread.append({**place, "error": outcome["error"], "fetched": fetched})
+        changes += [
+            {"result": " · ".join(map(str, row["key"][1:])), **place}
+            for kind in refresh._CHANGES
+            for row in outcome[kind]
+        ]
+    return changes, unread
+
+
+def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None):
+    """
+    Look for newer versions, new models, and changed scores of the bundled comparisons.
+
+    Every Eval Ever collects results from many leaderboards as public records.
+    A run reads each record that was added since the last run. It then reads the
+    published tables of this package again.
+
+    Nothing is written, and no score is returned.
+
+    # Parameters
+    - `state`: the `state` that the last run returned, or `None` for the first.
+    - `now`: the time of this run as ISO 8601 text with a UTC offset.
+    - `days`: how far back the first run starts. A later run also starts there
+      if the store no longer has the last commit that was read.
+    - `pause`: seconds before each request to the store. After a failure, a
+      request is made again after 30 and after 300 times as long.
+    - `recheck_after`: seconds before the second read of a changed table.
+    - `replay`: saved captures, each with `url` and either `text` or `error`,
+      to use in place of the network.
+
+    # Returns
+    - A JSON-compatible dictionary. `state` is what the next run needs: the last
+      commit read, and the versions, models, and names that were listed.
+      `report` lists the `versions` that are newer than the bundled ones until
+      the package ships them, and the `changes`, scores that a table or its
+      evaluator no longer states. It lists each of the `models` that has a result
+      for a bundled version once, and each of the `names` that looks like a
+      bundled benchmark without stating one of its versions. `unread` counts the
+      records that could not be read, by source and reason, and the `edited`
+      ones beyond the number that a run reads one by one, and lists such tables.
+      `rewritten` tells that the store no longer has the last commit that was
+      read, so that records can be missing. `alert` tells whether a maintainer
+      is needed.
+
+    # Raises
+    - `CollectionError` if the records could not be read. The next run then
+      starts from the same state.
+    """
+    moment = refresh._instant(utc_now() if now is None else now)
+    if state is None or state["format"] != _FORMAT:
+        state = {
+            "read_to": None,
+            "versions": [],
+            "models": {},
+            "names": [],
+            "uploads": {},
+        }
+    found = _Findings(state, moment.isoformat())
+    since = (moment - timedelta(days=days)).isoformat()
+    saved = None if replay is None else saved_responses(replay)
+    with nullcontext() if saved is None else capturing(saved):
+        commits, start = _window(state["read_to"], since, pause)
+        if commits:
+            for commit, path, text in _records(commits, start, pause):
+                found.add(commit, path, text)
+    changes, tables = _reread(recheck_after, replay)
+    changes = found.changes() + changes
+    rewritten = state["read_to"] not in (None, start)
+    # A source counts from its first result for a bundled benchmark.
+    for source in {*found.uploads, *found.results} & found.uploaded.keys():
+        found.uploads[source] = found.uploaded[source]
+    report = {
+        "checked_at": found.now,
+        "since": commits[0]["date"] if commits else None,
+        "rewritten": rewritten,
+        "records": found.count,
+        "versions": found.versions,
+        "changes": changes,
+        "models": found.models,
+        "names": found.related,
+        "unread": {
+            "records": list(found.unread.values()),
+            "edited": found.edited,
+            "tables": tables,
+        },
+        "sources": [
+            {
+                "source": source,
+                "results": found.results[source],
+                "last_upload": uploaded,
+            }
+            for source, uploaded in sorted(found.uploads.items())
+        ],
+        # A page that a server refuses to this run may be unchanged.
+        "alert": bool(changes or found.unread or found.edited or rewritten)
+        or any(entry["listed_at"] == found.now for entry in found.versions)
+        or any(table["fetched"] for table in tables),
+    }
+    state = {
+        "format": _FORMAT,
+        "read_to": commits[-1]["id"] if commits else start,
+        "versions": found.versions,
+        "models": {name: sorted(keys) for name, keys in sorted(found.known.items())},
+        "names": sorted(found.names),
+        "uploads": dict(sorted(found.uploads.items())),
+    }
+    return deepcopy({"state": state, "report": report})
+
+
+def _linked(entry):
+    """Name a source as a link to what was read there."""
+    return f"[{refresh._code(entry['source'])}]({entry['record']})"
+
+
+def _folded(title, lines):
+    """Hide a long list behind its title."""
+    return [f"<details><summary>{title}</summary>", "", *lines, "", "</details>", ""]
+
+
+def summary(report):
+    """
+    Describe a run in Markdown for a job summary.
+
+    A name that comes from a source is quoted as code, and each link leads to the
+    record in Every Eval Ever's store or to the page of a table.
+    """
+    code, counted = refresh._code, refresh._counted
+    since = f" since {report['since'][:10]}" if report["since"] else ""
+    lines = [
+        f"## Weekly check at {report['checked_at']}",
+        "",
+        f"Every Eval Ever added {counted(report['records'], 'record')}{since}.",
+        "",
+    ]
+    if report["rewritten"]:
+        gone = "The last commit that was read is gone from its history"
+        lines += [f"{gone}, so records can be missing here.", ""]
+    if report["versions"]:
+        lines += ["### Newer versions than the bundled ones", ""]
+        lines += [
+            f"- {entry['benchmark']} {code(entry['version'])} at {_linked(entry)}, "
+            f"listed since {entry['listed_at'][:10]}"
+            for entry in report["versions"]
+        ] + [""]
+    if report["changes"]:
+        lines += ["### Bundled scores that a source no longer states", ""]
+        lines += [
+            f"- {code(entry['result'])} at {_linked(entry)}"
+            for entry in report["changes"]
+        ] + [""]
+    if report["models"]:
+        lines += ["### Models that are new to this list", ""]
+        listed = defaultdict(list)
+        for entry in report["models"]:
+            listed[f"{entry['benchmark']} {entry['version']}"].append(
+                f"- {code(entry['model'])} at {_linked(entry)}"
+            )
+        for name, rows in listed.items():
+            lines += _folded(f"{name}: {counted(len(rows), 'model')}", rows)
+    if report["names"]:
+        lines += ["### Names that look like a bundled benchmark", ""]
+        lines += _folded(
+            counted(len(report["names"]), "name"),
+            [
+                f"- {code(entry['name'])} at {_linked(entry)}"
+                for entry in report["names"]
+            ],
+        )
+    unread = report["unread"]
+    if any(unread.values()):
+        lines += ["### Not read", ""]
+        lines += [
+            f"- {counted(entry['records'], 'record')}, the first at {_linked(entry)}: "
+            f"{code(entry['error'])}"
+            for entry in unread["records"]
+        ]
+        if unread["edited"]:
+            edited = counted(unread["edited"], "record")
+            lines += [f"- {edited} beyond those that a run reads one by one"]
+        lines += [
+            f"- {_linked(entry)}: {code(entry['error'])}" for entry in unread["tables"]
+        ] + [""]
+    lines += [
+        "### Sources with results for a bundled benchmark",
+        "",
+        "| Source | Results in this run | Last upload |",
+        "| --- | ---: | --- |",
+    ]
+    for row in report["sources"]:
+        source = code(row["source"]).replace("|", r"\|")
+        lines += [f"| {source} | {row['results']} | {row['last_upload']} |"]
+    return "\n".join(lines) + "\n"

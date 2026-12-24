@@ -9,6 +9,7 @@ from . import (
     rankings,
     rates,
     refresh,
+    watch,
 )
 from ._sources import CollectionError
 
@@ -22,4 +23,5 @@ __all__ = [
     "rankings",
     "rates",
     "refresh",
+    "watch",
 ]

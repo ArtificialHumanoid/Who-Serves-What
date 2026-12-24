@@ -747,6 +747,42 @@ AA’s agent board, and the human labels in XSTest’s repository.
 [DESIGN.md](DESIGN.md#published-tables) says what a maintainer describes, how each
 table is read, and how a new reading is shipped.
 
+### Look for newer benchmark versions and models
+
+Each bundled table belongs to a dated release. `watch.run` looks for what the
+bundled comparisons lack. It reads the records that
+[Every Eval Ever](https://evalevalai.com/every_eval_ever/) added since the last
+run, which come from many leaderboards, and then the bundled tables again.
+
+```python
+from who_serves_what import watch
+
+result = watch.run()
+print(watch.summary(result["report"]))
+
+# A later run starts where this one ended.
+later = watch.run(result["state"])
+```
+
+The first run covers the last eight days, about 15,000 records, and takes about
+three minutes. The report lists:
+
+- `versions`: each version of a bundled benchmark that is newer than the bundled
+  one, until the package ships it.
+- `changes`: each bundled score that its table no longer states, or that its
+  evaluator did not state when it was last read.
+- `models`: each model that has a result for a bundled version but is not in the
+  package, once.
+- `names`: each name that resembles a bundled benchmark but is not one of its
+  known names with a version, once.
+- `unread`: the records and the tables that could not be read.
+
+No list holds a score. Each entry links to the record or the table instead. A
+[workflow](.github/workflows/watch.yml) runs the check every Monday and shows
+the lists in the summary of its run.
+[DESIGN.md](DESIGN.md#newer-benchmark-versions-and-models) says how names are
+compared and what the check cannot see.
+
 ### See how each source is tracked
 
 `refresh.inventory` lists every source with how often it is refreshed, what it
