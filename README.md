@@ -902,10 +902,16 @@ and any additional terms for your use.
 
 ### Check for changes
 
-`as_of` selects what was known by that instant. Omit it for the latest
+`as_of` selects what was known by that instant. It defaults to the latest
 check in the supplied history. The provider’s `revision_date` and
 `effective_date` are separate from `checked_at`. A date is `None` when
 the document gives no fixed date for it.
+
+Suppose a provider announces a change on July 1 that takes effect on
+August 1. A July 15 comparison still shows the earlier rule and saves
+both readings in `checks`. If only the new edition covers the requested
+use, the clause appears in `review` with reason `not_yet_effective`.
+The switch happens on August 1 at midnight UTC.
 
 For example, simulate a later check that could not verify the document.
 
@@ -925,10 +931,18 @@ assert latest["review"][0]["stale"]
 ```
 
 For a successful check, supply a function that returns a complete
-reviewed `terms.Version`. Keep the returned history for subsequent checks.
-`terms.changes` reports added, changed, and removed clauses and any change
-of scope. [The design](DESIGN.md#provider-terms) explains how to read and
-update a document. The daily host collectors leave these readings alone.
+reviewed `terms.Version`. Each clause applies to all the document’s scopes
+by default. For a serverless-only clause, pass `scopes=(serverless,)` to
+`terms.Clause`, using the corresponding `terms.Scope` from the document.
+If a reviewer confirms that the last tracked clause has disappeared,
+pass `clauses=(), withdrawn=True` to `terms.Version`. An unconfirmed empty
+reading counts as a failed check.
+
+Keep the returned history for subsequent checks. `terms.changes` reports
+additions, edits, removals, and scope changes when observed, even for
+changes that take effect later. [The design](DESIGN.md#provider-terms)
+explains how to update a document. The daily host collectors leave these
+readings alone.
 
 ## Refresh the data
 

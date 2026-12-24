@@ -1090,22 +1090,40 @@ the software choosing which agreement takes precedence.
 
 Each `Check` records an attempt against one stable source name. Keep the
 provider fixed even when the URL changes. A successful `Version` contains
-all reviewed scopes and clauses for that document. Preserve a clause’s
-`key` across edits. A reference to the same section can answer several
-questions, each with its own key. Compare by key so a change in ordering
-or a new check time alone cannot make a clause appear to have changed.
-`scope_change` reports changes to products, deployments, or scope notes
-separately. `since` chooses the last reading available at that instant.
-Omitting it compares the latest attempt to the preceding verified reading.
+all reviewed scopes and clauses for that document. A clause inherits the
+document’s scopes unless it names a nonempty subset of them. Reuse the
+same `Scope` values, including any uncertainty notes. Filter clauses by
+product, deployment, and use before checking for conflicts. A restriction
+on serverless inference can coexist with a grant for dedicated inference.
+
+Preserve a clause’s `key` across edits. A reference to the same section
+can answer several questions, each with its own key. `terms.changes`
+compares readings by key at check time. Narrowing a clause’s scope counts
+as an edit. Reordering clauses or their scopes leaves the reading unchanged.
+`scope_change` reports changes to the document’s scopes separately.
+`since` chooses the last reading available at that instant. Omitting it
+compares the latest attempt to the preceding verified reading.
 
 The reader supplied to `terms.refresh` interprets the source. Return
 `None` or raise `CollectionError` or `OSError` if verification fails.
 A failed check retains the earlier evidence and sets `stale` until a
-successful check. Append complete verified readings to `terms.PUBLISHED`
-when updating the package. `compare` selects the latest version of each
-document before filtering by scope and use, so an older reading cannot
-restore a removed rule. Save the JSON report to replay the comparison
-from its filters and checks independently of later readings.
+successful check. Only a reviewer’s explicit `withdrawn=True` confirms
+an empty clause list. This records the removals and leaves a lookup
+without other evidence in `review`. Append complete verified readings
+to `terms.PUBLISHED` when updating the package.
+
+`terms.compare` considers only checks through `as_of`. For each document,
+it uses the most recently checked reading whose effective date has arrived
+or whose publisher gives no fixed effective date. The comparison uses the
+UTC calendar day because the recorded dates have no time zone. Selecting
+the edition before filtering prevents an older reading from restoring a
+removed clause. If the latest reading takes effect later, the report also
+keeps that announcement. A match found only there requires review with
+reason `not_yet_effective`. A failed recheck also sets `stale` on that row.
+
+Save the JSON report to replay the comparison from its filters and checks.
+The report records the cutoff even when it came from the latest check of
+a different source that the comparison omitted.
 
 ## Automated refreshes
 

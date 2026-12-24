@@ -303,6 +303,176 @@ class HistoryTests(unittest.TestCase):
         self.assertFalse(self.compare(history)["results"])
         self.assertTrue(self.compare(history, deployment="dedicated")["results"])
 
+    def test_clauses_in_one_document_can_apply_to_different_routes(self):
+        (serverless,) = self.version.scopes
+        dedicated = terms.Scope(API, "dedicated")
+        other = terms.Scope("Another API", "serverless")
+        limit = replace(self.rule, scopes=(serverless,))
+        grant = replace(self.rule, key="grant", scopes=(dedicated,), status="permitted")
+        edition = replace(
+            self.version,
+            scopes=(serverless, dedicated, other),
+            clauses=(limit, grant, self.other),
+        )
+        history = self.update(lambda: edition)
+        for scope, expected in ((serverless, limit), (dedicated, grant), (other, None)):
+            with self.subTest(scope=scope):
+                route = {"product": scope.product, "deployment": scope.deployment}
+                report = self.compare(history, **route)
+                if expected:
+                    (row,) = report["results"]
+                    self.assertEqual(row["key"], expected.key)
+                    self.assertEqual(row["status"], expected.status)
+                    self.assertFalse(report["review"])
+                else:
+                    self.assertFalse(report["results"])
+                    self.assertEqual(report["review"][0]["reason"], "missing")
+                self.assertEqual(terms.replay(json.loads(json.dumps(report))), report)
+                shared = self.compare(history, use="data_handling", **route)
+                self.assertEqual(shared["results"][0]["key"], self.other.key)
+
+    def test_narrowing_a_clause_is_a_change_but_reordering_its_scopes_is_not(self):
+        (one,) = self.version.scopes
+        two = terms.Scope(API, "dedicated")
+        three = terms.Scope("Another API", "dedicated")
+        edition = replace(self.version, scopes=(one, two, three))
+        first = replace(self.check, version=edition)
+        narrow = replace(self.rule, scopes=(one, two))
+        newer = replace(edition, clauses=(narrow, self.other))
+        history = self.update(lambda: newer, history=(first,))
+        delta = terms.changes(history, source="policy")
+        self.assertIsNone(delta["scope_change"])
+        (change,) = delta["changed"]
+        self.assertEqual(change["after"]["key"], narrow.key)
+        self.assertEqual(len(change["after"]["scopes"]), 2)
+        self.assertEqual(json.loads(json.dumps(delta)), delta)
+        reordered = replace(narrow, scopes=(two, one))
+        again = self.update(
+            lambda: replace(newer, clauses=(reordered, self.other)), THIRD, history
+        )
+        self.assertFalse(terms.changes(again, source="policy")["changed"])
+
+    def test_invalid_clause_scopes_cannot_broaden_a_rule(self):
+        (scope,) = self.version.scopes
+        for scopes in ((), (scope, scope), ("all",), (terms.Scope(API, "other"),)):
+            with self.subTest(scopes=scopes), self.assertRaises(ValueError):
+                replace(self.version, clauses=(replace(self.rule, scopes=scopes),))
+
+    def test_announcement_preserves_the_current_rule_until_it_takes_effect(self):
+        grant = replace(self.rule, status="permitted")
+        future = replace(self.version, effective_date="2026-11-01", clauses=(grant,))
+        history = self.update(lambda: future)
+        self.assertEqual(len(terms.changes(history, source="policy")["changed"]), 1)
+        for cutoff in (None, "2026-11-01T00:59:59+01:00"):
+            with self.subTest(as_of=cutoff):
+                report = self.compare(history, as_of=cutoff)
+                (rule,) = report["results"]
+                self.assertEqual(rule["status"], "restricted")
+                self.assertFalse(report["review"])
+                self.assertEqual(
+                    [c["checked_at"] for c in report["checks"]],
+                    [c.checked_at for c in history],
+                )
+                self.assertEqual(terms.replay(json.loads(json.dumps(report))), report)
+        active = self.compare(history, as_of="2026-10-31T20:00:00-04:00")
+        (rule,) = active["results"]
+        self.assertEqual(rule["status"], "permitted")
+        self.assertEqual(terms.replay(json.loads(json.dumps(active))), active)
+
+    def test_future_only_reading_cannot_answer_a_current_question(self):
+        future = replace(self.version, effective_date="2026-11-01")
+        report = self.compare((replace(self.check, version=future),))
+        self.assertFalse(report["results"])
+        (pending,) = report["review"]
+        self.assertEqual(pending["reason"], "not_yet_effective")
+        self.assertEqual(pending["effective_date"], "2026-11-01")
+        self.assertEqual(terms.replay(json.loads(json.dumps(report))), report)
+
+    def test_announcement_can_add_a_deployment_or_a_use(self):
+        dedicated = terms.Scope(API, "dedicated")
+        grant = replace(self.rule, key="report", use="reporting", status="permitted")
+        future = replace(
+            self.version,
+            effective_date="2026-11-01",
+            scopes=(*self.version.scopes, dedicated),
+            clauses=(self.rule, grant),
+        )
+        history = self.update(lambda: future)
+        for options in ({"deployment": "dedicated"}, {"use": "reporting"}):
+            with self.subTest(**options):
+                report = self.compare(history, **options)
+                self.assertFalse(report["results"])
+                (pending,) = report["review"]
+                self.assertEqual(pending["reason"], "not_yet_effective")
+                self.assertEqual(terms.replay(json.loads(json.dumps(report))), report)
+
+    def test_replay_preserves_the_default_cutoff_from_another_source(self):
+        future = replace(
+            self.version, effective_date="2026-11-01", clauses=(), withdrawn=True
+        )
+        history = self.update(lambda: future)
+        self.assertEqual(self.compare(history)["results"][0]["status"], "restricted")
+        later = terms.Check("another", "Other", "2026-11-02T00:00:00Z", None)
+        report = self.compare((*history, later))
+        self.assertFalse(report["results"])
+        self.assertEqual(report["review"][0]["reason"], "missing")
+        self.assertEqual(report["filters"]["as_of"], later.checked_at)
+        self.assertEqual([c["source"] for c in report["checks"]], ["policy"])
+        self.assertEqual(terms.replay(json.loads(json.dumps(report))), report)
+
+    def test_failed_recheck_after_announcement_keeps_current_rule_stale(self):
+        future = replace(
+            self.version, effective_date="2026-11-01", clauses=(self.other,)
+        )
+        history = self.update(lambda: future)
+        failed = self.update(lambda: None, THIRD, history)
+        report = self.compare(failed)
+        self.assertFalse(report["results"])
+        (stale,) = report["review"]
+        self.assertEqual((stale["reason"], stale["key"]), ("stale", self.rule.key))
+        self.assertEqual(stale["attempted_at"], failed[-1].checked_at)
+        self.assertEqual(terms.replay(json.loads(json.dumps(report))), report)
+        (gap,) = self.compare(failed, use="unexamined")["review"]
+        self.assertEqual(gap["checked_at"], self.check.checked_at)
+        self.assertEqual(gap["reason"], "stale")
+        self.assertNotIn("status", gap)
+
+    def test_failed_check_does_not_hide_that_a_permission_is_still_pending(self):
+        withdrawn = replace(self.version, clauses=(), withdrawn=True)
+        grant = replace(self.rule, status="permitted")
+        future = replace(self.version, effective_date="2026-11-01", clauses=(grant,))
+        first = replace(self.check, version=withdrawn)
+        history = self.update(lambda: future, history=(first,))
+        failed = self.update(lambda: None, THIRD, history)
+        report = self.compare(failed)
+        self.assertFalse(report["results"])
+        (pending,) = report["review"]
+        self.assertEqual(pending["reason"], "not_yet_effective")
+        self.assertTrue(pending["stale"])
+        self.assertEqual(terms.replay(json.loads(json.dumps(report))), report)
+
+    def test_confirmed_withdrawal_removes_the_last_clause(self):
+        single = replace(self.version, clauses=(self.rule,))
+        first = replace(self.check, version=single)
+        withdrawn = replace(single, clauses=(), withdrawn=True)
+        history = self.update(lambda: withdrawn, history=(first,))
+        delta = terms.changes(history, source="policy")
+        self.assertFalse(delta["stale"])
+        self.assertEqual([c["key"] for c in delta["removed"]], [self.rule.key])
+        report = self.compare(history)
+        self.assertFalse(report["results"])
+        self.assertEqual(report["review"][0]["reason"], "missing")
+        self.assertTrue(report["checks"][0]["version"]["withdrawn"])
+        self.assertEqual(terms.replay(json.loads(json.dumps(report))), report)
+        self.assertEqual(
+            self.compare(history, as_of=FIRST), self.compare((first,), as_of=FIRST)
+        )
+        failed = self.update(lambda: None, THIRD, history)
+        (stale,) = self.compare(failed)["review"]
+        self.assertEqual(stale["reason"], "stale")
+        self.assertNotIn("status", stale)
+        self.assertFalse(terms.changes(failed, source="policy")["removed"])
+
     def test_unavailable_or_invalid_readings_never_erase_checked_clauses(self):
         for read in (
             lambda: None,
@@ -320,6 +490,9 @@ class HistoryTests(unittest.TestCase):
     def test_invalid_versions_and_reordered_checks_cannot_rewrite_history(self):
         for fields in (
             {"clauses": ()},
+            {"clauses": ("unreviewed",)},
+            {"clauses": (), "withdrawn": "yes"},
+            {"withdrawn": True},
             {"clauses": (self.rule, self.rule)},
             {"scopes": ()},
             {"source_url": ""},

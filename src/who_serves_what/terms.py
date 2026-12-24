@@ -25,6 +25,15 @@ def _names(*values):
         raise ValueError("Supply nonempty names and descriptions")
 
 
+def _record(item):
+    """Keep tuples of scopes and clauses stable across a JSON round trip."""
+
+    def arrays(fields):
+        return {k: list(v) if isinstance(v, tuple) else v for k, v in fields}
+
+    return asdict(item, dict_factory=arrays)
+
+
 @dataclass(frozen=True)
 class Scope:
     """One product and deployment. Explain any uncertainty in scope_note."""
@@ -38,10 +47,23 @@ class Scope:
         if self.scope_note is not None:
             _names(self.scope_note)
 
+    @property
+    def _route(self):
+        return self.product, self.deployment
+
+
+def _validated_scopes(scopes):
+    scopes = tuple(scopes)
+    if not scopes or any(not isinstance(s, Scope) for s in scopes):
+        raise ValueError("Supply product and deployment scopes")
+    if len({s._route for s in scopes}) != len(scopes):
+        raise ValueError("Duplicate scope")
+    return scopes
+
 
 @dataclass(frozen=True, kw_only=True)
 class Clause:
-    """A stable key follows one reading even if its section number changes."""
+    """Follow one reading by key. Omit scopes to cover the whole document."""
 
     key: str
     use: str
@@ -50,6 +72,7 @@ class Clause:
     section: str
     conditions: str
     exceptions: str = ""
+    scopes: tuple[Scope, ...] | None = None
 
     def __post_init__(self):
         _names(self.key, self.use, self.action, self.section, self.conditions)
@@ -57,17 +80,21 @@ class Clause:
             raise TypeError("Describe exceptions in text")
         if self.status not in ("permitted", "restricted", "silent", "ambiguous"):
             raise ValueError("Unknown clause status")
+        if self.scopes is not None:
+            scopes = sorted(_validated_scopes(self.scopes), key=lambda s: s._route)
+            object.__setattr__(self, "scopes", tuple(scopes))
 
 
 @dataclass(frozen=True, kw_only=True)
 class Version:
-    """A complete reading of one document. Dates are the publisher's."""
+    """A complete reading. Set withdrawn only to confirm all tracked clauses are gone."""
 
     source_url: str
     scopes: tuple[Scope, ...]
     clauses: tuple[Clause, ...]
     revision_date: str | None = None
     effective_date: str | None = None
+    withdrawn: bool = False
 
     def __post_init__(self):
         _names(self.source_url)
@@ -77,13 +104,14 @@ class Version:
         for day in (self.revision_date, self.effective_date):
             if day is not None and date.fromisoformat(day).isoformat() != day:
                 raise ValueError("Use YYYY-MM-DD for a provider date")
-        scopes, clauses = tuple(self.scopes), tuple(self.clauses)
-        if not scopes or any(not isinstance(s, Scope) for s in scopes):
-            raise ValueError("Supply product and deployment scopes")
-        if not clauses or any(not isinstance(c, Clause) for c in clauses):
+        scopes, clauses = _validated_scopes(self.scopes), tuple(self.clauses)
+        empty = len(clauses) == 0
+        if self.withdrawn is not empty:
+            raise ValueError("Set withdrawn=True only for a confirmed empty reading")
+        if any(not isinstance(c, Clause) for c in clauses):
             raise ValueError("Supply the reviewed clauses")
-        if len({(s.product, s.deployment) for s in scopes}) != len(scopes):
-            raise ValueError("Duplicate scope")
+        if any(c.scopes and not set(c.scopes).issubset(scopes) for c in clauses):
+            raise ValueError("Use only scopes declared on the document")
         if len({c.key for c in clauses}) != len(clauses):
             raise ValueError("Duplicate clause key")
         object.__setattr__(self, "scopes", scopes)
@@ -105,24 +133,17 @@ class Check:
         if self.version is not None and not isinstance(self.version, Version):
             raise ValueError("Supply a reviewed Version or None")
 
-    def _record(self):
-        row = asdict(self)
-        if reading := row["version"]:
-            for key in ("scopes", "clauses"):
-                reading[key] = list(reading[key])
-        return row
-
     @classmethod
     def _restore(cls, row):
+        def restore_scopes(item):
+            if item.get("scopes") is None:
+                return item
+            return {**item, "scopes": tuple(Scope(**s) for s in item["scopes"])}
+
         version = row["version"]
         if version is not None:
-            version = Version(
-                **{
-                    **version,
-                    "scopes": tuple(Scope(**s) for s in version["scopes"]),
-                    "clauses": tuple(Clause(**c) for c in version["clauses"]),
-                }
-            )
+            clauses = tuple(Clause(**restore_scopes(c)) for c in version["clauses"])
+            version = Version(**{**restore_scopes(version), "clauses": clauses})
         return cls(row["source"], row["provider"], row["checked_at"], version)
 
 
@@ -372,15 +393,19 @@ def refresh(history, *, source, checked_at, read):
     return (*history, attempt)
 
 
-def _verified(checks):
-    return next((c for c in reversed(checks) if c.version is not None), None)
+def _verified(checks, *, on=None):
+    """Return the last verified reading, optionally excluding future editions."""
+    for check in reversed(checks):
+        if check.version is None:
+            continue
+        start = check.version.effective_date
+        if on is None or start is None or start <= on:
+            return check
+    return None
 
 
 def _scopes(check):
-    return [
-        asdict(s)
-        for s in sorted(check.version.scopes, key=lambda s: (s.product, s.deployment))
-    ]
+    return [asdict(s) for s in sorted(check.version.scopes, key=lambda s: s._route)]
 
 
 def changes(history, *, source, since=None):
@@ -410,39 +435,57 @@ def changes(history, *, source, since=None):
         "checked_at": current and current.checked_at,
         "attempted_at": latest.checked_at,
         "stale": latest.version is None,
-        "added": [asdict(after[k]) for k in sorted(after.keys() - before.keys())],
-        "removed": [asdict(before[k]) for k in sorted(before.keys() - after.keys())],
+        "added": [_record(after[k]) for k in sorted(after.keys() - before.keys())],
+        "removed": [_record(before[k]) for k in sorted(before.keys() - after.keys())],
         "changed": [
-            {"before": asdict(before[k]), "after": asdict(after[k])}
+            {"before": _record(before[k]), "after": _record(after[k])}
             for k in sorted(before.keys() & after.keys())
             if before[k] != after[k]
         ],
     }
 
 
-def _evidence(checks, product, deployment, use):
+def _match(editions, route, use):
+    """Prefer a current clause, then a pending one. Retain gaps for stale checks."""
+    gap = None
+    for check in editions:
+        for scope in check.version.scopes:
+            if scope._route != route:
+                continue
+            clauses = [
+                c
+                for c in check.version.clauses
+                if c.use == use and (c.scopes is None or scope in c.scopes)
+            ]
+            if clauses:
+                return check, scope, clauses
+            if gap is None:
+                gap = check, scope, []
+    return gap
+
+
+def _evidence(checks, product, deployment, use, day):
     """Keep gaps visible even if another document addresses the same use."""
     readings, rows = [], []
     query = {"product": product, "deployment": deployment, "use": use}
     for group in checks:
         last = group[-1]
-        verified = _verified(group)
-        if not verified:
+        known = _verified(group)
+        if not known:
             readings.append(last)
             rows.append(dict(query, source=last.source, attempted_at=last.checked_at))
             continue
-        version = verified.version
-        scope = next(
-            (
-                s
-                for s in version.scopes
-                if (s.product, s.deployment) == (product, deployment)
-            ),
-            None,
-        )
-        if scope is None:
+        # Choose editions before filtering so a deleted rule cannot reappear.
+        current = _verified(group, on=day)
+        editions = [known]
+        if current is not None and current is not known:
+            editions.insert(0, current)
+        match = _match(editions, (product, deployment), use)
+        if match is None:
             continue
-        readings.append(verified)
+        verified, scope, matches = match
+        version = verified.version
+        readings.extend(editions)
         if last.version is None:
             readings.append(last)
         evidence = {
@@ -455,14 +498,15 @@ def _evidence(checks, product, deployment, use):
             "attempted_at": last.checked_at,
             "stale": last.version is None,
         }
-        matches = [c for c in version.clauses if c.use == use]
         if not matches and last.version is None:
             rows.append(dict(evidence, use=use))
-        rows.extend({**evidence, **asdict(c)} for c in matches)
+        rows.extend({**evidence, **_record(c)} for c in matches)
     return readings, rows or [query]
 
 
-def _reason(row, unresolved):
+def _reason(row, unresolved, day):
+    if "status" in row and row["effective_date"] and row["effective_date"] > day:
+        return "not_yet_effective"
     if row.get("stale"):
         return "stale"
     if "status" not in row:
@@ -485,7 +529,10 @@ def compare(
     as_of=None,
     history=PUBLISHED,
 ):
-    """Look up a use on a direct or mediated route at a given check time.
+    """Look up a use on a direct or mediated route at a given instant.
+
+    Use checks through as_of, defaulting to the latest check in history.
+    Compare effective dates against the UTC day of that instant.
 
     For a mediated route, governing names the parties whose terms the caller
     has verified apply. Omit it to review both. A result describes a clause,
@@ -504,6 +551,11 @@ def compare(
         governing = sorted(set(governing))
         if not governing or not set(governing).issubset(parties):
             raise ValueError("Name one or both parties to the route")
+    groups = _by_source(history, as_of)
+    if as_of is None:
+        # Replay may omit the source that supplied the most recent check.
+        as_of = max((g[-1].checked_at for g in groups.values()), default=None)
+    day = _instant(as_of).date().isoformat() if as_of is not None else None
     filters = {
         "provider": provider,
         "product": product,
@@ -513,16 +565,15 @@ def compare(
         "governing": governing,
         "as_of": as_of,
     }
-    groups = _by_source(history, as_of)
     report = {"filters": filters, "checks": [], "results": [], "review": []}
     for name, role in parties.items():
         if governing is not None and name not in governing:
             continue
         checks = (group for group in groups.values() if group[0].provider == name)
-        readings, rows = _evidence(checks, product, deployment, use)
-        report["checks"].extend(c._record() for c in readings)
+        readings, rows = _evidence(checks, product, deployment, use, day)
+        report["checks"].extend(_record(c) for c in readings)
         for row in rows:
-            reason = _reason(row, intermediary is not None and governing is None)
+            reason = _reason(row, intermediary is not None and governing is None, day)
             item = dict(row, provider=name, role=role)
             if reason:
                 report["review"].append(dict(item, reason=reason))
