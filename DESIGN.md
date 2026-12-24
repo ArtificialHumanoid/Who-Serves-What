@@ -1070,20 +1070,21 @@ beside the benchmark’s own name. AA’s records give the version of its index 
 field of its own. Versions are compared number by number, so 4.10 is newer than
 4.2. A model is known if a bundled result or an earlier run had its name, apart
 from the effort in brackets and the lab with which a bundled name can start.
-Another spelling of a known model is therefore listed once more. A run does not
-compare a name of more than 1,000 characters, because that can take hours, and
-counts its record as unread.
+Another spelling of a known model is therefore listed once more. If a run would
+have to look for a version or a known model in a name of more than 300
+characters, it counts the record as unread instead, because that can take hours.
 
 **What is kept.** The lists hold names, versions, and links, and no score,
 because each record keeps the terms of its source. What a run listed is stored
-as an artifact of that run for 90 days. If none is left, the next run starts
-eight days back and lists everything again. A later run reads a record again
-only if a commit has changed or moved it since, or if the store has replaced its
-history. Models that had results for a newer version before the package shipped
-it are therefore listed only when a record with such a result is added or read
-again. To list them at once, or to read some records again after a repair of the
-program, give `watch.run` the stored state with `None` as its `read_to`, and the
-number of `days` to go back.
+as an artifact of that run for 90 days. It is always complete, while GitHub does
+not show a summary of more than 1 MiB. If no artifact is left, the next run
+starts eight days back and lists everything again. A later run reads a record
+again only if a commit has changed or moved it since, or if the store has
+replaced its history. Models that had results for a newer version before the
+package shipped it are therefore listed only when a record with such a result is
+added or read again. To list them at once, or to read some records again after a
+repair of the program, give `watch.run` the stored state with `None` as its
+`read_to`, and the number of `days` to go back.
 
 **What it cannot see.** The check depends on what Every Eval Ever collects. In
 that week no record named SWE-Atlas-QnA-AA, and none gave a version of XSTest or
@@ -1094,7 +1095,9 @@ scores for Code Migration belong to its part in the Vals Index, so a newer
 version of the whole benchmark is only a similar name. A score that Vals
 withdraws without giving another one goes unnoticed. If the store ever cut an
 answer at the end of a line without reporting an error, the run could miss what
-came after it. The summary shows when each source last uploaded a record, so a
+came after it. A run without a stored state looks back to the first commit that
+is more than eight days old, so a commit with a wrong date could hide the ones
+before it. The summary shows when each source last uploaded a record, so a
 reader can notice a source that has stopped.
 
 The [notes on the daily workflow](#operating-the-workflow) about GitHub’s

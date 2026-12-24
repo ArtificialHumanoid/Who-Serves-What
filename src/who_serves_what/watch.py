@@ -35,7 +35,7 @@ _PATH = re.compile(r"(?m)^\+\+\+ b/(.+?)\t?$")
 _MOST_ALONE = 500
 # The time to compare a name grows with the square of its length. The longest one
 # that a source gave in a week had 136 characters.
-_LONGEST_NAME = 1000
+_LONGEST_NAME = 300
 
 # What sources call a bundled benchmark, if that is not only its own name. The
 # bundled Code Migration scores belong to the subset in the Vals Index, and Vals
@@ -314,9 +314,9 @@ class _Names:
     def similar(self, result):
         """Return the name of a result that looks like one of the benchmarks."""
         for name in (result["source_data"]["dataset_name"], result["evaluation_name"]):
-            # A name such as source.category.benchmark starts with other words. A
-            # dot before a digit belongs to a version.
-            joined = _joined(re.sub(r"^(\w+\.)+(?!\d)", "", name))
+            # A name such as source.category.benchmark starts with other words. One
+            # such as benchmark.v2 does not.
+            joined = _joined(re.sub(r"^(\w+\.)+(?![vV]?\d)", "", name))
             if any(part in joined for part in self.parts):
                 return _whole(name)
         return None
@@ -354,6 +354,7 @@ class _Findings:
             if entry["benchmark"] in self.newest
             and _order(entry["version"]) > self.newest[entry["benchmark"]]
         ]
+        self.listed = {(e["benchmark"], _order(e["version"])) for e in self.versions}
         self.known = {name: set(keys) for name, keys in state["models"].items()}
         for (benchmark, version), results in self.bundled.items():
             self.known.setdefault(f"{benchmark} {version}", set()).update(
@@ -408,11 +409,10 @@ class _Findings:
         model = _whole(record["model_info"]["name"])
         key = _model_key(model)
         order = _order(version)
-        if order > self.newest[benchmark]:
-            listed = {(e["benchmark"], _order(e["version"])) for e in self.versions}
-            if (benchmark, order) not in listed:
-                newer = {"benchmark": benchmark, "version": version}
-                self.versions.append({**newer, **place, "listed_at": self.now})
+        if order > self.newest[benchmark] and (benchmark, order) not in self.listed:
+            newer = {"benchmark": benchmark, "version": version}
+            self.versions.append({**newer, **place, "listed_at": self.now})
+            self.listed.add((benchmark, order))
         for (name, shipped), results in self.bundled.items():
             if name == benchmark and _order(shipped) == order:
                 known = self.known[f"{name} {shipped}"]
@@ -422,6 +422,10 @@ class _Findings:
                 known.add(key)
                 if _EVALUATORS.get(name) == place["source"]:
                     read_at = float(record["retrieved_timestamp"])
+                    # A time in another form could hide what was read later. In
+                    # seconds, it has ten digits until the year 2286.
+                    if not read_at < 1e10:
+                        raise ValueError("The record gives no time in seconds")
                     for bundled in results:
                         if key in _bundled_keys(bundled.model_version):
                             named = (name, shipped, bundled.model_version)

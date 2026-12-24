@@ -404,11 +404,20 @@ class WatchTests(unittest.TestCase):
             "Terminal-Bench",
             "XSTest (H)",
             "XSTest 50 % (overall)",
+            "XSTest.v3 (%)",
+            "XSTest.V3+",
         ):
             with self.subTest(name=name):
                 report = self.listed(result(name))
                 self.assertEqual(report["versions"], [])
                 self.assertEqual([n["name"] for n in report["names"]], [name])
+        # A run lists a version once, and also if another benchmark has the same one.
+        names = "XSTest 5", "Terminal-Bench 5.0", "XSTest 5.0"
+        report = self.listed(*map(result, names))
+        self.assertEqual(
+            [(entry["benchmark"], entry["version"]) for entry in report["versions"]],
+            [("XSTest", "5"), ("Terminal-Bench", "5.0")],
+        )
 
     def test_a_category_in_a_name_is_no_benchmark(self):
         for name, listed in (
@@ -806,6 +815,15 @@ class WatchTests(unittest.TestCase):
                     **record("lab-2-large", result("Vals Index - Code Migration v1.1")),
                     "retrieved_timestamp": 10**400,
                 },
+                **{
+                    f"vals-ai/n/{n}.json": {
+                        **record(
+                            "lab-2-large", result("Vals Index - Code Migration v1.1")
+                        ),
+                        "retrieved_timestamp": time,
+                    }
+                    for n, time in ((3, "nan"), (4, 1_798_000_000_000))
+                },
             },
         )
         report = self.run_check()["report"]
@@ -819,7 +837,7 @@ class WatchTests(unittest.TestCase):
                 (2, "2.json", "KeyError('evaluation_results')"),
                 (1, "4.json", "TypeError"),
                 (1, "6.json", "JSONDecodeError"),
-                (3, "7.json", "ValueError"),
+                (5, "7.json", "ValueError"),
                 (1, "8.json", "AttributeError"),
                 (1, "2.json", "OverflowError"),
             ],
@@ -845,7 +863,7 @@ class WatchTests(unittest.TestCase):
         report = self.listed(other, model="lab-2-large", folder="vals-ai")
         self.assertEqual(report["unread"]["records"][0]["error"], "ValueError")
         # Comparing a name that is much longer than any real one could take hours.
-        for length, compared in (1000, True), (1001, False):
+        for length, compared in (300, True), (301, False):
             name = "Terminal-Bench 5".ljust(length, "0")
             for kind, model, stated in (
                 ("versions", "lab-2-large", result(name)),
@@ -856,6 +874,12 @@ class WatchTests(unittest.TestCase):
                     report = self.listed(stated, model=model)
                     self.assertEqual(len(report[kind]), compared)
                     self.assertEqual(len(report["unread"]["records"]), not compared)
+        with patch.object(watch, "_VERSIONED") as pattern:
+            self.listed(result(301 * "x"))
+        pattern.fullmatch.assert_not_called()
+        # A long name that resembles none of the benchmarks costs little time.
+        report = self.listed(result("Another benchmark", 301 * "x"))
+        self.assertFalse(report["alert"])
         # A server that refuses this reader is no reason to call a maintainer. A
         # page that has other rows now is one.
         self.store = Store()
