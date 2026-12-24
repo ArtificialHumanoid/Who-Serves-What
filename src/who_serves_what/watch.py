@@ -1,4 +1,4 @@
-"""Look for what the bundled comparisons lack: newer versions, new models, changed scores."""
+"""Look for what the bundled comparisons lack: newer versions, models, and scores."""
 
 import hashlib
 import json
@@ -55,13 +55,24 @@ _EVALUATORS = {"Code Migration": "vals-ai"}
 _SCALES = {"percent": 1, "points": 1, "proportion": 100}
 # A table states its scores to one decimal place.
 _ROUNDING = Fraction(1, 20)
-_VERSIONED = re.compile(r"(.+?)[\W_]*[vV]?([0-9]+(?:\.[0-9]+)*)(?: - Overall)?")
+_VERSIONED = re.compile(
+    r"(.+?)[\W_]*v?([0-9]+(?:\.[0-9]+)*)(?:[\W_]*overall)?[\W_]*", re.IGNORECASE
+)
 _AA_INDEX = "artificial_analysis.artificial_analysis_intelligence_index"
 _EFFORT = (
     "(?:(?:non-)?reasoning|thinking|adaptive|default fallback|with fallbacks|none"
     "|(?:minimal|low|medium|high|xhigh|max|ultra)(?: effort| reasoning)?)"
 )
 _SETTINGS = re.compile(rf"\s*\({_EFFORT}(?:,\s*{_EFFORT})*\)\s*$", re.IGNORECASE)
+# What a record in another form can raise.
+_DAMAGED = (
+    ArithmeticError,
+    AttributeError,
+    KeyError,
+    RecursionError,
+    TypeError,
+    ValueError,
+)
 
 
 def _slug(text):
@@ -154,8 +165,12 @@ def _is_record(path):
     return path.startswith("data/") and path.endswith(".json")
 
 
-def _listing(start, end, pause):
-    """Map each record that the window added or changed to its Git blob."""
+def _listing(start, end, pause, new=False):
+    """
+    Map each record that a window added or changed to its Git blob.
+
+    With `new`, only the records that it added count.
+    """
     records = {}
     listing = _fetch(f"{_API}compare/{start}..{end}?raw=true", pause)
     *lines, rest = listing.split("\n")
@@ -166,7 +181,7 @@ def _listing(start, end, pause):
         if listed is None:
             raise CollectionError("The store lists its changes in another form")
         blob, status, path = listed.groups()
-        if status != "D" and _is_record(path):
+        if _is_record(path) and (status == "A" if new else status != "D"):
             records[path] = blob
     return records
 
@@ -194,41 +209,53 @@ def _added(diff):
             yield path[1], blob[1], text
 
 
+def _alone(commit, records, pause):
+    """Read records one by one, as they were at a commit."""
+    for path, blob in records:
+        text = _fetch(f"{_STORE}raw/{commit['id']}/{quote(path)}", pause)
+        if _blob(text) != blob:
+            raise CollectionError("A record differs from the list of changes")
+        yield path, blob, text
+
+
 def _records(commits, start, pause):
     """
     Yield each record that the commits added or changed, with its commit.
 
-    The uploads hold most records in bulk. Each counts as its upload shows it,
-    because a later edit can change more of them than a run reads one by one. The
-    list of changes names the records that the store holds in the end. One that
-    no upload shows in that state, such as an edited one, is read on its own. Its
-    commit has no date, because nothing tells when its source uploaded it. A
-    record beyond the limit comes without its text.
+    The uploads hold most records in bulk. Each new one counts as its upload shows
+    it, because a later commit can change or delete it. The new records of an
+    upload that cannot be fetched are read one by one, as they were then.
+
+    The list of changes names the records that the store holds in the end. One that
+    no upload shows in that state, such as an edited or a moved one, is read on its
+    own. Its commit has no date, because nothing tells when its source uploaded it.
+    A record beyond the limit comes without its text.
     """
-    listed, failure = _listing(start, commits[-1]["id"], pause), None
+    listed, left = _listing(start, commits[-1]["id"], pause), _MOST_ALONE
     for before, commit in zip([start, *(c["id"] for c in commits)], commits):
         if _COPY.fullmatch(commit["title"]):
             continue
         try:
             diff = _fetch(f"{_API}compare/{before}..{commit['id']}", pause)
-        except CollectionError as error:
-            # Its records are still in the list of changes.
-            failure = error
-            continue
-        for path, blob, text in _added(diff):
+            if not (diff.startswith("diff --git ") and diff.endswith("\n")):
+                raise CollectionError("The store shows an upload in another form")
+            shown = _added(diff)
+        except CollectionError:
+            new = _listing(before, commit["id"], pause, new=True)
+            left -= len(new)
+            if left < 0:
+                raise
+            shown = _alone(commit, new.items(), pause)
+        for path, blob, text in shown:
             if _is_record(path):
                 if listed.get(path) == blob:
                     del listed[path]
                 yield commit, path, text
-    if failure and len(listed) > _MOST_ALONE:
-        raise failure
-    for number, (path, blob) in enumerate(listed.items()):
-        text = None
-        if number < _MOST_ALONE:
-            text = _fetch(f"{_STORE}raw/{commits[-1]['id']}/{quote(path)}", pause)
-            if _blob(text) != blob:
-                raise CollectionError("A record differs from the list of changes")
-        yield {**commits[-1], "date": None}, path, text
+    end, rest = {**commits[-1], "date": None}, [*listed.items()]
+    for path, _, text in _alone(end, rest[:left], pause):
+        yield end, path, text
+    for path, _ in rest[left:]:
+        yield end, path, None
 
 
 def _bundled():
@@ -262,6 +289,8 @@ class _Names:
             # AA states the version once for the whole record.
             details = record["source_metadata"]["additional_details"]
             name = f"AA Intelligence Index {details['api_intelligence_index_version']}"
+            if not _VERSIONED.fullmatch(name):
+                raise ValueError("The record states no version of the index")
         stated = _VERSIONED.fullmatch(name)
         benchmark = self.exact.get(_joined(stated[1])) if stated else None
         return benchmark, stated[2] if benchmark else None
@@ -279,9 +308,17 @@ class _Names:
 
 def _agrees(score, result):
     """Tell whether a result states a bundled score, apart from the rounding."""
-    scale = _SCALES[result["metric_config"]["metric_unit"]]
-    stated = Fraction(str(result["score_details"]["score"])) * scale
+    unit = result["metric_config"]["metric_unit"]
+    if unit not in _SCALES:
+        raise ValueError("The score has an unknown unit")
+    # A float bounds the size of a number that comes as text.
+    stated = Fraction(str(float(result["score_details"]["score"]))) * _SCALES[unit]
     return abs(stated - score) <= _ROUNDING
+
+
+def _kind(error):
+    """Name an error, and a missing field. Another message could quote a score."""
+    return repr(error) if isinstance(error, KeyError) else type(error).__name__
 
 
 class _Findings:
@@ -326,20 +363,19 @@ class _Findings:
         self.count += 1
         if commit["date"]:
             self.uploaded[source] = commit["date"][:10]
+        # The record counts once for each kind of error, in their order.
+        results, kinds = [], {}
         try:
             record = json.loads(text)
-            for result in record["evaluation_results"]:
+            results = [*record["evaluation_results"]]
+        except _DAMAGED as error:
+            kinds[_kind(error)] = None
+        for result in results:
+            try:
                 self._add(record, result, place)
-        except (
-            ArithmeticError,
-            AttributeError,
-            KeyError,
-            RecursionError,
-            TypeError,
-            ValueError,
-        ) as error:
-            # A missing field is named. Another message could quote a score.
-            kind = repr(error) if isinstance(error, KeyError) else type(error).__name__
+            except _DAMAGED as error:
+                kinds[_kind(error)] = None
+        for kind in kinds:
             first = {**place, "error": kind, "records": 0}
             self.unread.setdefault((source, kind), first)["records"] += 1
 
@@ -355,22 +391,23 @@ class _Findings:
         model = _whole(record["model_info"]["name"])
         key = _model_key(model)
         order = _order(version)
-        stated = {"benchmark": benchmark, "version": version}
         if order > self.newest[benchmark]:
             listed = {(e["benchmark"], _order(e["version"])) for e in self.versions}
             if (benchmark, order) not in listed:
-                self.versions.append({**stated, **place, "listed_at": self.now})
+                newer = {"benchmark": benchmark, "version": version}
+                self.versions.append({**newer, **place, "listed_at": self.now})
         for (name, shipped), results in self.bundled.items():
             if name == benchmark and _order(shipped) == order:
                 known = self.known[f"{name} {shipped}"]
                 if key not in known:
-                    self.models.append({**stated, "model": model, **place})
+                    compared = {"benchmark": name, "version": shipped}
+                    self.models.append({**compared, "model": model, **place})
                 known.add(key)
                 if _EVALUATORS.get(name) == place["source"]:
                     read_at = float(record["retrieved_timestamp"])
                     for bundled in results:
                         if key in _bundled_keys(bundled.model_version):
-                            named = (*stated.values(), bundled.model_version)
+                            named = (name, shipped, bundled.model_version)
                             agrees = _agrees(bundled.score, result)
                             said = self.agreed[named].setdefault(read_at, [])
                             said.append((agrees, place))
@@ -419,8 +456,8 @@ def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None)
     Look for newer versions, new models, and changed scores of the bundled comparisons.
 
     Every Eval Ever collects results from many leaderboards as public records.
-    A run reads each record that was added since the last run. It then reads the
-    published tables of this package again.
+    A run reads each record that was added or changed since the last run. It then
+    reads the published tables of this package again.
 
     Nothing is written, and no score is returned.
 
@@ -438,18 +475,19 @@ def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None)
     # Returns
     - A JSON-compatible dictionary. `state` is what the next run needs: the last
       commit read, and the versions, models, and names that were listed.
-      `report` lists the `versions` that are newer than the bundled ones until
-      the package ships them, and the `changes`, scores that a table or its
-      evaluator no longer states. It lists once each of the `models` that has a
-      result for a bundled version but is not in the package, and each of the
-      `names` that resembles a bundled benchmark but is not one of its known names
-      with a version. `unread` counts the records that could not be read, by
-      source and reason, and the `edited` ones beyond the number that a run reads
-      one by one, and lists such tables. `rewritten` tells that the store no
-      longer has the last commit that was read, so that records can be missing.
-      `sources` lists each source that had a result for a bundled benchmark, with
-      the number in this run and the day of its last upload, `None` if unknown.
-      `alert` tells whether a maintainer is needed.
+      `report` counts the `records` that were checked. It lists the `versions`
+      that are newer than the bundled ones until the package ships them, and the
+      `changes`, scores that a table or its evaluator no longer states. It lists
+      once each of the `models` that has a result for a bundled version but is not
+      in the package, and each of the `names` that resembles a bundled benchmark
+      but is not one of its known names with a version. `unread` counts the
+      records that could not be read whole, by source and reason, and the `edited`
+      ones beyond the number that a run reads one by one. It also lists the tables
+      that could not be read. `rewritten` tells that the store no longer has the
+      last commit that was read, so that records can be missing. `sources` lists
+      each source that had a result for a bundled benchmark, with the number in
+      this run and the day of its last upload, `None` if unknown. `alert` tells
+      whether a maintainer is needed.
 
     # Raises
     - `CollectionError` if the records could not be read. The next run then
@@ -476,7 +514,7 @@ def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None)
     changes = found.changes() + changes
     rewritten = state["read_to"] not in (None, start)
     # A source counts from its first result for a bundled benchmark. A record that
-    # was read alone does not date it.
+    # no upload shows, such as a moved one, does not date it.
     for source in {*found.uploads, *found.results}:
         known = found.uploads.get(source)
         found.uploads[source] = found.uploaded.get(source, known)
@@ -504,7 +542,7 @@ def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None)
         ],
         # A page that a server refuses to this run may be unchanged.
         "alert": bool(changes or found.unread or found.edited or rewritten)
-        or any(entry["listed_at"] == found.now for entry in found.versions)
+        or any(entry not in state["versions"] for entry in found.versions)
         or any(table["fetched"] for table in tables),
     }
     state = {
@@ -537,10 +575,11 @@ def summary(report):
     """
     code, counted = refresh._code, refresh._counted
     since = f" since {report['since'][:10]}" if report["since"] else ""
+    records = counted(report["records"], "record")
     lines = [
         f"## Weekly check at {report['checked_at']}",
         "",
-        f"Every Eval Ever added {counted(report['records'], 'record')}{since}.",
+        f"Checked {records} that Every Eval Ever added or changed{since}.",
         "",
     ]
     if report["rewritten"]:

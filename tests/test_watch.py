@@ -17,6 +17,8 @@ STORE = "https://huggingface.co/datasets/evaleval/EEE_datastore/"
 NOW, NEXT = "2026-12-28T01:13:00+00:00", "2027-01-04T01:13:00+00:00"
 # A score that appears nowhere else, to look for it in what a run returns.
 SCORE = 37.219
+# Most tests read no record on its own, so each one has to come from its upload.
+MOST_ALONE = watch._MOST_ALONE
 
 
 def result(dataset, name="board.name", score=SCORE, unit="percent"):
@@ -49,7 +51,7 @@ class Store:
     """
 
     def __init__(self):
-        self.commits, self.files, self.diffs = [], [], {}
+        self.commits, self.files, self.diffs = [], [], []
         self.add("Start", day=15)
 
     def add(self, title, files=None, *, day=22, deliver=True, damage=None):
@@ -57,75 +59,112 @@ class Store:
         Add an upload.
 
         # Parameters
-        - `files`: the text or the record at each path below `data`.
-        - `deliver`: whether the upload shows the files, or only the list does.
+        - `files`: the text or the record at each path below `data`, or `None` to
+          delete what is there.
+        - `deliver`: whether the upload shows these files, or only the list does.
+          If it is `None`, the upload cannot be fetched.
         - `damage`: a pair of texts, to replace the first one in the upload.
         """
+        before = self.after(len(self.commits))
         commit = f"{len(self.commits) + 1:040x}"
-        before = self.commits[-1]["id"] if self.commits else None
         self.commits.append(
             {"id": commit, "title": title, "date": f"2026-12-{day}T09:00:00.000Z"}
         )
-        shown = []
+        shown = [self.shown("README.md", "One", "Two")]
         for path, content in (files or {}).items():
-            text = content if isinstance(content, str) else json.dumps(content)
-            self.files.append((len(self.commits), f"data/{path}", text))
+            path, text = f"data/{path}", content
+            if not (content is None or isinstance(content, str)):
+                text = json.dumps(content)
+            self.files.append((len(self.commits), path, text))
             if deliver:
-                shown.append(self.added(f"data/{path}", text))
-        diff = "".join(shown)
-        self.diffs[before, commit] = diff.replace(*damage) if damage else diff
+                shown.append(self.shown(path, before.get(path), text))
+        diff = None if deliver is None else "".join(shown)
+        self.diffs.append(diff.replace(*damage) if damage else diff)
         return commit
 
+    def after(self, uploads):
+        """Map each path to the text that it has after so many uploads."""
+        files = {path: text for n, path, text in self.files if n <= uploads}
+        return {path: text for path, text in files.items() if text is not None}
+
     @staticmethod
-    def added(path, text):
-        lines = text.split("\n")
-        rest = [] if lines[-1] == "" else ["\\ No newline at end of file"]
-        if not rest:
-            lines.pop()
-        return "\n".join(
-            [
-                f"diff --git a/{path} b/{path}",
-                "new file mode 100644",
-                f"index {'0' * 40}..{git_blob(text)}",
-                "--- /dev/null",
-                f"+++ b/{path}" + ("\t" if " " in path else ""),
-                f"@@ -0,0 +1,{len(lines)} @@",
-                *(f"+{line}" for line in lines),
-                *rest,
-                "",
-            ]
-        )
+    def shown(path, old, new):
+        """Show the text of a file before and after an upload, as Git does."""
+        blobs = ["0" * 40 if text is None else git_blob(text) for text in (old, new)]
+        head, index = [f"diff --git a/{path} b/{path}"], f"index {'..'.join(blobs)}"
+        if old is None or new is None:
+            head.append(f"{'new' if old is None else 'deleted'} file mode 100644")
+        else:
+            index += " 100644"
+        spans, body = [], []
+        for mark, side, content in ("-", "a", old), ("+", "b", new):
+            lines = [] if content is None else content.split("\n")
+            whole = lines[-1:] == [""]
+            lines = lines[:-1] if whole else lines
+            name = "/dev/null" if content is None else f"{side}/{path}"
+            head.append(f"{mark * 3} {name}" + ("\t" if " " in name else ""))
+            spans.append(f"{mark}{min(1, len(lines))},{len(lines)}")
+            body += [f"{mark}{line}" for line in lines]
+            if lines and not whole:
+                body.append("\\ No newline at end of file")
+        head.insert(-2, index)
+        return "\n".join([*head, f"@@ {' '.join(spans)} @@", *body, ""])
+
+    def listing(self, since, until):
+        """List each file that differs between two uploads."""
+        before, after = self.after(since), self.after(until)
+        changed = [
+            *((path, before.get(path), after.get(path)) for path in before | after),
+            ("README.md", "One", "Two"),
+            ("schema.json", None, "{}"),
+            ("data/a/b.json", "{}", None),
+        ]
+        listing = ""
+        for path, old, new in changed:
+            if old != new:
+                kind = "A" if old is None else "D" if new is None else "M"
+                modes, blobs = zip(
+                    *(
+                        ("000000", "0" * 40)
+                        if text is None
+                        else ("100644", git_blob(text))
+                        for text in (old, new)
+                    )
+                )
+                listing += (
+                    f"T 9\t:{' '.join(modes)} {'... '.join(blobs)}... {kind}\t{path}\n"
+                )
+        return listing
 
     def pages(self, since=1, *, page=1000):
         """
         List the responses for a run that has read the first `since` uploads.
-
-        A copy of the records has none, so a run that asks for it fails.
         """
-        newest = self.commits[::-1]
-        end = newest[0]["id"]
+        newest, last = self.commits[::-1], len(self.commits)
+        ids = [commit["id"] for commit in self.commits]
         found = [
             {
-                "url": f"{API}commits/{end if at else 'main'}",
+                "url": f"{API}commits/{ids[-1] if at else 'main'}",
                 "text": json.dumps(newest[at : at + page]),
             }
             # The page after the last commit is empty.
-            for at in range(0, len(newest) + page, page)
+            for at in range(0, last + page, page)
         ]
-        listing = "".join(
-            f"T {len(text)}\t:000000 100644 {'0' * 40}... {git_blob(text)}... A\t{path}\n"
-            for n, path, text in self.files
-            if n > since
-        )
-        listing += f"T 9\t:100644 100644 {'1' * 40}... {'2' * 40}... M\tREADME.md\n"
-        listing += f"T 9\t:100644 000000 {'1' * 40}... {'0' * 40}... D\tdata/a/b.json\n"
-        listing += f"T 9\t:000000 100644 {'0' * 40}... {'2' * 40}... A\tschema.json\n"
-        start = self.commits[since - 1]["id"]
-        found.append({"url": f"{API}compare/{start}..{end}", "text": listing})
+        address = f"{API}compare/{ids[since - 1]}..{ids[-1]}"
+        found.append({"url": address, "text": self.listing(since, last)})
+        for n, diff in enumerate(self.diffs[1:], 1):
+            address = f"{API}compare/{ids[n - 1]}..{ids[n]}"
+            if diff is None:
+                found += [{"url": address, "error": "Could not read it"}] * 3
+            else:
+                found.append({"url": address, "text": diff})
+            # If the upload is not shown, a run asks for its list.
+            found.append({"url": address, "text": self.listing(n, n + 1)})
+        # Each file can also be read on its own, as it was after each upload.
         found += [
-            {"url": f"{API}compare/{before}..{commit}", "text": diff}
-            for (before, commit), diff in self.diffs.items()
-            if before is not None and diff is not None
+            {"url": f"{STORE}raw/{commit}/{quote(path)}", "text": text}
+            for n, commit in enumerate(ids, 1)
+            for path, text in self.after(n).items()
         ]
         return found
 
@@ -168,6 +207,7 @@ class WatchTests(unittest.TestCase):
             (rankings, "PUBLISHED", BUNDLED[:-1]),
             (rates, "PUBLISHED", BUNDLED[-1:]),
             (refresh, "bundled", lambda: deepcopy(READ)),
+            (watch, "_MOST_ALONE", 0),
         ):
             patcher = patch.object(target, name, value)
             patcher.start()
@@ -240,11 +280,15 @@ class WatchTests(unittest.TestCase):
             ],
         )
         self.assertTrue(report["alert"])
+        # Another run at the same time has nothing new to tell.
+        self.assertFalse(self.run_check(first["state"], since=2)["report"]["alert"])
         # The next run reads only what was added since, and lists nothing again.
-        files = {path[5:]: text for _, path, text in self.store.files}
-        files["vals-ai/lab/new/1.json"] = record("new-3")
-        files["llm-stats/3.json"] = record("New 3", result("Terminal-Bench 4.1"))
-        files["a/4.json"] = record("new-3", result("Terminal-Bench 4.1 - Hardware"))
+        listed = result("Terminal-Bench 4.1"), result("Terminal-Bench 5")
+        files = {
+            "vals-ai/3.json": record("new-3"),
+            "llm-stats/4.json": record("New 3", *listed),
+            "a/5.json": record("new-3", result("Terminal-Bench 4.1 - Hardware")),
+        }
         self.store.add("Again", files, day=29)
         state = json.loads(json.dumps(first["state"]))
         kept = deepcopy(state)
@@ -264,10 +308,16 @@ class WatchTests(unittest.TestCase):
             with patch.object(rankings, "PUBLISHED", bundled):
                 left = self.run_check(state, since=2, now=NEXT)["report"]
             self.assertEqual(left["versions"], [])
-        # Earlier records can be read once more, for example after a repair.
-        more = self.run_check(state | {"read_to": None}, now=NEXT, days=15)["report"]
-        self.assertEqual(more["records"], 6)
-        self.assertEqual((more["models"], more["names"]), ([], []))
+        # Earlier records can be read once more, for example after a repair, or for
+        # the models of a version that has been shipped since.
+        for bundled, models in (BUNDLED, []), (shipped, [("5.0", "new-3")]):
+            with patch.object(rankings, "PUBLISHED", bundled):
+                more = self.run_check(state | {"read_to": None}, now=NEXT, days=15)[
+                    "report"
+                ]
+            self.assertEqual((more["records"], more["names"]), (5, []))
+            listed = [(entry["version"], entry["model"]) for entry in more["models"]]
+            self.assertEqual(listed, models)
 
     def test_every_run_adds_to_what_the_next_one_knows(self):
         state, times = None, [NOW, NEXT, "2027-01-11T01:13:00+00:00"]
@@ -275,7 +325,7 @@ class WatchTests(unittest.TestCase):
             # Each upload repeats the models and the names of those before it.
             files = {
                 f"board-{n}/{m}.json": record(
-                    f"new-{m}", result("Terminal-Bench 4.1"), result(f"XSTest ({m})")
+                    f"new-{m}", result("Terminal-Bench 4.1"), result(f"XSTest part {m}")
                 )
                 for m in range(1, n + 1)
             }
@@ -283,17 +333,27 @@ class WatchTests(unittest.TestCase):
             self.store.add("Upload", files, day=20 + n)
             found = self.run_check(state, since=n, now=times[n - 1])
             state, report = found["state"], found["report"]
+            # Each newer version calls a maintainer, also while another one is open.
+            self.assertTrue(report["alert"])
             dates = ["2026-12-21", "2026-12-22", "2026-12-23"]
             for name, field, listed in (
                 ("versions", "version", ["10", "20", "30"][:n]),
                 ("versions", "listed_at", times[:n]),
                 ("models", "model", [f"new-{n}"]),
-                ("names", "name", [f"XSTest ({n})"]),
+                ("names", "name", [f"XSTest part {n}"]),
                 ("sources", "source", ["board-1", "board-2", "board-3"][:n]),
                 ("sources", "last_upload", dates[:n]),
             ):
                 with self.subTest(run=n, field=field):
                     self.assertEqual([entry[field] for entry in report[name]], listed)
+        # The next one also calls a maintainer if these have been shipped since.
+        files = {"board-4/9.json": record("new-1", result("Terminal-Bench 40"))}
+        self.store.add("Upload", files, day=24)
+        shipped = compared("Terminal-Bench", "30", ("Lab-3", 1))
+        with patch.object(rankings, "PUBLISHED", (*BUNDLED, shipped)):
+            report = self.run_check(state, since=4, now=times[-1])["report"]
+        self.assertEqual([entry["version"] for entry in report["versions"]], ["40"])
+        self.assertTrue(report["alert"])
 
     def test_a_version_counts_if_its_benchmark_is_bundled(self):
         for name, newer in (
@@ -305,6 +365,9 @@ class WatchTests(unittest.TestCase):
             ("TerminalBench5.0", ["5.0"]),
             ("Terminal-Bench 10.0", ["10.0"]),
             ("Terminal-Bench v4.1.1 - Overall", ["4.1.1"]),
+            ("Terminal-Bench 5.0 (overall)", ["5.0"]),
+            ("Terminal-Bench (v5.0)", ["5.0"]),
+            ("terminal_bench_5.0_overall", ["5.0"]),
             ("AA Intelligence Index v5.1", ["5.1"]),
             ("Artificial Analysis Intelligence Index 5.1", ["5.1"]),
             ("AA Index 5.1", ["5.1"]),
@@ -329,6 +392,7 @@ class WatchTests(unittest.TestCase):
             "FrontierCode 3.0",
             "frontiercode_2.1",
             "Terminal-Bench 5.0 - Hardware",
+            "Terminal-Bench 5.0 - Overall Hardware",
             "Terminal-Bench 5.0-AA",
             "Terminal-Bench-Science 5.0",
             "Terminal-Bench",
@@ -375,8 +439,14 @@ class WatchTests(unittest.TestCase):
         )
         report = self.listed(index, api_intelligence_index_version="5")
         self.assertEqual((report["versions"], report["models"]), ([], []))
-        # Without the field, the record cannot be interpreted.
-        self.assertEqual(len(self.listed(index)["unread"]["records"]), 1)
+        # Without a version there, the record cannot be interpreted.
+        for details in (
+            {},
+            *({"api_intelligence_index_version": v} for v in (None, "5.1-x")),
+        ):
+            report = self.listed(index, **details)
+            self.assertEqual(len(report["unread"]["records"]), 1)
+            self.assertEqual(report["names"], [])
 
     def test_a_model_is_known_under_its_other_spellings(self):
         for model, new in (
@@ -415,6 +485,12 @@ class WatchTests(unittest.TestCase):
         )
         models = self.run_check()["report"]["models"]
         self.assertEqual([entry["model"] for entry in models], [names[0], *names[2:]])
+        # It counts for the version that the package ships, however that is written.
+        report = self.listed(result("Terminal-Bench v4.1.0"), result("XSTest 2.0"))
+        self.assertEqual(
+            [f"{entry['benchmark']} {entry['version']}" for entry in report["models"]],
+            ["Terminal-Bench 4.1", "XSTest 2"],
+        )
         # The package itself can name a model with its lab.
         named = compared("Terminal-Bench", "4.1", ("Lab/Lab-7 0120", 50))
         with patch.object(rankings, "PUBLISHED", (*BUNDLED[1:], named)):
@@ -437,91 +513,140 @@ class WatchTests(unittest.TestCase):
             stored = json.dumps(found, ensure_ascii=False).encode("utf-8")
             state = json.loads(stored)["state"]
 
+    @patch.object(watch, "_MOST_ALONE", MOST_ALONE)
     def test_a_record_that_no_upload_shows_is_read_alone(self):
-        shown = record("shown", result("Terminal-Bench 4.1"))
-        self.store.add("Earlier")
+        new = result("Terminal-Bench 4.1")
+        self.store.add("Earlier", {"a/m/0.json": record("zero", new)}, day=16)
         # An upload can lack a file, or show it damaged. Either is noticed.
-        first = self.store.add(
-            "Upload", {"a/m/1.json": shown, "a/m/2.txt": "No record.\n"}
+        files = {"a/m/3.json": record("three", new), "a/m/5.json": record("five", new)}
+        damaged = self.store.add("Damaged", files, damage=("three", "tree"))
+        upload = self.store.add(
+            "Upload", {"a/m/1.json": record("one", new), "a/m/2.txt": "No record.\n"}
         )
-        self.store.add(
-            "Damaged",
-            {"a/m/3.json": record("three", result("Terminal-Bench 4.1"))},
-            damage=("three", "tree"),
+        self.store.add("Renamed", {"a/m n/4.json": record("four", new)}, deliver=False)
+        end = self.store.add("Edited", {"a/m/0.json": record("edited", new)})
+        report = self.run_check(since=2)["report"]
+        self.assertEqual(
+            [(entry["model"], entry["record"]) for entry in report["models"]],
+            [
+                ("five", f"{STORE}blob/{damaged}/data/a/m/5.json"),
+                ("one", f"{STORE}blob/{upload}/data/a/m/1.json"),
+                ("edited", f"{STORE}blob/{end}/data/a/m/0.json"),
+                ("three", f"{STORE}blob/{end}/data/a/m/3.json"),
+                ("four", f"{STORE}blob/{end}/data/a/m%20n/4.json"),
+            ],
         )
-        self.store.add(
-            "Renamed",
-            {"a/m n/4.json": record("four", result("Terminal-Bench 4.1"))},
-            deliver=False,
-        )
-        # The third upload cannot be read at all.
-        (*_, last) = self.store.diffs
-        self.store.diffs[last] = None
-        end = self.store.commits[-1]["id"]
-        alone = [
-            {"url": f"{STORE}raw/{end}/{quote(path)}", "text": text}
-            for _, path, text in self.store.files
-            if path.endswith(("3.json", "4.json"))
-        ]
-        pages = self.store.pages
-        with patch.object(self.store, "pages", lambda *a, **k: pages(*a, **k) + alone):
-            report = self.run_check()["report"]
-            self.assertEqual(
-                [(entry["model"], entry["record"]) for entry in report["models"]],
-                [
-                    ("shown", f"{STORE}blob/{first}/data/a/m/1.json"),
-                    ("three", f"{STORE}blob/{end}/data/a/m/3.json"),
-                    ("four", f"{STORE}blob/{end}/data/a/m%20n/4.json"),
-                ],
-            )
-            self.assertEqual(report["records"], 3)
-            self.assertFalse(report["alert"])
-            # The list marks an edit of an earlier record with another letter.
-            edits = pages()
-            edits[2]["text"] = edits[2]["text"].replace(
-                "A\tdata/a/m n", "M\tdata/a/m n"
-            )
-            with patch.object(self.store, "pages", lambda *_, **__: edits + alone):
-                self.assertEqual(self.run_check()["report"]["records"], 3)
-            # After an edit of many records, a run reads some and counts the rest.
-            # It fails if an upload could still show them.
-            with patch.object(watch, "_MOST_ALONE", 1):
-                with self.assertRaisesRegex(CollectionError, "No saved response"):
-                    self.run_check()
-                self.store.diffs[last] = ""
-                edited = self.run_check()
-            self.assertEqual(edited["report"]["records"], 2)
-            self.assertEqual(edited["report"]["unread"]["edited"], 1)
-            self.assertTrue(edited["report"]["alert"])
-            self.assertEqual(edited["state"]["read_to"], end)
-            text = watch.summary(edited["report"])
-            self.assertIn("- 1 record beyond those that a run reads one by one", text)
-            alone[0]["text"] += " "
-            with self.assertRaisesRegex(CollectionError, "differs from the list"):
-                self.run_check()
+        self.assertEqual(report["records"], 5)
+        self.assertFalse(report["alert"])
+        # After an edit of many records, a run reads some and counts the rest.
+        with patch.object(watch, "_MOST_ALONE", 1):
+            edited = self.run_check(since=2)
+        report = edited["report"]
+        self.assertEqual((report["records"], report["unread"]["edited"]), (3, 2))
+        self.assertTrue(report["alert"])
+        self.assertEqual(edited["state"]["read_to"], end)
+        text = watch.summary(report)
+        self.assertIn("- 2 records beyond those that a run reads one by one", text)
+        pages = self.store.pages(2)
+        pages[-1]["text"] += " "
+        with (
+            patch.object(self.store, "pages", lambda *_, **__: pages),
+            self.assertRaisesRegex(CollectionError, "differs from the list"),
+        ):
+            self.run_check(since=2)
 
-    def test_a_record_that_is_read_alone_does_not_date_its_source(self):
-        self.store.add("Upload", {"old/1.json": record("one", result("XSTest 2"))})
-        moved = {
-            path: record("one", result("XSTest 2"))
-            for path in ("old/2.json", "new/3.json")
-        }
-        end = self.store.add("Renamed", moved, day=24, deliver=False)
-        pages = [
-            *self.store.pages(),
-            *(
-                {"url": f"{STORE}raw/{end}/{path}", "text": text}
-                for _, path, text in self.store.files[1:]
-            ),
-        ]
-        self.store.pages = lambda *_, **__: pages
+    @patch.object(watch, "_MOST_ALONE", MOST_ALONE)
+    def test_an_upload_that_cannot_be_fetched_is_read_record_by_record(self):
+        earlier = {f"a/{n}.json": record(f"old-{n}") for n in "1234"}
+        self.store.add("Earlier", earlier, day=16)
+
+        def stated(version):
+            return record(f"new-{version}", result(f"Terminal-Bench {version}"))
+
+        # By the end, a record can be gone, or can state something else.
+        files = {f"a/m {n}.json": stated(n) for n in (5, 6, 7)}
+        failed = self.store.add("Upload", files)
+        self.store.add("Update viewer parquets and dataset card configs")
+        edits = {"a/m 5.json": None, "a/m 6.json": stated(8)}
+        end = self.store.add("Edited", edits, day=24)
+        report = self.run_check(since=2)["report"]
+        self.assertEqual(
+            [(entry["version"], entry["record"]) for entry in report["versions"]],
+            [
+                ("5", f"{STORE}blob/{failed}/data/a/m%205.json"),
+                ("6", f"{STORE}blob/{failed}/data/a/m%206.json"),
+                ("7", f"{STORE}blob/{failed}/data/a/m%207.json"),
+                ("8", f"{STORE}blob/{end}/data/a/m%206.json"),
+            ],
+        )
+        self.assertEqual(report["records"], 4)
+        self.assertEqual(
+            report["sources"],
+            [{"source": "a", "results": 4, "last_upload": "2026-12-22"}],
+        )
+        whole = self.store.diffs[2]
+        for diff, message in (
+            (None, "Could not read it"),
+            ("", "in another form"),
+            ("<html>diff --git </html>\n", "in another form"),
+            (whole[:-1], "in another form"),
+        ):
+            self.store.diffs[2] = diff
+            with self.subTest(diff=diff):
+                self.assertEqual(self.run_check(since=2)["report"], report)
+                # They come first among the records that a run reads one by one. If
+                # they are too many, the run fails, because nothing else shows them.
+                with patch.object(watch, "_MOST_ALONE", 3):
+                    fewer = self.run_check(since=2)["report"]
+                self.assertEqual((fewer["records"], fewer["unread"]["edited"]), (3, 1))
+                with (
+                    patch.object(watch, "_MOST_ALONE", 2),
+                    self.assertRaisesRegex(CollectionError, message),
+                ):
+                    self.run_check(since=2)
+        # Each of them is compared with its hash in the list.
+        pages = self.store.pages(2)
+        (page,) = (p for p in pages if p["url"].endswith(f"{failed}/data/a/m%205.json"))
+        page["text"] += " "
+        with (
+            patch.object(self.store, "pages", lambda *_, **__: pages),
+            self.assertRaisesRegex(CollectionError, "differs from the list"),
+        ):
+            self.run_check(since=2)
+        # A large edit adds no record, so it does not stop a run.
+        self.store.add("Edited", dict.fromkeys(earlier, stated(9)), deliver=None)
+        with patch.object(watch, "_MOST_ALONE", 4):
+            report = self.run_check(since=2)["report"]
+        self.assertEqual(report["versions"][-1]["version"], "9")
+        self.assertEqual((report["records"], report["unread"]["edited"]), (4, 4))
+        # All such uploads of a run share the limit.
+        self.store.add("Upload", {"a/8.json": stated(10)}, deliver=None)
+        self.store.add("Edited", {"a/8.json": None})
+        with patch.object(watch, "_MOST_ALONE", 4):
+            report = self.run_check(since=2)["report"]
+        self.assertEqual(report["versions"][-1]["version"], "10")
+        self.assertEqual((report["records"], report["unread"]["edited"]), (4, 5))
+        with (
+            patch.object(watch, "_MOST_ALONE", 3),
+            self.assertRaisesRegex(CollectionError, "Could not read it"),
+        ):
+            self.run_check(since=2)
+
+    @patch.object(watch, "_MOST_ALONE", MOST_ALONE)
+    def test_the_last_upload_that_shows_a_record_dates_its_source(self):
+        named = record("one", result("XSTest 2"))
+        for day in (21, 22):
+            self.store.add("Upload", {f"old/{day}.json": named}, day=day)
+        # Nothing tells when a source uploaded a record that only the list has.
+        hidden = {"old/24.json": named, "new/24.json": named}
+        self.store.add("Upload", hidden, day=24, deliver=False)
         found = self.run_check()
         report = found["report"]
         self.assertEqual(
             report["sources"],
             [
                 {"source": "new", "results": 1, "last_upload": None},
-                {"source": "old", "results": 2, "last_upload": "2026-12-22"},
+                {"source": "old", "results": 3, "last_upload": "2026-12-22"},
             ],
         )
         self.assertIn("| `new` | 1 | Unknown |\n", watch.summary(report))
@@ -530,22 +655,12 @@ class WatchTests(unittest.TestCase):
 
     def test_an_edit_hides_nothing_that_an_upload_showed(self):
         # An edit can change every record of the week, and only some are read alone.
-        for model, deliver in (("one", True), ("two", False)):
+        for model in ("one", "two"):
             files = {
                 f"a/{n}.json": record(f"{model}-{n}", result("Terminal-Bench 4.1"))
                 for n in "12"
             }
-            self.store.add("Upload", files, deliver=deliver)
-        del self.store.files[:2]
-        end = self.store.commits[-1]["id"]
-        pages = [
-            *self.store.pages(),
-            *(
-                {"url": f"{STORE}raw/{end}/{path}", "text": text}
-                for _, path, text in self.store.files
-            ),
-        ]
-        self.store.pages = lambda *_, **__: pages
+            self.store.add("Upload", files)
         with patch.object(watch, "_MOST_ALONE", 1):
             report = self.run_check()["report"]
         self.assertEqual(
@@ -553,12 +668,12 @@ class WatchTests(unittest.TestCase):
         )
         self.assertEqual((report["records"], report["unread"]["edited"]), (3, 1))
 
-    def test_text_keeps_its_line_ends_and_its_missing_last_one(self):
-        made = json.dumps(record("one", result("Terminal-Bench 4.1")), indent=1)
-        self.store.add(
-            "Upload",
-            {"a/m/1.json": made, "a/m/2.json": made.replace("\n", "\r\n") + "\r\n"},
-        )
+    def test_a_text_comes_unchanged_from_its_upload(self):
+        # It can hold the marks of a difference, and letters beyond ASCII.
+        named = record("\u6587 diff --git @@ +1", result("Terminal-Bench 4.1"))
+        made = json.dumps(named, indent=1, ensure_ascii=False)
+        ended = made.replace("\n", "\r\n") + "\r\n"
+        self.store.add("Upload", {"a/m/1.json": made, "a/m/2.json": ended})
         self.assertEqual(self.run_check()["report"]["records"], 2)
 
     def test_copies_of_the_records_are_not_read(self):
@@ -607,15 +722,16 @@ class WatchTests(unittest.TestCase):
             report = self.listed(result(name, score=91.0), **place)
             self.assertEqual(report["changes"], [])
         # The last reading with the model counts, and not an earlier one, even if an
-        # edit of the store brings that up again.
-        for day, read_at, score, changed in (
-            (20, 20, 89.6, []),
-            (21, 21, 91.0, [21]),
-            (22, 19, 89.6, [21]),
-            (23, 23, 89.6, []),
-            (24, 18, 91.0, []),
+        # edit of the store brings that up again, or if the version is written in
+        # another way.
+        for day, version, read_at, score, changed in (
+            (20, "1.1", 20, 89.6, []),
+            (21, "1.1", 21, 91.0, [21]),
+            (22, "1.1", 19, 89.6, [21]),
+            (23, "1.1.0", 23, 89.6, []),
+            (24, "1.1", 18, 91.0, []),
         ):
-            stated = result(name, score=score)
+            stated = result(f"Vals Index - Code Migration v{version}", score=score)
             files = {
                 f"vals-ai/{day}.json": record("lab-2-large", stated, read_at=read_at)
             }
@@ -652,9 +768,14 @@ class WatchTests(unittest.TestCase):
                 "b/m/6.json": "{",
                 "vals-ai/m/7.json": record(
                     "lab-2-large",
-                    result("Vals Index - Code Migration v1.1", score="1/0"),
+                    result("Vals Index - Code Migration v1.1", score=10**400),
                 ),
                 "vals-ai/m/8.json": record(None, result("Terminal-Bench 4.1")),
+                # A short text can state a number that takes hours to write out.
+                "vals-ai/m/9.json": record(
+                    "lab-2-large",
+                    result("Vals Index - Code Migration v1.1", score="1e400"),
+                ),
             },
         )
         report = self.run_check()["report"]
@@ -668,8 +789,9 @@ class WatchTests(unittest.TestCase):
                 (2, "2.json", "KeyError('evaluation_results')"),
                 (1, "4.json", "TypeError"),
                 (1, "6.json", "JSONDecodeError"),
-                (1, "7.json", "ZeroDivisionError"),
+                (1, "7.json", "OverflowError"),
                 (1, "8.json", "AttributeError"),
+                (1, "9.json", "ValueError"),
             ],
         )
         self.assertTrue(report["alert"])
@@ -677,6 +799,21 @@ class WatchTests(unittest.TestCase):
         with patch.object(watch._Findings, "_add", side_effect=RecursionError):
             unread = self.run_check()["report"]["unread"]["records"]
         self.assertIn("RecursionError", [entry["error"] for entry in unread])
+        # A result in another form does not hide the rest of its record, which counts
+        # once for each reason.
+        report = self.listed(None, {}, None, result("Terminal-Bench 5.0"), {})
+        self.assertEqual([entry["version"] for entry in report["versions"]], ["5.0"])
+        self.assertEqual(
+            [
+                (entry["records"], entry["error"])
+                for entry in report["unread"]["records"]
+            ],
+            [(1, "TypeError"), (1, "KeyError('source_data')")],
+        )
+        # A missing field is named, and no value is.
+        other = result("Vals Index - Code Migration v1.1", unit=SCORE)
+        report = self.listed(other, model="lab-2-large", folder="vals-ai")
+        self.assertEqual(report["unread"]["records"][0]["error"], "ValueError")
         # A server that refuses this reader is no reason to call a maintainer. A
         # page that has other rows now is one.
         self.store = Store()
@@ -854,12 +991,12 @@ class WatchTests(unittest.TestCase):
         shown = [
             line.partition("](")[0]
             for line in text.splitlines()
-            if line.startswith(("Every", "- ", "<details>", "| `"))
+            if line.startswith(("Checked", "- ", "<details>", "| `"))
         ]
         self.assertEqual(
             shown,
             [
-                "Every Eval Ever added 5 records since 2026-12-22.",
+                "Checked 5 records that Every Eval Ever added or changed since 2026-12-22.",
                 "- Terminal-Bench `5.0` at [`vals-ai`",
                 "- `Code Migration \u00b7 1.1 \u00b7 Lab-2 Large` at [`vals-ai`",
                 "<details><summary>FrontierCode-AA 2.0: 1 model</summary>",

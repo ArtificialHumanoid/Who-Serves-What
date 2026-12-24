@@ -751,8 +751,9 @@ table is read, and how a new reading is shipped.
 
 Each bundled table belongs to a dated release. `watch.run` looks for what the
 bundled comparisons lack. It reads the records that
-[Every Eval Ever](https://evalevalai.com/every_eval_ever/) added since the last
-run, which come from many leaderboards, and then the bundled tables again.
+[Every Eval Ever](https://evalevalai.com/every_eval_ever/) added or changed
+since the last run, which come from many leaderboards, and then the bundled
+tables again.
 
 ```python
 from who_serves_what import watch
@@ -775,7 +776,8 @@ three minutes. The report lists:
   package, once.
 - `names`: each name that resembles a bundled benchmark but is not one of its
   known names with a version, once.
-- `unread`: the records and the tables that could not be read.
+- `unread`: the records that were not read whole, and the tables that could not
+  be read.
 
 No list holds a score. Each entry links to the record or the table instead. A
 [workflow](.github/workflows/watch.yml) runs the check every Monday and shows

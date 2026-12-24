@@ -44,12 +44,14 @@ jobs:
           mkdir listed
           # A run of another branch, or of a fork, can store an artifact under the
           # same name, so take only what this branch of this repository stored.
-          artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=watch&per_page=100" --jq '
-            [.artifacts[] | select(
+          # GitHub does not list the newest one first.
+          stored=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=watch&per_page=100" --jq '
+            .artifacts[] | select(
               (.expired | not)
               and .workflow_run.head_branch == env.BRANCH
               and .workflow_run.head_repository_id == (env.REPOSITORY_ID | tonumber)
-            )] | sort_by(.created_at) | last | .id // empty')
+            ) | "\(.created_at) \(.id)"')
+          artifact=$(echo "$stored" | sort | tail -n 1 | cut -d " " -f 2)
           if [ -n "$artifact" ]; then
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > listed/watch.zip
             unzip -q listed/watch.zip -d listed
@@ -75,7 +77,7 @@ jobs:
               Path("watched", f"{name}.json").write_text(text + "\n", "utf-8")
           print(watch.summary(result["report"]))
           PY
-          # The store adds records on most days, so a week without any is a fault.
+          # The store adds records on most days, so a week without a change is a fault.
           alert=$(jq '.alert or (env.GITHUB_EVENT_NAME == "schedule" and .records == 0)' watched/report.json)
           echo "alert=$alert" >> "$GITHUB_OUTPUT"
       - name: Keep the list for the next run
@@ -88,5 +90,5 @@ jobs:
       - name: Fail the run so that GitHub sends its notification
         if: github.event_name != 'pull_request' && steps.watch.outputs.alert != 'false'
         run: |
-          echo "::error::A bundled benchmark has a newer version, a bundled score has changed, no record was added since the last run, records can be missing, or something could not be read. See the run summary."
+          echo "::error::A bundled benchmark has a newer version, a bundled score has changed, no record was added or changed since the last run, records can be missing, or something could not be read. See the run summary."
           exit 1
