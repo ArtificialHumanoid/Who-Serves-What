@@ -56,7 +56,8 @@ _SCALES = {"percent": 1, "points": 1, "proportion": 100}
 # A table states its scores to one decimal place.
 _ROUNDING = Fraction(1, 20)
 _VERSIONED = re.compile(
-    r"(.+?)[\W_]*v?([0-9]+(?:\.[0-9]+)*)(?:[\W_]*overall)?[\W_]*", re.IGNORECASE
+    r"(.+?)[\W_]*v?([0-9]+(?:\.[0-9]+)*)(?![+%])(?:[\W_]*overall)?[\W_]*",
+    re.IGNORECASE,
 )
 _AA_INDEX = "artificial_analysis.artificial_analysis_intelligence_index"
 _EFFORT = (
@@ -285,14 +286,15 @@ class _Names:
     def versioned(self, record, result):
         """Return the benchmark and the version that a result states."""
         name = result["source_data"]["dataset_name"]
-        if result["evaluation_name"] == _AA_INDEX:
+        index = result["evaluation_name"] == _AA_INDEX
+        if index:
             # AA states the version once for the whole record.
             details = record["source_metadata"]["additional_details"]
             name = f"AA Intelligence Index {details['api_intelligence_index_version']}"
-            if not _VERSIONED.fullmatch(name):
-                raise ValueError("The record states no version of the index")
         stated = _VERSIONED.fullmatch(name)
         benchmark = self.exact.get(_joined(stated[1])) if stated else None
+        if index and not benchmark:
+            raise ValueError("The record states no version of the index")
         return benchmark, stated[2] if benchmark else None
 
     def similar(self, result):
@@ -311,8 +313,9 @@ def _agrees(score, result):
     unit = result["metric_config"]["metric_unit"]
     if unit not in _SCALES:
         raise ValueError("The score has an unknown unit")
-    # A float bounds the size of a number that comes as text.
-    stated = Fraction(str(float(result["score_details"]["score"]))) * _SCALES[unit]
+    # As text, true is no number. A float bounds the size of a number.
+    given = str(result["score_details"]["score"])
+    stated = Fraction(str(float(given))) * _SCALES[unit]
     return abs(stated - score) <= _ROUNDING
 
 
@@ -475,19 +478,20 @@ def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None)
     # Returns
     - A JSON-compatible dictionary. `state` is what the next run needs: the last
       commit read, and the versions, models, and names that were listed.
-      `report` counts the `records` that were checked. It lists the `versions`
-      that are newer than the bundled ones until the package ships them, and the
-      `changes`, scores that a table or its evaluator no longer states. It lists
-      once each of the `models` that has a result for a bundled version but is not
-      in the package, and each of the `names` that resembles a bundled benchmark
-      but is not one of its known names with a version. `unread` counts the
-      records that could not be read whole, by source and reason, and the `edited`
-      ones beyond the number that a run reads one by one. It also lists the tables
-      that could not be read. `rewritten` tells that the store no longer has the
-      last commit that was read, so that records can be missing. `sources` lists
-      each source that had a result for a bundled benchmark, with the number in
-      this run and the day of its last upload, `None` if unknown. `alert` tells
-      whether a maintainer is needed.
+      `report` counts the `records` that were checked, and counts one again if it
+      was also read after an edit or a move. It lists the `versions` that are
+      newer than the bundled ones until the package ships them, and the `changes`,
+      scores that a table or its evaluator no longer states. It lists once each of
+      the `models` that has a result for a bundled version but is not in the
+      package, and each of the `names` that resembles a bundled benchmark but is
+      not one of its known names with a version. `unread` counts the records that
+      could not be read whole, by source and reason, and the `edited` ones beyond
+      the number that a run reads one by one. It also lists the tables that could
+      not be read. `rewritten` tells that the store no longer has the last commit
+      that was read, so that records can be missing. `sources` lists each source
+      that had a result for a bundled benchmark, with the number in this run and
+      the day of its last upload, `None` if unknown. `alert` tells whether a
+      maintainer is needed.
 
     # Raises
     - `CollectionError` if the records could not be read. The next run then

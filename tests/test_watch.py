@@ -89,7 +89,7 @@ class Store:
 
     @staticmethod
     def shown(path, old, new):
-        """Show the text of a file before and after an upload, as Git does."""
+        """Show the text of a file before and after an upload, in Git's format."""
         blobs = ["0" * 40 if text is None else git_blob(text) for text in (old, new)]
         head, index = [f"diff --git a/{path} b/{path}"], f"index {'..'.join(blobs)}"
         if old is None or new is None:
@@ -103,7 +103,8 @@ class Store:
             lines = lines[:-1] if whole else lines
             name = "/dev/null" if content is None else f"{side}/{path}"
             head.append(f"{mark * 3} {name}" + ("\t" if " " in name else ""))
-            spans.append(f"{mark}{min(1, len(lines))},{len(lines)}")
+            count = "" if len(lines) == 1 else f",{len(lines)}"
+            spans.append(f"{mark}{min(1, len(lines))}{count}")
             body += [f"{mark}{line}" for line in lines]
             if lines and not whole:
                 body.append("\\ No newline at end of file")
@@ -119,6 +120,8 @@ class Store:
             ("schema.json", None, "{}"),
             ("data/a/b.json", "{}", None),
         ]
+        # The store also lists files that hold no text.
+        sizes = {"README.md": "B 9", "schema.json": "B -"}
         listing = ""
         for path, old, new in changed:
             if old != new:
@@ -132,7 +135,8 @@ class Store:
                     )
                 )
                 listing += (
-                    f"T 9\t:{' '.join(modes)} {'... '.join(blobs)}... {kind}\t{path}\n"
+                    f"{sizes.get(path, 'T 9')}\t:{' '.join(modes)} "
+                    f"{'... '.join(blobs)}... {kind}\t{path}\n"
                 )
         return listing
 
@@ -394,9 +398,11 @@ class WatchTests(unittest.TestCase):
             "Terminal-Bench 5.0 - Hardware",
             "Terminal-Bench 5.0 - Overall Hardware",
             "Terminal-Bench 5.0-AA",
+            "Terminal-Bench 5.0+",
             "Terminal-Bench-Science 5.0",
             "Terminal-Bench",
             "XSTest (H)",
+            "XSTest 50% (overall)",
         ):
             with self.subTest(name=name):
                 report = self.listed(result(name))
@@ -442,7 +448,10 @@ class WatchTests(unittest.TestCase):
         # Without a version there, the record cannot be interpreted.
         for details in (
             {},
-            *({"api_intelligence_index_version": v} for v in (None, "5.1-x")),
+            *(
+                {"api_intelligence_index_version": version}
+                for version in (None, "5.1-x", "5.1-rc1", "2026-12-15")
+            ),
         ):
             report = self.listed(index, **details)
             self.assertEqual(len(report["unread"]["records"]), 1)
@@ -546,6 +555,7 @@ class WatchTests(unittest.TestCase):
         self.assertTrue(report["alert"])
         self.assertEqual(edited["state"]["read_to"], end)
         text = watch.summary(report)
+        self.assertIn("\nChecked 3 records that Every Eval Ever added", text)
         self.assertIn("- 2 records beyond those that a run reads one by one", text)
         pages = self.store.pages(2)
         pages[-1]["text"] += " "
@@ -713,9 +723,10 @@ class WatchTests(unittest.TestCase):
                     ["Code Migration · 1.1 · Lab-2 Large"] * changed,
                 )
                 self.assertEqual(report["alert"], changed)
-        share = result(name, score=0.896, unit="proportion")
-        report = self.listed(share, model="lab-2-large", folder="vals-ai")
-        self.assertEqual(report["changes"], [])
+        for score, unit in (0.896, "proportion"), (89.6, "points"):
+            stated = result(name, score=score, unit=unit)
+            report = self.listed(stated, model="lab-2-large", folder="vals-ai")
+            self.assertEqual((report["changes"], report["alert"]), ([], False))
         # Another source that repeats the name did not run the benchmark, and the
         # evaluator also states scores of other models.
         for place in ({"model": "lab-2-large"}, {"folder": "vals-ai"}):
@@ -776,6 +787,14 @@ class WatchTests(unittest.TestCase):
                     "lab-2-large",
                     result("Vals Index - Code Migration v1.1", score="1e400"),
                 ),
+                "vals-ai/n/1.json": record(
+                    "lab-2-large",
+                    result("Vals Index - Code Migration v1.1", score=True),
+                ),
+                "vals-ai/n/2.json": {
+                    **record("lab-2-large", result("Vals Index - Code Migration v1.1")),
+                    "retrieved_timestamp": 10**400,
+                },
             },
         )
         report = self.run_check()["report"]
@@ -789,9 +808,9 @@ class WatchTests(unittest.TestCase):
                 (2, "2.json", "KeyError('evaluation_results')"),
                 (1, "4.json", "TypeError"),
                 (1, "6.json", "JSONDecodeError"),
-                (1, "7.json", "OverflowError"),
+                (3, "7.json", "ValueError"),
                 (1, "8.json", "AttributeError"),
-                (1, "9.json", "ValueError"),
+                (1, "2.json", "OverflowError"),
             ],
         )
         self.assertTrue(report["alert"])

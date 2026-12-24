@@ -1041,8 +1041,8 @@ reading](#published-tables).
 **Why these records.** Every Eval Ever stores the results of many leaderboards
 in one format, so one program can look for versions and models in all of them.
 In the week to December 23, 2026, it added 14,890 records, and five of its
-sources had results for a bundled benchmark. The records had no result for 31 of
-the 45 bundled numbers, which is why the run also reads the tables.
+sources had results for a bundled benchmark. The records had no result for more
+than 30 of the 45 bundled numbers, which is why the run also reads the tables.
 
 **Reading the records.** The store lists the files that changed between two
 commits, each with its Git hash. The run reads every upload as one difference
@@ -1075,11 +1075,12 @@ model is therefore listed once more.
 because each record keeps the terms of its source. What a run listed is stored
 as an artifact of that run for 90 days. If none is left, the next run starts
 eight days back and lists everything again. A later run reads a record again
-only if it has changed. Models that had results for a newer version before the
-package shipped it are therefore listed only when a source uploads them again.
-To list them, or to read some records again after a repair of the program, give
-`watch.run` the stored state with `None` as its `read_to`, and the number of
-`days` to go back.
+only if a commit has changed or moved it since, or if the store has replaced its
+history. Models that had results for a newer version before the package shipped
+it are therefore listed only when a record with such a result is added or read
+again. To list them at once, or to read some records again after a repair of the
+program, give `watch.run` the stored state with `None` as its `read_to`, and the
+number of `days` to go back.
 
 **What it cannot see.** The check depends on what Every Eval Ever collects. In
 that week no record named SWE-Atlas-QnA-AA, and none gave a version of XSTest or
