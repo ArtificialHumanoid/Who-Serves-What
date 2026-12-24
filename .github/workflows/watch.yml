@@ -1,0 +1,94 @@
+name: Watch
+
+on:
+  schedule:
+    # Every Eval Ever's uploads of a Sunday have ended by then, and those of
+    # Monday have not begun.
+    - cron: "13 1 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/watch.yml
+      - src/who_serves_what/watch.py
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  # Each run starts from what the previous one listed, so runs take turns.
+  # A pull request only tries the check out.
+  group: watch-${{ github.event_name == 'pull_request' && github.run_id || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Look for newer versions, models, and scores
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Fetch what the last run listed
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+          # A pull request tries the check out on what its base branch has listed.
+          BRANCH: ${{ github.base_ref || github.ref_name }}
+        run: |
+          mkdir listed
+          # A run of another branch, or of a fork, can store an artifact under the
+          # same name, so take only what this branch of this repository stored.
+          # GitHub does not list the newest one first.
+          stored=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=watch&per_page=100" --jq '
+            .artifacts[] | select(
+              (.expired | not)
+              and .workflow_run.head_branch == env.BRANCH
+              and .workflow_run.head_repository_id == (env.REPOSITORY_ID | tonumber)
+            ) | "\(.created_at) \(.id)"')
+          artifact=$(echo "$stored" | sort | tail -n 1 | cut -d " " -f 2)
+          if [ -n "$artifact" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > listed/watch.zip
+            unzip -q listed/watch.zip -d listed
+          fi
+      - name: Read the new records and the published tables
+        id: watch
+        timeout-minutes: 40
+        env:
+          PYTHONPATH: src
+        run: |
+          python - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json
+          from pathlib import Path
+
+          from who_serves_what import watch
+
+          stored = Path("listed", "state.json")
+          state = json.loads(stored.read_text("utf-8")) if stored.exists() else None
+          result = watch.run(state)
+          Path("watched").mkdir()
+          for name, part in result.items():
+              text = json.dumps(part, indent=2, ensure_ascii=False)
+              Path("watched", f"{name}.json").write_text(text + "\n", "utf-8")
+          print(watch.summary(result["report"]))
+          PY
+          # The store adds records on most days, so a week without a change is a fault.
+          alert=$(jq '.alert or (env.GITHUB_EVENT_NAME == "schedule" and .records == 0)' watched/report.json)
+          echo "alert=$alert" >> "$GITHUB_OUTPUT"
+      - name: Keep the list for the next run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.event_name == 'pull_request' && 'trial' || 'watch' }}
+          path: watched
+          if-no-files-found: error
+          retention-days: 90
+      - name: Fail the run so that GitHub sends its notification
+        if: github.event_name != 'pull_request' && steps.watch.outputs.alert != 'false'
+        run: |
+          echo "::error::A bundled benchmark has a newer version, a bundled score has changed, no record was added or changed since the last run, records can be missing, or something could not be read. See the run summary."
+          exit 1

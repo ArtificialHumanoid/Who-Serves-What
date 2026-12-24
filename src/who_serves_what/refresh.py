@@ -318,7 +318,7 @@ _SOURCES = {
                 "ships with the package.",
                 "leaves_out": table.leaves_out,
                 "manual_steps": [
-                    "Look for a newer table and choose what to take from it.",
+                    "Read the weekly check's lists, and describe a newer table.",
                     "Start each run and commit the reading that it accepts.",
                     _REVIEW,
                     _ADAPT,
