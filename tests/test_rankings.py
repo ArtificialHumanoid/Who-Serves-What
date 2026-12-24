@@ -8,8 +8,7 @@ from importlib.util import find_spec
 from itertools import combinations_with_replacement, product
 
 from who_serves_what import rankings
-from who_serves_what._benchmarks import PUBLISHED
-from who_serves_what.rankings import Evaluation, Result
+from who_serves_what.rankings import PUBLISHED, Evaluation, Result
 
 TERMINAL = Evaluation(
     task="terminal",

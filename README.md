@@ -91,7 +91,9 @@ GPT-6.3 Astra leads these four models on terminal tasks at 67.3%.
 Claude Fable 5.2 leads on patch quality at 48.8%. A terminal attempt
 must pass every test. A patch can earn partial credit.
 
-The bundled comparisons are dated snapshots that work offline. The
+The bundled comparisons are dated snapshots that work offline. A program
+[reads each number from its published table](#read-the-bundled-tables-again)
+and keeps the place where it stands. The
 [source register](DESIGN.md#source-register) identifies the table behind
 each comparison and explains when an evaluator publishes different scores.
 Each position is relative to the selected participants after filtering.
@@ -658,7 +660,7 @@ Some changes wait for a maintainer:
 - An offer leaves the result without a table row that explains it, and its
   page still names the base.
 - A benchmark edition is new or retired.
-- A benchmark row changes its name or its identifier.
+- A row of AA’s board changes its name or its identifier.
 
 A base whose ID a host renames counts as one removal and one addition. It
 waits only if the removal meets one of the first two rules, for example
@@ -702,11 +704,54 @@ refresh was missed. [DESIGN.md](DESIGN.md#operating-the-workflow) covers
 the first publication, which creates the branch, as well as approvals and
 repair.
 
+### Read the bundled tables again
+
+The scores and counts behind the bundled comparisons come from four published
+tables. `refresh.bundled` returns the last accepted reading, which ships with
+the package. Pass it to `refresh.run` with the names of the tables to read
+them again.
+
+```python
+from who_serves_what import rankings, refresh
+
+tables = ["qwen_card", "openai_launch", "agent_board_capture", "xstest_labels"]
+result = refresh.run(refresh.bundled(), sources=tables, recheck_after=60)
+print(refresh.summary(result["report"]))
+
+snapshot = result["snapshot"]
+for record in snapshot["data"]["qwen_card"]["records"]:
+    (evidence,) = record["evidence"]
+    print(record["value"]["model_version"], evidence["quote"])
+    print("  ", evidence["url"], evidence["location"])
+
+boards = rankings.leaderboards(evaluations=refresh.evaluations(snapshot))
+```
+
+The names stand for Qwen’s model card, OpenAI’s launch page, a dated copy of
+AA’s agent board, and the human labels in XSTest’s repository.
+
+- A score’s evidence gives the row, the column, and the text of its cell. In the
+  copy of AA’s board, a JSON file, it gives a pointer and the number, on a scale
+  from 0 to 1. A count of labels gives the label, the category of the prompts,
+  and a quote such as `101 of 250`.
+- `basis` is `self-reported` for every score in a table by the vendor of one of
+  its models, an index included. Elsewhere it is `measured` for results that an
+  evaluator published, and `derived` for an index, which keeps its formula and
+  its component scores.
+- A corrected score keeps the earlier one in `history`. A table that no longer
+  has the expected rows and columns fails, and its last accepted reading
+  stays.
+- `refresh.outcomes` returns the counts for `rates.leaderboards`, as
+  `refresh.evaluations` returns the scores for `rankings`.
+
+[DESIGN.md](DESIGN.md#published-tables) says what a maintainer describes, how each
+table is read, and how a new reading is shipped.
+
 ### See how each source is tracked
 
 `refresh.inventory` lists every source with how often it is refreshed, what it
-covers, and which steps a maintainer does. It includes the tables that were
-entered by hand, which no run reads.
+covers, and which steps a maintainer does. The bundled tables are listed as the
+package ships them, unless the snapshot records runs of its own for them.
 
 ```python
 from who_serves_what import refresh
@@ -718,15 +763,15 @@ for source in refresh.inventory(refresh.published()):
     print("  manual", source["manual_steps"])
 ```
 
-- `refreshed` is the intended frequency: `daily`, `on_demand`, or `by_hand`.
+- `refreshed` is the intended frequency: `daily` or `on_demand`.
   `reason` says why a source is not daily. A source that your version of the
   package does not know is `unknown` and has no counts.
 - `runs` counts up to 30 recorded runs and says how many confirmed the source,
   how many of those changed it, and the longest time without a confirmation. It
-  is `None` for a source without a recorded run, such as a table entered by hand.
+  is `None` for a source without a recorded run.
 - `confirmed_at` is the last time a run read the source and accepted what it
-  found, changed or not. For a table entered by hand, it is the last time a
-  maintainer compared every entry with the source.
+  found, changed or not. `source_date` is the date that a published table has
+  from its publisher.
 
 The summary of each run ends with the same list as a table.
 [DESIGN.md](DESIGN.md#tracking-by-source) shows it and compares it with

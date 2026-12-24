@@ -5,7 +5,7 @@ import re
 from fractions import Fraction
 from urllib.parse import urlencode
 
-from ._benchmarks import _PATCH_CREDIT, _TERMINAL_CREDIT, Evaluation, Result
+from ._benchmarks import _PATCH_CREDIT, _TERMINAL_CREDIT, _evaluation
 from ._sources import CollectionError, read, utc_now
 
 __all__ = ["collect", "evaluations"]
@@ -326,37 +326,6 @@ def collect(*, api_key):
         "comparisons": [index, *(components[name] for name in sorted(components))],
         "review": review,
     }
-
-
-def _evaluation(comparison):
-    """Rebuild one comparison for `rankings` from its JSON form."""
-    group = "scope" if comparison["view"] == "index" else "task"
-    return Evaluation(
-        **{
-            name: comparison[name]
-            for name in (
-                "view",
-                group,
-                "benchmark",
-                "version",
-                "credit",
-                "settings",
-                "source_date",
-                "source_url",
-                "unit",
-                "higher_is_better",
-                "display_places",
-            )
-        },
-        results=tuple(
-            Result(
-                row["model_version"],
-                None if row["score"] is None else Fraction(row["score"]),
-                agent=row["agent"],
-            )
-            for row in comparison["results"]
-        ),
-    )
 
 
 def evaluations(report):
