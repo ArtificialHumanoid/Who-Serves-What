@@ -1607,7 +1607,10 @@ class RateTests(unittest.TestCase):
     def test_repeating_a_study_field_cannot_change_a_program_match(self):
         self._check_repeated_retention(("model_access",), None)
 
-    def _check_repeated_retention(self, policy, added):
+    def test_a_study_field_still_counts_after_it_separates_its_source(self):
+        self._check_repeated_retention(("model_access",), None, inherited=True)
+
+    def _check_repeated_retention(self, policy, added, *, inherited=False):
         facts = access.Conditions(
             path="workspace",
             model_access=True,
@@ -1638,6 +1641,12 @@ class RateTests(unittest.TestCase):
             additional_conditions=("organization_approval",),
         )
         control = replace(STANDARD, settings="Other", numerator=1)
+        if inherited:
+            # Only the study in the other retention group declared the split.
+            control = replace(
+                linked, tested=replace(facts, retention="zdr_validated"), numerator=1
+            )
+            linked = replace(linked, additional_conditions=None)
         repeated = replace(
             personal,
             tested=replace(personal.tested, individual_approved=True),
@@ -1669,6 +1678,9 @@ class RateTests(unittest.TestCase):
                     ],
                     [None, None],
                 )
+
+        if inherited:
+            return
 
         # The same declaration can rule out a different program whose
         # policy leaves retention optional. Without it the match is ambiguous.

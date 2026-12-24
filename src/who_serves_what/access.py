@@ -405,6 +405,15 @@ def _openai_program(product, tier):
     return None
 
 
+def _valid_openai_program(record):
+    """Check a supplied program wherever the product fixes its name."""
+    if record.product == "Codex":
+        return record.program is None
+    if record.product == "Responses API" and record.access_tier in _TIERS:
+        return record.program == _openai_program(record.product, record.access_tier)
+    return True
+
+
 def _openai(checked_on, models, tiers, references):
     for model, needs_red, check_retention in models:
         for product in ("Codex", "Responses API"):
@@ -517,14 +526,9 @@ def _check_policy(rule, checks):
         return _UNKNOWN, "conflicting_rules"
     if not checks:
         return None
-    if rule.product == "Responses API":
-        if not _present(rule.program):
-            return _UNKNOWN, "missing_evidence"
-        if rule.access_tier not in _TIERS:
-            return None
-    elif rule.product != "Codex":
-        return None
-    if rule.program != _openai_program(rule.product, rule.access_tier):
+    if rule.product == "Responses API" and not _present(rule.program):
+        return _UNKNOWN, "missing_evidence"
+    if not _valid_openai_program(rule):
         return _UNKNOWN, "conflicting_rules"
     return None
 
@@ -713,6 +717,10 @@ def _supports_measurement(result, tested, required, *, require_model_access=True
     if not openai:
         return True
     if _unsupported_path(result.product, tested.path, result.access_tier):
+        return False
+    # An older citation can omit the program. A contradictory name makes
+    # the citation unusable as evidence for this or another measurement.
+    if result.program is not None and not _valid_openai_program(result):
         return False
     if result.access_tier not in _TIERS:
         return True

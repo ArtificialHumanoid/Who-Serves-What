@@ -86,15 +86,15 @@ class Result:
         ):
             raise ValueError("Supply the policy conditions and matching access rules")
         if self.policy_conditions or self.policy_added_conditions:
-            # The original path determined which checks needed extra fields.
-            # Replay tests the saved rule against the corrected path later.
-            original = self.tested
-            if self.policy_rules:
-                original = access.Conditions(path=self.policy_rules[0].path)
-            extra = original._additional_fields(self.policy_conditions or ())
-            extra.update(self.policy_added_conditions or ())
-            if not self.access_rules_url or not extra.issubset(
-                self.additional_conditions or ()
+            # A correction can change the path. Before rule snapshots, only
+            # the checks left out of the extra fields identify the old path.
+            paths = (self.policy_rules[0].path,) if self.policy_rules else access._PATHS
+            if (
+                not self.access_rules_url
+                or not set(self.policy_added_conditions or ()).issubset(
+                    self.additional_conditions or ()
+                )
+                or not any(self._checks_fit(access.Conditions(path=p)) for p in paths)
             ):
                 raise ValueError(
                     "Policy fields need a link and matching additional conditions"
@@ -123,6 +123,11 @@ class Result:
             if self.rate is not None:
                 raise ValueError("Supply a percentage only when a count is missing")
 
+    def _checks_fit(self, conditions):
+        """Can the sign-in path account for all checks outside the extra fields?"""
+        extra = conditions._additional_fields(self.policy_conditions or ())
+        return extra.issubset(self.additional_conditions or ())
+
     def _study_requirements(self):
         """Return the study's own declarations before the policy added fields."""
         return set(self.additional_conditions or ()).difference(
@@ -145,6 +150,8 @@ class Result:
             return self._matches_snapshot
         required = self._study_requirements()
         if self.policy_conditions:
+            if not self._checks_fit(self.tested):
+                return False
             required.update(self.policy_conditions)
         elif self.policy_added_conditions:
             # Older observations recorded additions without identifying the
@@ -446,23 +453,37 @@ def _partition(program, sources, fields):
     return groups
 
 
+def _refinements(key, sources, trial=None):
+    """Resolve every group or follow a trial report and check each split it joins."""
+    if trial is not None:
+        sources = [*sources, trial]
+    fields = _policy_fields(sources).union(key.names)
+    pending = _partition(key.program, sources, fields)
+    repeated = True
+    while pending:
+        settings, group = pending.popitem()
+        # Partitioning preserves order, so the trial report stays last.
+        if trial is not None and group[-1] is not trial:
+            continue
+        extra = _scope_fields(group, settings.names)
+        if not extra:
+            yield settings, group, repeated
+            continue
+        # A split still applies after the declaring source goes to another
+        # group. Repeating just part of a joint check can change the split.
+        if trial is not None and repeated:
+            repeated = extra == _scope_fields(group[:-1], settings.names)
+        # Each split adds at least one field and retains the previous ones.
+        pending.update(_partition(key.program, group, extra.union(settings.names)))
+
+
 def _confirmed_settings(groups):
     """Refine each configuration until all applicable declarations are resolved."""
-    confirmed = {}
-    for key, sources in groups.items():
-        fields = _policy_fields(sources).union(key.names)
-        pending = _partition(key.program, sources, fields)
-        while pending:
-            settings, group = pending.popitem()
-            extra = _scope_fields(group, settings.names)
-            if extra:
-                # Each split adds at least one field and retains the previous ones.
-                pending.update(
-                    _partition(key.program, group, extra.union(settings.names))
-                )
-            else:
-                confirmed[settings] = group
-    return confirmed
+    return {
+        settings: group
+        for key, sources in groups.items()
+        for settings, group, _ in _refinements(key, sources)
+    }
 
 
 def _configurations(observations):
@@ -488,24 +509,6 @@ def _configurations(observations):
         yield (key, config), list(config.names), row, result
 
 
-def _repeats_fields(result, candidate, group):
-    """Check whether a report repeats declarations in the group it would join."""
-    fields = _study_fields(result).difference(candidate.names)
-    if not fields:
-        return True
-    # Repeating X and Y together is harmless if the group already checks
-    # them separately. Repeating just X when every source checks X with Y
-    # can broaden the scope of X and make Y local to one configuration.
-    covered = set()
-    for source in group:
-        if source is result:
-            continue
-        declared = _study_fields(source).difference(candidate.names)
-        if declared <= fields:
-            covered.update(declared)
-    return fields == covered
-
-
 def _program_matches(pending, candidates, choices=None, *, repeats_only=False):
     """Test each report within the configuration it would join."""
     matches = {result: (set(), set()) for result in pending}
@@ -523,16 +526,14 @@ def _program_matches(pending, candidates, choices=None, *, repeats_only=False):
             # The report's own declarations can make another study's checks
             # local to one workspace. Include them before testing the match.
             group = together.get(result)
+            repeated = True
             if group is None:
-                trial = _confirmed_settings({candidate: [*combined, result]})
-                group = next(group for group in trial.values() if result in group)
+                _, group, repeated = next(_refinements(candidate, combined, result))
             # Inferred reports contribute fields but cannot establish a program.
             named = [source for source in group if source.program]
             if named:
                 matching.add(candidate)
-                if any(source._has_link() for source in named) and (
-                    not repeats_only or _repeats_fields(result, candidate, group)
-                ):
+                if (not repeats_only or repeated) and any(s._has_link() for s in named):
                     linked.add(candidate)
     return matches
 

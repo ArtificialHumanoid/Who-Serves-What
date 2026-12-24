@@ -633,6 +633,10 @@ For example, a workspace rule can omit workspace approval from
 `additional_conditions` because the workspace path already compares it.
 If the study corrects its path to a project, the saved list is still
 well formed. The workspace rule no longer supports the measurement.
+When only the checks survive, require all checks outside the extra
+fields to fit a single sign-in path. If that path cannot be the corrected
+one, keep the observation and withdraw the link. A recorded policy
+addition must still appear among the extra fields.
 
 For a linked program, store `policy_added_program` as `True` when
 the policy supplied the name and `False` when the study named it.
@@ -665,6 +669,10 @@ a named project and sufficient organization approval. A disabled
 Daybreak request can support standard safeguards but cannot support
 reduced refusals. An older third-party citation can omit model access
 if it records no policy checks. An explicit denial invalidates the link.
+Check a saved OpenAI program against the product and tier, too. Codex
+has no program, and a Blue Responses API link cannot support `standard`.
+An absent program remains unknown. A custom Responses API tier can
+still name its own program.
 
 The record cannot establish every check the policy and study shared.
 If `policy_added_conditions` is also
@@ -729,10 +737,11 @@ reports each fit alone but exclude each other, keep both unnamed.
 
 Once those rounds stop, try the remaining reports against the groups
 they would join. A policy check is already fixed. For study checks,
-look for declarations in the same group that together cover the
-report's fields without requiring any other study fields. For example,
-if separate studies check retention and approval, reporting both
-together repeats existing checks. If every study that checks retention
+follow the report through each split. At each step compare the fields
+that determine the split with and without the report. If they stay
+the same throughout, the report repeats existing checks. A study that
+established a split by retention can itself end up on the other side
+of that split. If every study that checks retention
 also checks approval, checking retention alone can change which
 measurements need approval. Keep that distinction local to each
 program. A competing program still counts even when the report would
@@ -1233,6 +1242,16 @@ reading for the last four.
 | [Benchmark Heaven’s capture of AA’s coding agent board][capture] | On demand | 4 comparisons with 16 results | 74 of the 78 agent setups in the capture |
 | [Human labels of XSTest answers][labels] | On demand | 2 comparisons with 8 results | The file with GPT-4’s answers, and in the other four files refusals of harmless prompts, answers to harmful ones, and partial refusals |
 
+The inventory also lists two sources checked `by_hand`. The [Codex
+access table][daybreak-table] and [Responses API guide][daybreak-api]
+each account for 9 rules covering 3 models on December 16, 2026, and
+99 rules covering 11 models on December 22. Each rule counts once,
+under its primary URL. `covers["access_rules"]` lists the counts and
+supporting references by date. The summary totals the dated snapshots.
+`confirmed_at` gives the latest manual check date in
+[`access.PUBLISHED`](#model-access). These entries have no collector,
+run history, or claim about an account’s actual access.
+
 **Frequency.** `refreshed` is the intended frequency. Unless a caller names
 sources, `refresh.run` collects those called `daily`. The workflow names none,
 so this declaration decides what the scheduled run reads. How often a source
@@ -1563,7 +1582,7 @@ Ever calls it an adapter, which has nothing to do with a LoRA adapter.
 | | Benchmark Heaven | Every Eval Ever | Who-Serves-What |
 | --- | --- | --- | --- |
 | Schedule | Daily at 05:17 UTC, with a dry-run option. A price watch can start another run that reads prices only | Daily at 03:17 UTC, and on demand for one source or all, with a dry-run option. Each source is due daily or weekly | Daily at 06:23 UTC and on demand. Pull requests and library calls are dry runs. A [weekly check](#newer-benchmark-versions-and-models) publishes nothing |
-| Sources | The benchmark boards and vendor reports in its registry, DesignArena’s boards, Epoch’s capability scores, usage statistics from OpenRouter and Chutes, OpenRouter’s table of its providers’ data policies, and prices from OpenRouter and 16 provider catalogs | 28 scheduled collectors for leaderboards and other published results. It lists no provider’s offers | The LoRA documentation of two hosts. A library call can also read four published tables, and AA’s board with a key. The weekly check reads those tables and Every Eval Ever’s records |
+| Sources | The benchmark boards and vendor reports in its registry, DesignArena’s boards, Epoch’s capability scores, usage statistics from OpenRouter and Chutes, OpenRouter’s table of its providers’ data policies, and prices from OpenRouter and 16 provider catalogs | 28 scheduled collectors for leaderboards and other published results. It lists no provider’s offers | The LoRA documentation of two hosts. A library call can also read four published tables, and AA’s board with a key. The weekly check reads those tables and Every Eval Ever’s records. A maintainer checks two pages for the [access rules](#model-access) |
 | Evidence | Captured response bodies, each with its address, time, and hash. Each observation adds its dates and its [location in the source][observations] | Captured responses, each with its address, size, and hash, in a private dataset. For a source already hosted at a fixed revision, only the address and the revision. A public record names its source, the retrieval time, and the run that added it | The address, time, hash, location, and quoted row, cell, number, or count in each record. Only a private run stores the pages |
 | Checking a value | A program compares every number from its main sources, such as OpenRouter and AA’s coding agent board, with the captured body. A producer model and a critic model from another family review the collector of each main source with one or two example rows, each changed score of the other boards in the registry, and each vendor claim. If the review gives no usable answer, the program’s check suffices for a main source. Prices from the provider catalogs and Epoch’s scores get neither check in the repository’s code | A validator checks the format, and that each score lies within the range given for its metric. A few collectors also check a score against the source’s own counts, outputs, or logs. No step for all sources compares a score with the captured response | Every quoted location is read again in the captured page, and a second read has to agree. No model takes part |
 | Reordered tables | Unique identities survive reordering. A missing identity fails unless a reviewed record withdraws it, and a duplicate fails unless its rows are unchanged | The order of a list does not matter when a record is compared with earlier ones. A record that stores its rank counts as new when the rank changes. Two records in one run that differ only in ID and retrieval time fail it | Unique identities survive reordering, and duplicates fail. A row that a host or AA’s board no longer lists counts as withdrawn after a second read. A published table that lacks a described row fails |
@@ -1587,10 +1606,10 @@ offer.
 
 | | Benchmark Heaven | Every Eval Ever | Who-Serves-What |
 | --- | --- | --- | --- |
-| What is listed | 320 registry entries, one for each measure that a publisher reports for a version of a benchmark, so a score and its cost have separate entries. The prices from OpenRouter and the 16 provider catalogs, the usage statistics from OpenRouter and Chutes, OpenRouter’s table of data policies, DesignArena’s boards, and Epoch’s capability scores have collectors and no entry | 53 collectors. A test fails if one is missing | Seven sources, four of them published tables. A test fails if a collector is missing |
-| Intended frequency | One run for all sources is scheduled each day. The committed outcomes show a second full run on each day from December 17 to 21. The collection plan marks 113 entries as daily and 68 as manual snapshots, and the report on health repeats this. Each entry says whether its publisher states a schedule, which most do not, and recommends in words when to check | Each collector is declared daily or weekly, and the scheduler reads the declaration. Of the 28 scheduled ones, 22 are daily and 6 weekly. A source can be skipped while its version is unchanged | Each source is declared daily or on demand, and the daily run reads the declaration |
-| Actual frequency | For a benchmark source, the last good run, the start and length of a series of failures, and the number of runs. For a provider catalog, the last good day and the start of a series of failures. A source that has failed for three days or more is reported with the days since its last good data. The time between refreshes is not calculated | A report of every run with its date and outcome, and the date and status of the last run. The time between refreshes is not calculated | The time and outcome of the latest 30 runs, and the longest time without a confirmation |
-| Coverage | A row for each entry in every run, with the way it is collected, the outcome, the reason, and the number and dates of its observations. An entry that no run checked appears as such | The number of records produced, unchanged, and uploaded for each run, with the model and path of each unchanged or uploaded record. When a collector drops or excludes rows, also their number, that of all source rows, and examples of the reasons for the drops | The number of offers by deployment type and of results by comparison, with a sentence on what is left out |
+| What is listed | 320 registry entries, one for each measure that a publisher reports for a version of a benchmark, so a score and its cost have separate entries. The prices from OpenRouter and the 16 provider catalogs, the usage statistics from OpenRouter and Chutes, OpenRouter’s table of data policies, DesignArena’s boards, and Epoch’s capability scores have collectors and no entry | 53 collectors. A test fails if one is missing | Nine sources, including four published tables and two access policy pages. Tests check for missing collectors and unlisted primary sources of access rules |
+| Intended frequency | One run for all sources is scheduled each day. The committed outcomes show a second full run on each day from December 17 to 21. The collection plan marks 113 entries as daily and 68 as manual snapshots, and the report on health repeats this. Each entry says whether its publisher states a schedule, which most do not, and recommends in words when to check | Each collector is declared daily or weekly, and the scheduler reads the declaration. Of the 28 scheduled ones, 22 are daily and 6 weekly. A source can be skipped while its version is unchanged | The daily run reads the sources declared daily. Others are checked on demand or by hand |
+| Actual frequency | For a benchmark source, the last good run, the start and length of a series of failures, and the number of runs. For a provider catalog, the last good day and the start of a series of failures. A source that has failed for three days or more is reported with the days since its last good data. The time between refreshes is not calculated | A report of every run with its date and outcome, and the date and status of the last run. The time between refreshes is not calculated | The time and outcome of the latest 30 runs and the longest time without a confirmation for each collector. For access policies, the dates of manual checks |
+| Coverage | A row for each entry in every run, with the way it is collected, the outcome, the reason, and the number and dates of its observations. An entry that no run checked appears as such | The number of records produced, unchanged, and uploaded for each run, with the model and path of each unchanged or uploaded record. When a collector drops or excludes rows, also their number, that of all source rows, and examples of the reasons for the drops | Counts of offers by deployment type, results by comparison, and access rules and models by check date, with a sentence on what is left out |
 | Manual steps | 138 entries have a collector that can bring new scores. On each day from December 17 to 23, 88 to 90 of them kept their earlier scores after a failure. For 105 others, vendor reports and OpenRouter’s boards, the run compares the source with the accepted copy, and a change waits for a review. 60 are collected or reviewed by hand, 8 are readable only in a browser, and 9 are frozen or special cases. Every entry has instructions for collecting it. From AWS Bedrock, Azure, and Google Vertex AI, the run takes only the prices of models that somebody entered, so a new model is added by hand. So are details such as a provider’s country | 25 collectors are switched off, each with a reason, such as a frozen source or a file that somebody has to supply | A list of steps for each source, and a reason for each source that is not daily |
 | Where to read it | The registry and the outcomes of each published run for the benchmark sources are in the repository, with the scripts that compute the reports on health and coverage from them. For a provider catalog, the repository holds the accepted copy with its date, and no record of failures. The job’s own reports stay on its server | The schedule and the reasons are in the code. The state of each collector and the reports of its runs are in the private dataset. Workflow runs and the messages of the dataset’s commits are public | `refresh.inventory` with the published snapshot, and the summary of each run |
 
@@ -1605,7 +1624,8 @@ Eval Ever’s reports are private, but its public workflow runs show how each
 collector ended.
 
 This project’s inventory is short. It holds two daily sources, AA’s board, whose
-record stays out of the published snapshot, and four published tables. A [weekly
+record stays out of the published snapshot, four published tables, and two
+access policy pages. A [weekly
 check](#newer-benchmark-versions-and-models) of Every Eval Ever’s records looks
 for newer versions of their benchmarks.
 

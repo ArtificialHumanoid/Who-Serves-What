@@ -2129,13 +2129,25 @@ class MeasuredResultsTests(unittest.TestCase):
             study = replace(self.study, results=(linked, other))
             (saved,) = rates.leaderboards(evaluations=[study])
             saved["observations"][0]["tested"]["path"] = corrected
-            restored = rates.Evaluation.from_board(json.loads(json.dumps(saved)))
-            (replay,) = rates.leaderboards(evaluations=[restored])
             expected = replace(study, results=(replace(run, tested=after), other))
             (fresh,) = rates.leaderboards(evaluations=[expected])
-            self.assertEqual(replay["ranked"], fresh["ranked"])
-            self.assertEqual(replay["unranked"], fresh["unranked"])
-            self.assertEqual(replay["observations"], saved["observations"])
+            for legacy in (False, True):
+                if legacy:
+                    # This format saved the checks without a copy of the rule.
+                    saved["observations"][0]["policy_rules"] = None
+                restored = rates.Evaluation.from_board(json.loads(json.dumps(saved)))
+                (replay,) = rates.leaderboards(evaluations=[restored])
+                self.assertEqual(replay["ranked"], fresh["ranked"])
+                self.assertEqual(replay["unranked"], fresh["unranked"])
+                self.assertEqual(replay["observations"], saved["observations"])
+
+    def test_older_checks_still_have_to_fit_one_original_path(self):
+        linked = access.link_result(self.measured, tested=WORKSPACE, as_of=CHECKED)
+        legacy = replace(linked, policy_rules=None)
+        with self.assertRaises(ValueError):
+            replace(legacy, policy_conditions=(*legacy.policy_conditions, "retention"))
+        with self.assertRaises(ValueError):
+            replace(legacy, policy_added_conditions=("individual_approved",))
 
     def test_replay_uses_the_saved_custom_rules_and_their_fallbacks(self):
         (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
@@ -2753,6 +2765,45 @@ class MeasuredResultsTests(unittest.TestCase):
                 self.assertEqual(
                     only(replay, "observations")["access_rules_url"], rule.source_url
                 )
+
+    def test_older_links_cannot_lend_an_incompatible_openai_program(self):
+        run = replace(self.measured, product="Responses API", tested=PROJECT)
+        linked = access.link_result(run, tested=PROJECT, as_of=CHECKED)
+        for product, program in (
+            ("Responses API", "standard"),
+            ("Codex", linked.program),
+        ):
+            other = replace(run, product=product, numerator=7)
+            saved = self._board_with_older_link(linked, other)
+            source = saved["observations"][0]
+            source.update(product=product, program=program)
+            for checks in (None, list(linked.policy_conditions)):
+                source["policy_conditions"] = checks
+                restored = rates.Evaluation.from_board(saved)
+                (board,) = rates.leaderboards(evaluations=[restored])
+                self.assertEqual(
+                    [(r["program"], r["access_rules_url"]) for r in board["ranked"]],
+                    [(program, None), (None, None)],
+                )
+                original = board["observations"][0]
+                self.assertEqual(original["program"], program)
+                self.assertEqual(original["access_rules_url"], linked.access_rules_url)
+
+    def test_older_links_allow_unnamed_and_custom_api_programs(self):
+        run = replace(self.measured, product="Responses API", tested=PROJECT)
+        linked = access.link_result(run, tested=PROJECT, as_of=CHECKED)
+        for tier, program in (
+            (BLUE, None),
+            (BLUE, linked.program),
+            ("Custom", "trial"),
+        ):
+            saved = self._board_with_older_link(linked)
+            only(saved, "observations").update(access_tier=tier, program=program)
+            restored = rates.Evaluation.from_board(saved)
+            (board,) = rates.leaderboards(evaluations=[restored])
+            row = only(board, "ranked")
+            self.assertEqual(row["access_rules_url"], linked.access_rules_url)
+            self.assertEqual(row["program"], program)
 
     def test_older_links_recheck_access_and_grants_on_the_sign_in_path(self):
         (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")

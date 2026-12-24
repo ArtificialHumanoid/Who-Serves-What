@@ -473,8 +473,10 @@ names a program, that statement can make another study's choice
 ambiguous even without a link. An inferred name cannot supply that
 independent evidence. The leaderboard sets aside incompatible reports
 before matching studies that repeat an existing requirement. For
-example, if a policy or a study in the same group already checks
+example, if a policy or study already separates measurements by
 retention alone, repeating that check leaves the grouping unchanged.
+This holds even when the study that established the split used a
+different retention setting.
 If every study checking retention also checks approval, a retention-only
 report can make retention apply more widely. The same report can rule
 out another program that tested a different retention setting.
@@ -541,6 +543,10 @@ For ranking, replay withdraws a name supplied only by that policy.
 A name reported by the study stays in effect. Older records without
 a program origin retain the recorded name. Without saved rules,
 replay can perform only the checks the recorded fields establish.
+If those fields identify a different sign-in path or the saved program
+conflicts with the OpenAI product and tier, the citation can no longer
+support another report. For example, a Blue Responses API result named
+`standard` keeps that name on its own row and loses the link.
 An explicit denial of model access or a project grant above the
 organization's approval invalidates an older Daybreak link even
 when linking added no fields. If an older link added retention,
@@ -1004,7 +1010,8 @@ for source in refresh.inventory(refresh.published()):
     print("  manual", source["manual_steps"])
 ```
 
-- `refreshed` is the intended frequency: `daily` or `on_demand`.
+- `refreshed` is `daily` or `on_demand` for collectors and `by_hand` for
+  the two OpenAI access policy pages.
   `reason` says why a source is not daily. A source that your version of the
   package does not know is `unknown` and has no counts.
 - `runs` counts up to 30 recorded runs and says how many confirmed the source,
@@ -1012,7 +1019,9 @@ for source in refresh.inventory(refresh.published()):
   is `None` for a source without a recorded run.
 - `confirmed_at` is the last time a run read the source and accepted what it
   found, changed or not. `source_date` is the date that a published table has
-  from its publisher.
+  from its publisher. For a manual policy source, `confirmed_at` gives
+  the latest check date in the package. `covers["access_rules"]` lists
+  the rule count, model count, and supporting references for each date.
 
 The summary of each run ends with the same list as a table.
 [DESIGN.md](DESIGN.md#tracking-by-source) shows it and compares it with
