@@ -655,7 +655,6 @@ class WatchTests(unittest.TestCase):
                     result("Vals Index - Code Migration v1.1", score="1/0"),
                 ),
                 "vals-ai/m/8.json": record(None, result("Terminal-Bench 4.1")),
-                "vals-ai/m/9.json": "[" * 100_000,
             },
         )
         report = self.run_check()["report"]
@@ -671,10 +670,13 @@ class WatchTests(unittest.TestCase):
                 (1, "6.json", "JSONDecodeError"),
                 (1, "7.json", "ZeroDivisionError"),
                 (1, "8.json", "AttributeError"),
-                (1, "9.json", "RecursionError"),
             ],
         )
         self.assertTrue(report["alert"])
+        # How deep a record can be nested depends on the computer.
+        with patch.object(watch._Findings, "_add", side_effect=RecursionError):
+            unread = self.run_check()["report"]["unread"]["records"]
+        self.assertIn("RecursionError", [entry["error"] for entry in unread])
         # A server that refuses this reader is no reason to call a maintainer. A
         # page that has other rows now is one.
         self.store = Store()
