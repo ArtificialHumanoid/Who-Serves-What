@@ -471,8 +471,15 @@ It combines unnamed reports only when the same programs match and
 the reports agree on the relevant settings. If a study explicitly
 names a program, that statement can make another study's choice
 ambiguous even without a link. An inferred name cannot supply that
-independent evidence. The leaderboard sets aside incompatible reports
-before matching studies that repeat an existing requirement. For
+independent evidence.
+
+Before combining studies that add requirements, the leaderboard checks
+each one against the linked sources for each program. If the study
+cannot join a program on its own, its requirements cannot decide which
+other study joins that program. The leaderboard repeats the comparison
+after ruling out ambiguous choices.
+
+It then matches studies that repeat an existing requirement. For
 example, if a policy or study already separates measurements by
 retention alone, repeating that check leaves the grouping unchanged.
 This holds even when the study that established the split used a
@@ -541,10 +548,17 @@ combined row, even when neither policy names a program. The source
 observation keeps its original URL and program.
 For ranking, replay withdraws a name supplied only by that policy.
 A name reported by the study stays in effect. Older records without
-a program origin retain the recorded name. Without saved rules,
-replay can perform only the checks the recorded fields establish.
-If those fields identify a different sign-in path or the saved program
-conflicts with the OpenAI product and tier, the citation can no longer
+a program origin retain the recorded name.
+
+Without saved rules, replay can perform only the checks the recorded
+fields establish. A citation with `tested` needs a source URL, provider,
+product, access tier, settings, and safeguards. For OpenAI, the study
+must establish `standard_safeguards` or `reduced_refusals`. A Blue or
+Red request with `request_enabled=False` can support standard safeguards.
+An unknown request setting cannot establish that fallback.
+
+If the recorded fields rule out the corrected sign-in path or the saved
+program conflicts with the OpenAI product and tier, the citation can no longer
 support another report. For example, a Blue Responses API result named
 `standard` keeps that name on its own row and loses the link.
 An explicit denial of model access or a project grant above the

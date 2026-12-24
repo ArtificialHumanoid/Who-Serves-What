@@ -697,6 +697,10 @@ def _matches_daybreak_tier(tier, tested):
     """Match the study's tier to the path used for the request."""
     if tier == "Standard":
         return tested.request_enabled is False
+    # Older observations can omit activation from the list of checks.
+    # Standard safeguards alone cannot tell us whether the request was active.
+    if tested.request_enabled is None:
+        return False
     if tested.path == "individual":
         return tier == _BLUE and tested.individual_approved is True
     _, grant = _GRANTS[tested.path]
@@ -716,6 +720,8 @@ def _supports_measurement(result, tested, required, *, require_model_access=True
         return False
     if not openai:
         return True
+    if result.safeguards not in (_STANDARD, _REDUCED):
+        return False
     if _unsupported_path(result.product, tested.path, result.access_tier):
         return False
     # An older citation can omit the program. A contradictory name makes
@@ -729,9 +735,9 @@ def _supports_measurement(result, tested, required, *, require_model_access=True
     )
 
 
-def _measurement_policy(result, tested, rules, as_of=None):
-    """Check a measurement against the supplied snapshot, including fallbacks."""
-    if not all(
+def _has_configuration(result):
+    """Require the same tested configuration for a new or a replayed link."""
+    return all(
         _present(value)
         for value in (
             result.provider,
@@ -740,7 +746,12 @@ def _measurement_policy(result, tested, rules, as_of=None):
             result.settings,
             result.safeguards,
         )
-    ):
+    )
+
+
+def _measurement_policy(result, tested, rules, as_of=None):
+    """Check a measurement against the supplied snapshot, including fallbacks."""
+    if not _has_configuration(result):
         return None
     evidence = catalog(
         path=tested.path,

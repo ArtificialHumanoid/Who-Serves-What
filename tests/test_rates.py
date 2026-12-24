@@ -17,6 +17,7 @@ STANDARD = Result(
     product="API",
     access_tier="Standard",
     safeguards="Content review",
+    settings="Default",
     access_rules_url="https://example.org/standard",
     numerator=6,
     denominator=10,
@@ -991,6 +992,16 @@ class RateTests(unittest.TestCase):
                 source.access_rules_url if supported else None,
             )
 
+    def test_missing_settings_withdraw_only_the_tested_citation(self):
+        for settings in (None, " "):
+            source = replace(STANDARD, settings=settings)
+            tested = replace(source, tested=access.Conditions(path="workspace"))
+            (board,) = boards(source, tested)
+            self.assertEqual(
+                [row["access_rules_url"] for row in board["ranked"]],
+                [source.access_rules_url, None],
+            )
+
     def test_only_matching_programs_contribute_fields_to_unnamed_reports(self):
         facts = access.Conditions(
             path="project", workspace_approval="Daybreak Blue", individual_approved=True
@@ -1473,6 +1484,44 @@ class RateTests(unittest.TestCase):
                         {(5, None), (7, None)},
                     )
 
+    def test_a_later_organization_check_can_withdraw_a_retention_match(self):
+        red = access.Conditions(
+            path="workspace",
+            organization_approval="Daybreak Red",
+            individual_approved=False,
+            retention="standard",
+        )
+        source = replace(STANDARD, tested=red, program="first")
+        retention = replace(
+            STANDARD,
+            access_rules_url=None,
+            tested=replace(red, organization_approval="Daybreak Blue"),
+            additional_conditions=("retention",),
+            numerator=7,
+        )
+        personal = replace(
+            retention,
+            tested=replace(red, retention="zdr_validated"),
+            additional_conditions=("individual_approved",),
+            numerator=None,
+        )
+        organization = replace(
+            retention,
+            tested=replace(red, individual_approved=True),
+            additional_conditions=("organization_approval", "retention"),
+            numerator=None,
+        )
+        # Standard retention excludes the personal check. The organization
+        # check can then join Red, separating the Blue report from its link.
+        # Retrying without that assignment leaves the other two incompatible.
+        for rows in permutations((source, retention, personal, organization)):
+            (board,) = boards(*rows)
+            self.assertEqual(
+                [(r["numerator"], r["program"]) for r in board["ranked"]],
+                [(7, None), (source.numerator, source.program)],
+            )
+            self.assertEqual([r["program"] for r in board["unranked"]], [None, None])
+
     def test_an_organization_check_can_rule_out_the_only_program(self):
         blue = access.Conditions(
             path="workspace",
@@ -1600,6 +1649,59 @@ class RateTests(unittest.TestCase):
                     [(8, None), (7, None), (6, linked.program)],
                 )
                 self.assertFalse(board["unranked"])
+
+    def test_a_rejected_report_cannot_decide_between_incompatible_reports(self):
+        facts = access.Conditions(
+            path="workspace",
+            model_access=True,
+            retention="standard",
+            organization_approval="Daybreak Blue",
+            individual_approved=False,
+        )
+        source = replace(STANDARD, tested=facts, program="first", numerator=3)
+        # Each study fits the link alone. Their checks rule each other out.
+        organization = replace(
+            STANDARD,
+            access_rules_url=None,
+            tested=replace(facts, individual_approved=True),
+            additional_conditions=("organization_approval", "retention"),
+            numerator=5,
+        )
+        personal = replace(
+            organization,
+            tested=replace(facts, organization_approval="Daybreak Red"),
+            additional_conditions=("individual_approved", "retention"),
+        )
+        # Counting this study would make personal approval apply as widely
+        # as retention. It either fits no link or fits two programs.
+        rejected = replace(
+            personal,
+            tested=replace(
+                personal.tested, individual_approved=True, retention="zdr_validated"
+            ),
+            additional_conditions=("individual_approved",),
+            numerator=None,
+        )
+        alternate = replace(source, tested=rejected.tested, numerator=None)
+        second = replace(
+            alternate, program="second", additional_conditions=("retention",)
+        )
+        control = replace(STANDARD, settings="Other", numerator=9)
+        for count in (source.numerator, 7):
+            measurement = replace(personal, numerator=count)
+            for rows in permutations((source, organization, measurement, rejected)):
+                without = tuple(r for r in rows if r is not rejected)
+                for extra in ((), (alternate, second)):
+                    (board,) = boards(*rows, *extra, control, higher_is_better=False)
+                    (before,) = boards(
+                        *without, *extra, control, higher_is_better=False
+                    )
+                    self.assertEqual(board["ranked"], before["ranked"])
+                    self.assertEqual(board["ranked"][-1]["position"], 4)
+                    missing = board["unranked"][0]
+                    self.assertEqual(
+                        (missing["program"], missing["reason"]), (None, "missing_rate")
+                    )
 
     def test_repeating_a_policy_field_cannot_change_a_program_match(self):
         self._check_repeated_retention(("retention",), ("retention",))

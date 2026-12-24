@@ -86,8 +86,8 @@ class Result:
         ):
             raise ValueError("Supply the policy conditions and matching access rules")
         if self.policy_conditions or self.policy_added_conditions:
-            # A correction can change the path. Before rule snapshots, only
-            # the checks left out of the extra fields identify the old path.
+            # Before snapshots, the checks and additions together constrain
+            # the original path. A correction can change the reported path.
             paths = (self.policy_rules[0].path,) if self.policy_rules else access._PATHS
             if (
                 not self.access_rules_url
@@ -124,9 +124,12 @@ class Result:
                 raise ValueError("Supply a percentage only when a count is missing")
 
     def _checks_fit(self, conditions):
-        """Can the sign-in path account for all checks outside the extra fields?"""
+        """The path covers implicit checks and excludes every policy addition."""
         extra = conditions._additional_fields(self.policy_conditions or ())
-        return extra.issubset(self.additional_conditions or ())
+        added = set(self.policy_added_conditions or ())
+        return extra.issubset(self.additional_conditions or ()) and added.isdisjoint(
+            conditions._path_fields()
+        )
 
     def _study_requirements(self):
         """Return the study's own declarations before the policy added fields."""
@@ -149,9 +152,15 @@ class Result:
         if self.policy_rules:
             return self._matches_snapshot
         required = self._study_requirements()
+        if not self.access_rules_url or self.tested is None:
+            return not required or self.tested._supports_link(required)
+        if (
+            not access._present(self.access_rules_url)
+            or not access._has_configuration(self)
+            or not self._checks_fit(self.tested)
+        ):
+            return False
         if self.policy_conditions:
-            if not self._checks_fit(self.tested):
-                return False
             required.update(self.policy_conditions)
         elif self.policy_added_conditions:
             # Older observations recorded additions without identifying the
@@ -164,14 +173,12 @@ class Result:
                 return False
         # A study can supply every field itself. An empty list of additions
         # does not exempt a linked measurement from the sign-in checks.
-        if self.access_rules_url and self.tested is not None:
-            return access._supports_measurement(
-                self,
-                self.tested,
-                required,
-                require_model_access=bool(self.policy_conditions),
-            )
-        return not required or self.tested._supports_link(required)
+        return access._supports_measurement(
+            self,
+            self.tested,
+            required,
+            require_model_access=bool(self.policy_conditions),
+        )
 
     def _has_link(self):
         return bool(self.access_rules_url) and self._linkable()
@@ -543,23 +550,36 @@ def _infer_programs(programs, choices):
     assigned = {}
     possible = choices
     while possible:
-        # Compare once with just the confirmed sources and once with every
-        # report that could still contribute fields to the same program.
+        # Only reports that could join a link on their own may contribute
+        # declarations to the joint comparison. Otherwise even a rejected
+        # report can change which checks apply to the remaining reports.
         with_confirmed = _program_matches(possible, programs, assigned)
+        possible = {
+            result: viable
+            for result, (_, linked) in with_confirmed.items()
+            if (viable := possible[result] & linked)
+        }
         with_possible = _program_matches(possible, programs, assigned | possible)
         remaining = {}
         proposed = {}
-        for result, (matches, linked) in with_confirmed.items():
+        for result, keys in possible.items():
+            matches, _ = with_confirmed[result]
             together, supported = with_possible[result]
             # A competitor that appears only with pending declarations may
             # disappear when a report is rejected. Keep the original choice
             # for the next round, but require agreement before assigning it.
             common = matches & together
-            options = {key for key in linked & possible[result] if common <= {key}}
+            options = {key for key in keys if common <= {key}}
             if options:
                 remaining[result] = options
                 if len(matches) == 1 and matches == together and supported:
                     proposed[result] = options
+
+        # Resolve the surviving choices again before committing any proposal
+        # that may have depended on a discarded declaration.
+        if remaining != possible:
+            possible = remaining
+            continue
 
         # Check the proposed assignments together, without declarations
         # from reports that will stay unnamed. Each retry drops a proposal.
@@ -577,11 +597,8 @@ def _infer_programs(programs, choices):
         if proposed:
             assigned.update(proposed)
             possible = {r: keys for r, keys in choices.items() if r not in assigned}
-        elif remaining == possible:
-            break
         else:
-            # Without new assignments, each round removes a possibility.
-            possible = remaining
+            break
     return assigned
 
 

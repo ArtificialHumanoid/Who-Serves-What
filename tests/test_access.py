@@ -2148,6 +2148,14 @@ class MeasuredResultsTests(unittest.TestCase):
             replace(legacy, policy_conditions=(*legacy.policy_conditions, "retention"))
         with self.assertRaises(ValueError):
             replace(legacy, policy_added_conditions=("individual_approved",))
+        # The implicit workspace approval requires a workspace sign-in,
+        # which already includes the user tier.
+        with self.assertRaises(ValueError):
+            replace(
+                legacy,
+                additional_conditions=("user_tier",),
+                policy_added_conditions=("user_tier",),
+            )
 
     def test_replay_uses_the_saved_custom_rules_and_their_fallbacks(self):
         (base,) = access.catalog(**API, path="project", model_version="GPT-6 Sol")
@@ -2728,14 +2736,113 @@ class MeasuredResultsTests(unittest.TestCase):
         self.assertEqual(replay["observations"], saved["observations"])
         self.assertEqual(replay["ranked"], board["ranked"])
 
-    def _board_with_older_link(self, linked, *other):
-        """Save the format that recorded policy additions but not the checks."""
+    def _board_with_older_link(self, linked, *other, keep_checks=False):
+        """Save the additions and optionally the checks, before rule snapshots."""
         study = replace(self.study, source_date=CHECKED, results=(linked, *other))
         (board,) = rates.leaderboards(evaluations=[study])
         saved = json.loads(json.dumps(board))
-        for key in ("policy_rules", "policy_conditions", "policy_added_program"):
-            del saved["observations"][0][key]
+        for row in saved["observations"]:
+            del row["policy_rules"], row["policy_added_program"]
+            if not keep_checks:
+                del row["policy_conditions"]
         return saved
+
+    def _assert_withdrawn_link(self, saved):
+        """Keep the original evidence but leave the second study unnamed."""
+        source = saved["observations"][0]
+        restored = rates.Evaluation.from_board(saved)
+        (board,) = rates.leaderboards(evaluations=[restored])
+        self.assertEqual(
+            [(r["program"], r["access_rules_url"]) for r in board["ranked"]],
+            [(source["program"], None), (None, None)],
+        )
+        for key in ("program", "access_rules_url", "policy_added_conditions"):
+            self.assertEqual(board["observations"][0][key], source[key])
+
+    def test_a_policy_addition_can_rule_out_the_corrected_path(self):
+        (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")
+        # The only path-specific check is an addition. A link for an
+        # individual sign-in could never have added individual approval.
+        required = access.Requirement("individual_approved", (True,), "unavailable")
+        rule = replace(
+            base,
+            provider="Example",
+            product="API",
+            program="first",
+            source_url="https://example.org/policy",
+            requirements=(required,),
+        )
+        facts = replace(WORKSPACE, individual_approved=True)
+        run = replace(
+            self.measured,
+            provider=rule.provider,
+            product=rule.product,
+            program=rule.program,
+            tested=facts,
+        )
+        linked = access.link_result(run, tested=facts, as_of=CHECKED, rules=[rule])
+        self.assertEqual(linked.policy_added_conditions, ("individual_approved",))
+        after = replace(facts, path="individual")
+        for count in (run.numerator, 7):
+            other = replace(run, tested=after, program=None, numerator=count)
+            for checks in (False, True):
+                saved = self._board_with_older_link(linked, other, keep_checks=checks)
+                saved["observations"][0]["tested"]["path"] = after.path
+                self._assert_withdrawn_link(saved)
+
+    def test_older_links_need_the_measured_configuration_to_supply_a_program(self):
+        run = replace(self.measured, product="Responses API", tested=PROJECT)
+        linked = access.link_result(run, tested=PROJECT, as_of=CHECKED)
+        other = replace(run, numerator=7)
+        for field, value in (
+            ("provider", None),
+            ("product", None),
+            ("access_tier", None),
+            ("settings", None),
+            ("safeguards", None),
+            ("safeguards", "unknown"),
+            ("safeguards", "unavailable"),
+        ):
+            for checks in (False, True):
+                with self.subTest(field=field, value=value, checks=checks):
+                    saved = self._board_with_older_link(
+                        linked, other, keep_checks=checks
+                    )
+                    for observation in saved["observations"]:
+                        observation[field] = value
+                    self._assert_withdrawn_link(saved)
+
+    def test_a_blank_source_cannot_establish_an_older_link(self):
+        run = replace(self.measured, product="Responses API", tested=PROJECT)
+        linked = access.link_result(run, tested=PROJECT, as_of=CHECKED)
+        saved = self._board_with_older_link(linked, replace(run, numerator=7))
+        saved["observations"][0]["access_rules_url"] = " "
+        self._assert_withdrawn_link(saved)
+
+    def test_older_daybreak_links_need_activation_even_for_standard_safeguards(self):
+        for tier in (BLUE, RED):
+            facts = replace(
+                PROJECT,
+                organization_approval=RED,
+                project_tier=tier,
+                request_enabled=False,
+            )
+            run = replace(
+                self.measured,
+                product="Responses API",
+                tested=facts,
+                access_tier=tier,
+                safeguards="standard_safeguards",
+            )
+            linked = access.link_result(run, tested=facts, as_of=CHECKED)
+            self.assertTrue(linked.access_rules_url)
+            saved = self._board_with_older_link(linked, replace(run, numerator=7))
+            restored = rates.Evaluation.from_board(saved)
+            (board,) = rates.leaderboards(evaluations=[restored])
+            self.assertFalse(board["ranked"])
+            for row in saved["observations"]:
+                row["tested"]["request_enabled"] = None
+            self._assert_withdrawn_link(saved)
 
     def test_older_links_require_evidence_for_recorded_policy_additions(self):
         (base,) = access.catalog(**CODEX, path="workspace", model_version="GPT-6 Sol")

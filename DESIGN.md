@@ -633,10 +633,14 @@ For example, a workspace rule can omit workspace approval from
 `additional_conditions` because the workspace path already compares it.
 If the study corrects its path to a project, the saved list is still
 well formed. The workspace rule no longer supports the measurement.
-When only the checks survive, require all checks outside the extra
-fields to fit a single sign-in path. If that path cannot be the corrected
-one, keep the observation and withdraw the link. A recorded policy
-addition must still appear among the extra fields.
+
+Without saved rules, look for a single original path that accounts for
+all checks omitted from the extra fields. A policy addition must appear
+among the extra fields and cannot already belong to that path. For
+example, if the policy added individual approval, the original sign-in
+could not have been individual. This holds even if the record lists
+only the additions. If the corrected path fails either test, preserve
+the observation and withdraw the link.
 
 For a linked program, store `policy_added_program` as `True` when
 the policy supplied the name and `False` when the study named it.
@@ -663,12 +667,19 @@ For instance, a known workspace approval can explain a missing user
 tier. If both are unknown, the link lacks supporting evidence and
 cannot supply a program match.
 
-Check recorded model access and grant prerequisites even when the
-study supplied every field. For example, a Blue project grant requires
-a named project and sufficient organization approval. A disabled
-Daybreak request can support standard safeguards but cannot support
-reduced refusals. An older third-party citation can omit model access
-if it records no policy checks. An explicit denial invalidates the link.
+For every citation with tested conditions, require a source URL and
+the same configuration as a new link. The study must identify the
+provider, product, access tier, settings, and safeguards. Keep a
+standalone citation without tested conditions as supplied. An older
+third-party citation can omit model access if it records no policy
+checks. An explicit denial invalidates the link.
+
+Check grant prerequisites even when the study supplied every field.
+For example, a Blue project grant requires a named project and
+sufficient organization approval. For OpenAI, require a definite
+safeguards outcome. Blue and Red also require a known request setting
+even if the saved checks omit activation. A disabled request can
+support standard safeguards but cannot support reduced refusals.
 Check a saved OpenAI program against the product and tier, too. Codex
 has no program, and a Blue Responses API link cannot support `standard`.
 An absent program remains unknown. A custom Responses API tier can
@@ -711,12 +722,18 @@ one program's policy check and introduce a new check for another.
 
 When an unnamed report adds comparison fields, group it with the
 confirmed sources of each candidate program. Include the report's own
-declarations before deciding which settings apply. Repeat with all
-reports that could still join that program. A competing program
+declarations before deciding which settings apply. Only include the
+report in a program's joint comparison if it can join a linked source
+there on its own. Otherwise even a report with a missing rate could
+change which approval checks apply to two incompatible studies and
+cause one to receive the program name.
+
+Repeat the comparison with the remaining candidates. A competing program
 that matches only in the second comparison can depend on a report
 that will be rejected. Keep the original candidate for another round.
-Propose an assignment only if both comparisons identify the same
-unique program with a supporting link.
+When both comparisons rule out a choice, remove it and repeat before
+accepting any assignments. Propose an assignment only if both comparisons
+identify the same unique program with a supporting link.
 
 A source that names a program without supplying a link can make the
 choice ambiguous. An inferred match can add comparison fields but cannot
