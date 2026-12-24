@@ -8,7 +8,7 @@ import time
 from collections import Counter, namedtuple
 from collections.abc import Mapping
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from functools import partial
 from pathlib import Path
 
@@ -20,9 +20,11 @@ from . import (
     fireworks,
     published_tables,
     rates,
+    terms,
 )
 from ._sources import (
     CollectionError,
+    _instant,
     capturing,
     digest,
     outside_code,
@@ -788,17 +790,6 @@ def _changes(staged):
     }
 
 
-def _instant(text):
-    # Python 3.10 does not read the Z that later versions accept.
-    moment = datetime.fromisoformat(re.sub(r"[Zz]\Z", "+00:00", text))
-    if moment.tzinfo is None:
-        raise ValueError("Give the time with a UTC offset")
-    try:
-        return moment.astimezone(timezone.utc)
-    except OverflowError:
-        raise ValueError("Give a time between the years 1 and 9999 in UTC") from None
-
-
 def run(
     accepted=None,
     *,
@@ -1344,6 +1335,48 @@ def _access_source(name):
     }
 
 
+def _terms_source(name, checks):
+    """List each hand-checked edition, even when its URL or dates change."""
+    latest = checks[-1]
+    verified = terms._verified(checks)
+    readings = [
+        {
+            "checked_at": check.checked_at,
+            "source_url": check.version.source_url,
+            "revision_date": check.version.revision_date,
+            "effective_date": check.version.effective_date,
+            "clauses": len(check.version.clauses),
+        }
+        for check in checks
+        if check.version is not None
+    ]
+    title = "acceptable use policy" if name == "coreweave_aup" else "terms of service"
+    return {
+        "source": name,
+        "title": f"{latest.provider} {title}",
+        "url": verified and verified.version.source_url,
+        "refreshed": "by_hand",
+        "reason": "A maintainer checks the clauses and their scope.",
+        "leaves_out": "Private contracts and unexamined uses.",
+        "manual_steps": [
+            "Check the provider's document and the products it covers.",
+            "Append a dated reading and review the clause changes.",
+        ],
+        "confirmed_at": verified and verified.checked_at,
+        "status": "failed" if latest.version is None else None,
+        "accepted_at": None,
+        "source_date": verified and verified.version.revision_date,
+        "runs": None,
+        "covers": {
+            "offerings": {},
+            "unsettled": 0,
+            "comparisons": [],
+            "terms": readings,
+        },
+        "waiting": [],
+    }
+
+
 def inventory(snapshot=None):
     """
     List every source: how often it is refreshed, what it covers, and what stays manual.
@@ -1353,7 +1386,8 @@ def inventory(snapshot=None):
     # Parameters
     - `snapshot`: the state of the sources that a run collects, from `run`,
       `load`, or `published`. The published tables that it lacks are listed as
-      this package ships them. The access rules always come from the package.
+      this package ships them. Access rules and provider terms always come
+      from the package.
       Any other source that it lacks has `None` for its dates and counts.
 
     # Returns
@@ -1379,13 +1413,18 @@ def inventory(snapshot=None):
       of each item that a maintainer has yet to decide on.
       For an access policy, `confirmed_at` gives the last manual check date.
       `covers["access_rules"]` gives the rule and model counts and references
-      for each check date. There is no run history for these sources.
+      for each check date. For provider terms, `covers["terms"]` lists dates,
+      URLs, and clause counts by check. Neither has a collector run history.
     """
     snapshot = {"data": {}, "health": {}} if snapshot is None else snapshot
     found = []
+    policies = terms._by_source(terms.PUBLISHED)
     for name in dict.fromkeys(
-        (*_SOURCES, *_ACCESS_SOURCES, *sorted(snapshot["health"]))
+        (*_SOURCES, *_ACCESS_SOURCES, *policies, *sorted(snapshot["health"]))
     ):
+        if name in policies:
+            found.append(_terms_source(name, policies[name]))
+            continue
         if name in _ACCESS_SOURCES:
             found.append(_access_source(name))
             continue
@@ -1481,6 +1520,9 @@ def _source_row(entry):
         if checks := counts.get("access_rules"):
             rules = _counted(sum(row["rules"] for row in checks), "access rule")
             covers.append(f"{rules} in {_counted(len(checks), 'snapshot')}")
+        if checks := counts.get("terms"):
+            clauses = _counted(sum(row["clauses"] for row in checks), "clause")
+            covers.append(f"{clauses} in {_counted(len(checks), 'snapshot')}")
     cells = (
         title,
         refreshed,
