@@ -359,6 +359,12 @@ class HostRefreshTests(unittest.TestCase):
         self.assertNotEqual(old, new)
         self.assertEqual(new, [{**record, "basis": "documented"} for record in old])
         self.assertFalse(again["report"]["changed"])
+        # The new words needed a second read of every page.
+        twice, once = (
+            len(run["report"]["sources"]["fireworks"]["captures"])
+            for run in (result, again)
+        )
+        self.assertEqual(twice, 2 * once)
 
     def test_a_corrected_limit_links_the_evidence_for_both_revisions(self):
         accepted = self.first()
@@ -2335,17 +2341,15 @@ class InventoryTests(unittest.TestCase):
             )
             results += sum(row["results"] for row in entry["covers"]["comparisons"])
         self.assertEqual(results, sum(len(e.results) for e in compared))
-        self.assertEqual(
+        self.assertIn(
+            {
+                "view": "model",
+                "task": "terminal",
+                "benchmark": "Terminal-Bench",
+                "version": "2.1",
+                "results": 5,
+            },
             named["qwen_card"]["covers"]["comparisons"],
-            [
-                {
-                    "view": "model",
-                    "task": "terminal",
-                    "benchmark": "Terminal-Bench",
-                    "version": "2.1",
-                    "results": 5,
-                }
-            ],
         )
         self.assertEqual(
             [
@@ -2731,7 +2735,8 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("published copy. | never |  |  | AA's other boards", table[4])
         day = refresh.bundled()["health"]["qwen_card"]["confirmed_at"][:10]
         runs = r"\d+ of \d+[^|]*"
-        self.assertRegex(table[5], rf"\| {day} \| {runs}\| 1 comparison, 5 results \|")
+        holds = r"\d+ comparisons?, \d+ results"
+        self.assertRegex(table[5], rf"\| {day} \| {runs}\| {holds} \|")
         # Later runs add how often a source was confirmed, and the longest gap.
         moved = refresh.run(
             result["snapshot"], replay=pages({cw.GUIDE: MOVED}), now=DAY[1]

@@ -24,8 +24,11 @@ FIRST, LATER = "a" * 40, "b" * 40
 
 CARD = TABLES["qwen_card"].url
 CARD_ROW, *_ = TABLES["qwen_card"].comparisons
+CARD_WORD, *_ = CARD_ROW.split()
 CARD_SCORES = ["41.5", "38.2", "40.0", "<strong>52.75</strong>", "33"]
 LAUNCH = TABLES["openai_launch"].url
+# The feed links to the page without a slash at the end.
+LAUNCH_LINK = LAUNCH.rstrip("/")
 LAUNCH_ROWS = list(TABLES["openai_launch"].comparisons)
 CAPTURE = TABLES["agent_board_capture"].url
 LABELS = TABLES["xstest_labels"].url
@@ -71,11 +74,10 @@ def launch(rows=None, *, text=None, feed=None):
             rows.append([label, *(f"{10 * n + m}.5{mark}" for m in range(4))])
     if feed is None:
         feed = "".join(
-            f"<item><link>https://openai.com/index/{name}</link>"
-            f"<pubDate>{date} 19:00:00 GMT</pubDate></item>"
-            for name, date in (
-                ("introducing-gpt-6-3-astra-in-europe", "Mon, 14 Dec 2026"),
-                ("introducing-gpt-6-3-astra", "Fri, 11 Dec 2026"),
+            f"<item><link>{link}</link><pubDate>{date} 19:00:00 GMT</pubDate></item>"
+            for link, date in (
+                (f"{LAUNCH_LINK}-in-europe", "Mon, 14 Dec 2026"),
+                (LAUNCH_LINK, "Fri, 11 Dec 2026"),
             )
         )
     page = "<h1>Launch</h1>" + html("openai_launch", rows) if text is None else text
@@ -388,18 +390,24 @@ class ReaderTests(CardTests):
     def test_a_score_that_is_struck_out_is_refused(self):
         style = 'style="color: gray; text-decoration: line-through"'
         whole = html("qwen_card", [["Another", *"12345"], [CARD_ROW, *CARD_SCORES]])
-        for old, new, message in (
-            ("41.5", "<del>41.5</del>", "Unexpected score of Qwen3.8"),
-            ("41.5", "<s>41.5</s>", "Unexpected score of Qwen3.8"),
-            ("41.5", "<strike>41.5</strike>", "Unexpected score of Qwen3.8"),
-            ("41.5", f"<b {style}>41.5</b>", "Unexpected score of Qwen3.8"),
-            ("41.5", '<b class="line-through">41.5</b>', "Unexpected score of Qwen3.8"),
-            ("<td>41.5", f"<td {style}>41.5", "Unexpected score of Qwen3.8"),
-            ("<tr><td>Agentic", f"<tr {style}><td>Agentic", "Expected one row of"),
+        # A row of another table with the same name does not replace the struck one.
+        same = html("qwen_card", [[CARD_ROW, *"98765"]])
+        name = f"<td>{CARD_WORD}"
+        for old, new in (
+            ("41.5", "<del>41.5</del>"),
+            ("41.5", "<s>41.5</s>"),
+            ("41.5", "<strike>41.5</strike>"),
+            ("41.5", f"<b {style.upper()}>41.5</b>"),
+            ("41.5", '<b class="line-through">41.5</b>'),
+            ("<td>41.5", f"<td {style}>41.5"),
+            (f"<tr>{name}", f"<tr {style}>{name}"),
+            (name, f"<td><s>{CARD_WORD}</s><s>"),
         ):
             with self.subTest(new=new):
                 self.assertEqual(whole.count(old), 1)
-                self.refused("qwen_card", card(text=whole.replace(old, new)), message)
+                struck = whole.replace(old, new)
+                self.refused("qwen_card", card(text=struck), "Unexpected score of")
+                self.refused("qwen_card", card(text=struck + same), "Expected one row")
         # A strike in another row says nothing about this one.
         other = whole.replace("<tr><td>Another", f"<tr {style}><td>Another")
         self.assertNotEqual(other, whole)
@@ -410,28 +418,28 @@ class ReaderTests(CardTests):
         headings = list(TABLES["qwen_card"].subjects)
         row = [CARD_ROW, *CARD_SCORES]
         whole = html("qwen_card", [row])
-        spanned = whole.replace("<td>Agentic", "<td rowspan='2'>Agentic")
+        spanned = whole.replace(f"<td>{CARD_WORD}", f"<td rowspan='2'>{CARD_WORD}")
         merged = whole.replace("<td>41.5</td><td>", '<td colspan="2">')
         # The same benchmark in another setting, with one score per model.
         other = html("qwen_card", [[CARD_ROW, *"98765"]])
         cut = html("qwen_card", [row[:-1]])
-        columns = "Unexpected columns for Agentic"
+        columns = f"Unexpected columns for {CARD_WORD}"
         for text, message in (
             (
                 html("qwen_card", [["Another row", *CARD_SCORES]]),
-                "Expected one row of Agentic",
+                f"Expected one row of {CARD_WORD}",
             ),
             (spanned, "Unexpected score of Qwen3.8"),
             (merged, "Unexpected score of Qwen3.6"),
-            (merged + other, "Expected one row of Agentic"),
+            (merged + other, f"Expected one row of {CARD_WORD}"),
             (cut, "Unexpected score of Qwen3.8"),
             (html("qwen_card", [row], [*headings[:4], "Opus 5"]), columns),
             (html("qwen_card", [[*row, "1"]], [*headings, "New"]), columns),
             (html("qwen_card", [row], [*headings[:4], headings[0]]), columns),
             (html("qwen_card", [[*row, "1"]], [*headings, headings[0]]), columns),
-            (html("qwen_card", [row, row]), "Expected one row of Agentic"),
-            (whole * 2, "Expected one row of Agentic"),
-            ("The table has moved.", "Expected one row of Agentic"),
+            (html("qwen_card", [row, row]), f"Expected one row of {CARD_WORD}"),
+            (whole * 2, f"Expected one row of {CARD_WORD}"),
+            ("The table has moved.", f"Expected one row of {CARD_WORD}"),
         ):
             with self.subTest(text=text[-120:]):
                 self.refused("qwen_card", card(text=text), message)
@@ -461,7 +469,7 @@ class ReaderTests(CardTests):
             with self.subTest(text=text):
                 pages = {about: text, page: card()[page]}
                 self.refused("qwen_card", pages, "model card|latest commit|the date")
-        item = "<item><link>https://openai.com/index/introducing-gpt-6-3-astra</link>"
+        item = f"<item><link>{LAUNCH_LINK}</link>"
         day = "Fri, 11 Dec 2026 19:00:00 GMT"
         dates = ("soon", day.replace("2026", str(9 * 10**20)))
         feeds = [f"{item}<pubDate>{date}</pubDate></item>" for date in (*dates, day)]
@@ -578,7 +586,7 @@ class RefreshTests(CardTests):
         )
 
     def test_a_second_read_has_to_give_the_same_date(self):
-        entry = "<item><link>https://openai.com/index/introducing-gpt-6-3-astra</link>"
+        entry = f"<item><link>{LAUNCH_LINK}</link>"
         feed = f"{entry}<pubDate>Mon, 14 Dec 2026 19:00:00 GMT</pubDate></item>"
         result = self.read("openai_launch", launch(feed=feed), launch())
         outcome = result["report"]["sources"]["openai_launch"]
@@ -706,9 +714,9 @@ class RefreshTests(CardTests):
         old = accepted["data"]["qwen_card"]
         renamed = card(text=html("qwen_card", [["Coding", *CARD_SCORES]]))
         address = f"{CARD}-new/blob/{FIRST}/README.md"
+        model = CARD.rpartition("/")[2]
         moved = {
-            url.replace("Qwen3.8-27B", "Qwen3.8-27B-new"): text
-            for url, text in card().items()
+            url.replace(model, f"{model}-new"): text for url, text in card().items()
         }
         for name, changes, pages, fields in (
             ("row", {"comparisons": {"Coding": described}}, renamed, {}),
@@ -734,6 +742,7 @@ class RefreshTests(CardTests):
                         **fields,
                     },
                 )
+                self.assertEqual(new["sources"]["card"], edition["source_url"])
                 # Each score was read under the earlier name, and its evidence says so.
                 self.assertEqual(new["records"], old["records"])
 

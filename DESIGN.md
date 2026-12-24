@@ -651,9 +651,10 @@ Both hashes detect damage and stale copies. Neither is a signature.
 6. Accept the staged changes. A row that only the second read shows waits
    for the next run.
 
-If this package now describes accepted data differently, for example with
-another basis or settings, the run stores the new description after a second
-read. It ends as `updated` and lists no row.
+If this package now describes a comparison differently, or gives a record
+another basis or formula, the run stores the new words after a second read. It
+ends as `updated` and lists no row. The new address of a source counts only for
+a [published table](#published-tables).
 
 For an offer, step 2 shares with the collector only the splitting of a page
 into lines and the leaving out of code samples. It splits each quoted row into
@@ -990,8 +991,8 @@ the result:
    `approved`. Ship the reading only if every table is `current` or `updated`.
 3. Store the run with `refresh.save`, and replace
    `src/who_serves_what/published_tables.json` with its `snapshot.json`.
-4. Correct each changed number, date, or link to a commit that the README, this
-   document, or a test repeats.
+4. Correct each changed number, date, or address that the README, this document,
+   or a test repeats.
 
 To add a benchmark, describe its row, which needs a score for every described
 model, and extend the tests that list the bundled comparisons. For a new table,

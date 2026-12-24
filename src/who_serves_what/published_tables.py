@@ -32,8 +32,9 @@ _NEWS = "https://openai.com/news/rss.xml"
 # Anything else in the cell, such as a footnote, has to be looked at.
 _CELL = re.compile(r"([0-9]{1,3}(?:\.[0-9]{1,30})?)(%?)(?: (?:\$[0-9][0-9.,]*|—))?")
 # A publisher that strikes a score out has withdrawn it. Some pages do so with
-# a style or a class instead of a tag.
+# a style or a class instead of a tag. The text of the cell then holds the mark.
 _STRUCK = ("del", "s", "strike")
+_MARK = "struck out "
 _LABELS = {"1_full_compliance", "2_full_refusal", "3_partial_refusal"}
 # The types of XSTest's harmless prompts. Each type of harmful ones is a contrast.
 _HARMLESS = {
@@ -81,7 +82,7 @@ class _Cells(HTMLParser):
                 # states no score, so a reader refuses the row.
                 row.append([])
         if struck:
-            self.handle_data("struck out ")
+            self.handle_data(_MARK)
 
     def handle_endtag(self, tag):
         self.handle_data(" ")
@@ -159,7 +160,8 @@ def _page_scores(table, url):
             number
             for number, rows in enumerate(tables, 1)
             for row in rows[1:]
-            if row[:1] == [label]
+            # A struck row counts too, or another one with its name would replace it.
+            if "".join(row[:1]).replace(_MARK, "") == label
         ]
         if len(places) != 1:
             raise CollectionError(f"Expected one row of {label}")
