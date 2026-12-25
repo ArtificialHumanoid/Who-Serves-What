@@ -32,6 +32,17 @@ def utc_now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _instant(text):
+    # Python 3.10 does not read the Z that later versions accept.
+    moment = datetime.fromisoformat(re.sub(r"[Zz]\Z", "+00:00", text))
+    if moment.tzinfo is None:
+        raise ValueError("Give the time with a UTC offset")
+    try:
+        return moment.astimezone(timezone.utc)
+    except OverflowError:
+        raise ValueError("Give a time between the years 1 and 9999 in UTC") from None
+
+
 def digest(text):
     """Hash the UTF-8 bytes of a response body."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()

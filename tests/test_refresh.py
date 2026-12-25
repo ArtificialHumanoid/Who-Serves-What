@@ -32,6 +32,7 @@ from who_serves_what import (
     rankings,
     rates,
     refresh,
+    terms,
 )
 
 DAY = [f"2026-12-2{n}T06:00:00+00:00" for n in range(6)]
@@ -2292,6 +2293,9 @@ class InventoryTests(unittest.TestCase):
                 "xstest_labels": "on_demand",
                 "openai_daybreak_codex": "by_hand",
                 "openai_daybreak_api": "by_hand",
+                "fireworks_terms": "by_hand",
+                "coreweave_terms": "by_hand",
+                "coreweave_aup": "by_hand",
             },
         )
         for name, entry in named.items():
@@ -2336,7 +2340,9 @@ class InventoryTests(unittest.TestCase):
     def test_access_sources_count_each_rule_once_on_its_check_date(self):
         named = self.entries()
         manual = {
-            row["url"]: row for row in named.values() if row["refreshed"] == "by_hand"
+            row["url"]: row
+            for row in named.values()
+            if "access_rules" in (row["covers"] or {})
         }
         self.assertEqual(set(manual), {rule.source_url for rule in access.PUBLISHED})
         for url, entry in manual.items():
@@ -2358,6 +2364,37 @@ class InventoryTests(unittest.TestCase):
                 )
             checks.clear()
         self.assertEqual(self.entries(), self.entries(refresh.bundled()))
+
+    def test_provider_terms_count_each_checked_version_under_its_source(self):
+        named = self.entries()
+        for check in terms.PUBLISHED:
+            entry = named[check.source]
+            self.assertNotIn(check.source, refresh._SOURCES)
+            self.assertEqual(entry["refreshed"], "by_hand")
+            reading = {
+                "checked_at": check.checked_at,
+                "source_url": check.version.source_url,
+                "revision_date": check.version.revision_date,
+                "effective_date": check.version.effective_date,
+                "clauses": len(check.version.clauses),
+            }
+            self.assertIn(reading, entry["covers"]["terms"])
+            self.assertIn("clause", refresh._source_row(entry))
+
+    def test_failed_terms_check_cannot_replace_the_last_confirmed_reading(self):
+        original = self.entries()["fireworks_terms"]
+        confirmed = datetime.fromisoformat(original["confirmed_at"])
+        history = terms.refresh(
+            terms.PUBLISHED,
+            source="fireworks_terms",
+            checked_at=(confirmed + timedelta(days=1)).isoformat(),
+            read=lambda: None,
+        )
+        with patch.object(terms, "PUBLISHED", history):
+            stale = self.entries()["fireworks_terms"]
+        self.assertEqual(stale["status"], "failed")
+        for field in ("confirmed_at", "source_date", "url", "covers"):
+            self.assertEqual(stale[field], original[field])
 
     def test_the_shipped_tables_are_listed_with_their_dates_and_counts(self):
         named = self.entries()

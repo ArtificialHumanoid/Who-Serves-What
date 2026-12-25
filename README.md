@@ -7,7 +7,8 @@ and Fireworks for supported bases, LoRA rank limits, and upload requirements.
 You can also [compare compatible hosts](#compare-hosts-for-a-workload)
 by cost, time to first token, and output speed for your workload.
 For hosted models, [check access requirements](#check-model-access)
-by provider, product, model version, and tier.
+by provider, product, model version, and tier. You can also
+[look up provider terms](#check-provider-terms) for the intended use.
 It offers a Python alternative to
 [Benchmark Heaven’s provider explorer](https://benchmarkheaven.com/provider-explorer)
 for choosing a host by adapter compatibility, which the explorer does not cover.
@@ -838,6 +839,111 @@ South generates more output tokens per second (100). Both timings stay
   still count. See [how the comparison works](DESIGN.md#provider-comparisons)
   for the exact bill, precision rules, and exclusions.
 
+## Check provider terms
+
+Can a host serve an adapter, and what do its terms say about benchmarking
+the service? This offline example uses a fictional offer and a dated reading
+of [Fireworks’ terms, § 2.2(i)](https://cdn.sanity.io/files/pv37i0yn/production/60909f1a2f0cae74deb6ba7fc0f6eda8ab3bac4b.pdf#page=3).
+It needs no credentials and makes no requests.
+
+```python
+import json
+
+from who_serves_what import providers, terms
+
+offer = {
+    "host": "Fireworks", "base_id": "Lab/Alpha-1", "deployment": "serverless",
+    "adapter_support": "external", "min_rank": 4, "max_rank": 32,
+    "targets": {"Attention": "supported"},
+}
+board = providers.compare(
+    "Lab/Alpha-1", deployment="serverless", adapter_version="Lab/Summary@v2",
+    rank=16, targets="Attention", workload=providers.Workload(900, 100, "warm"),
+    reports={"Fireworks": {"offerings": [offer], "review": []}},
+)
+(host,) = board["eligible"]
+report = terms.compare(
+    host["host"], product="Inference API", deployment=host["deployment"],
+    use="benchmarking", as_of="2026-12-24T19:47:30Z",
+)
+(rule,) = report["results"]
+assert rule["status"] == "restricted"
+print(rule["action"], rule["conditions"], rule["exceptions"])
+print(rule["source_url"], rule["section"], rule["checked_at"])
+assert terms.replay(json.loads(json.dumps(report))) == report
+```
+
+Use `benchmarking` for measuring the service itself. For Fireworks,
+`model_evaluation` puts a live test of the model in `review` because the
+scope of the test matters. With `published_scores`, § 2.2(i) is silent on
+reading an independent score offline. Check the publisher’s terms as well.
+
+Both providers have readings for `account_information`, `identity`,
+`automated_access`, `benchmarking`, and [`data_handling`](#data-handling).
+Use the host names from the collectors.
+
+| Provider | Product | Deployment | Scope |
+| --- | --- | --- | --- |
+| Fireworks | `Inference API` | `serverless` or `dedicated` | Includes the general grant under `service_access` |
+| CoreWeave | `Cloud Platform` | `dedicated` | Includes `resale` through an authorized partner |
+| CoreWeave | `Inference API` | `serverless` | Check which agreement governs the account. Candidate clauses stay in `review` |
+
+For a route through another provider, pass its name as `intermediary`.
+Both parties appear in `review` until you establish whose terms apply.
+Pass their names in `governing`, for example `governing=["Gateway"]` if
+only that intermediary’s terms apply. Missing terms still require review.
+
+`results` distinguishes express permission (`permitted`), a prohibition
+or requirement (`restricted`), and an examined provision that leaves the
+question open (`silent`). Silence grants no permission. When `review`
+contains rows, inspect their reasons and sources before relying on the
+comparison. These readings cover selected clauses. Check your agreement
+and any additional terms for your use.
+
+### Check for changes
+
+`as_of` selects what was known by that instant. It defaults to the latest
+check in the supplied history. The provider’s `revision_date` and
+`effective_date` are separate from `checked_at`. A date is `None` when
+the document gives no fixed date for it.
+
+Suppose a provider announces a change on July 1 that takes effect on
+August 1. A July 15 comparison still shows the earlier rule and saves
+both readings in `checks`. If only the new edition covers the requested
+use, the clause appears in `review` with reason `not_yet_effective`.
+The switch happens on August 1 at midnight UTC.
+
+For example, simulate a later check that could not verify the document.
+
+```python
+baseline = [c for c in terms.PUBLISHED if c.checked_at <= rule["checked_at"]]
+history = terms.refresh(
+    baseline, source=rule["source"],
+    checked_at="2026-12-25T10:00:00Z", read=lambda: None,
+)
+delta = terms.changes(history, source=rule["source"], since=rule["checked_at"])
+assert delta["stale"] and not delta["removed"]
+latest = terms.compare(
+    "Fireworks", product="Inference API", deployment="serverless",
+    use="benchmarking", history=history,
+)
+assert latest["review"][0]["stale"]
+```
+
+For a successful check, supply a function that returns a complete
+reviewed `terms.Version`. Each clause applies to all the document’s scopes
+by default. For a serverless-only clause, pass `scopes=(serverless,)` to
+`terms.Clause`, using the corresponding `terms.Scope` from the document.
+If a reviewer confirms that the last tracked clause has disappeared,
+pass `clauses=(), withdrawn=True` to `terms.Version`. An unconfirmed empty
+reading counts as a failed check.
+
+Keep the returned history for subsequent checks. `terms.changes` reports
+additions, edits, removals, and scope changes when observed, even for
+changes that take effect later. [The design](DESIGN.md#provider-terms)
+explains how to update a document. The daily host collectors leave these
+readings alone.
+
 ## Refresh the data
 
 `refresh.run` collects CoreWeave and Fireworks, compares the result with the
@@ -1045,7 +1151,7 @@ for source in refresh.inventory(refresh.published()):
 ```
 
 - `refreshed` is `daily` or `on_demand` for collectors and `by_hand` for
-  the two OpenAI access policy pages.
+  OpenAI access policies and the provider terms.
   `reason` says why a source is not daily. A source that your version of the
   package does not know is `unknown` and has no counts.
 - `runs` counts up to 30 recorded runs and says how many confirmed the source,
@@ -1056,6 +1162,8 @@ for source in refresh.inventory(refresh.published()):
   from its publisher. For a manual policy source, `confirmed_at` gives
   the latest check date in the package. `covers["access_rules"]` lists
   the rule count, model count, and supporting references for each date.
+  `covers["terms"]` gives the document URL, dates, and clause count
+  for each reading of provider terms.
 
 The summary of each run ends with the same list as a table.
 [DESIGN.md](DESIGN.md#tracking-by-source) shows it and compares it with
@@ -1175,7 +1283,8 @@ Whether a host may receive your raw data is a separate question. A host
 that requires training on its platform receives the training examples.
 Even with an imported adapter, the host receives the inputs you send for
 inference. The collectors make no assessment of the host’s data handling
-terms or your permission to send those inputs.
+terms or your permission to send those inputs. [Check provider terms](#check-provider-terms)
+with `use="data_handling"` to see the recorded limits and exceptions.
 
 ## Run the tests
 

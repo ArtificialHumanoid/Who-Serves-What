@@ -22,6 +22,7 @@
   - [Collection and attribution](#collection-and-attribution)
     - [Checking the agent scores](#checking-the-agent-scores)
 - [Host sources](#host-sources)
+- [Provider terms](#provider-terms)
 - [Automated refreshes](#automated-refreshes)
   - [Records and evidence](#records-and-evidence)
   - [Accepting a change](#accepting-a-change)
@@ -1044,6 +1045,86 @@ whether a host accepts an uploaded adapter.
 | [Fireworks serverless](src/who_serves_what/fireworks.py) | The [serverless guide][fs] and [compatibility table][ft] cover supported bases, ranks, and target weights. | The optional [List Models API][fa] checks `supportsServerlessLora` for a base. It cannot establish every upload constraint. |
 | Fireworks dedicated | The [deployment guide][fd] and [import rules][fi] cover uploaded adapters. The collector infers candidate bases from the [training table][fm]. | The optional [List Models API][fa] checks `supportsLora`. Confirmation from Fireworks or a successful import and deployment would establish support for the exact base and adapter. |
 
+## Provider terms
+
+[`terms.compare`](src/who_serves_what/terms.py) answers the question in
+[issue #4](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/4)
+for a particular use, provider, product, and deployment. A supported
+adapter and an account with [model access](#model-access) can still
+encounter a contractual restriction. The [offline example](README.md#check-provider-terms)
+checks adapter compatibility and provider terms independently.
+
+We checked three public documents on December 24, 2026.
+
+- [Fireworks’ July 10 terms][fw-july] distinguish keeping account details
+  accurate and current (§ 1.2(d)) from misrepresenting or concealing
+  identity (§ 2.2(p)). Neither names email aliases or VPNs as a class.
+  Section 2.2(b) limits automated traffic by volume and describes a narrow
+  indexing exception. Section 2.2(i) covers benchmarking the service
+  itself. Section 3.6 distinguishes ordinary inference from features
+  requiring further processing or storage.
+- [CoreWeave’s platform terms][cw-terms] list June 30, 2022, as the
+  revision date. The billing rule concerns payment information. The license in
+  *Use of Customer Data* describes what CoreWeave may do to deliver the
+  service. The *Service Level Objectives* section identifies the partner
+  or reseller as the customer for authorized resale. A downstream user
+  needs to check the agreement with that intermediary.
+- CoreWeave incorporates its [acceptable use policy][cw-aup], dated
+  September 17, 2021. *Network Abuse* covers identity concealment,
+  disruptive crawling, and scraping. The alias exception under *Security
+  Violations* concerns falsifying the origin of a transmission.
+
+CoreWeave’s [serverless guide][cw-serverless] points to Forge and uses
+a W&B API address. Verify the account’s agreement, including any
+[W&B terms][wandb-terms], before applying the platform documents.
+CoreWeave also points to [separate terms for trials and evaluation
+access][cw-arena]. A model name or endpoint address alone cannot
+establish the parties to a contract.
+
+For mediated requests the caller supplies any confirmed `governing`
+parties. An unresolved route, missing evidence, a stale reading, or an
+ambiguous interpretation keeps the comparison in `review`. Different
+statuses for the same use also require review. The caller can inspect
+each party’s evidence, including the conditions and exceptions, without
+the software choosing which agreement takes precedence.
+
+Each `Check` records an attempt against one stable source name. Keep the
+provider fixed even when the URL changes. A successful `Version` contains
+all reviewed scopes and clauses for that document. A clause inherits the
+document’s scopes unless it names a nonempty subset of them. Reuse the
+same `Scope` values, including any uncertainty notes. Filter clauses by
+product, deployment, and use before checking for conflicts. A restriction
+on serverless inference can coexist with a grant for dedicated inference.
+
+Preserve a clause’s `key` across edits. A reference to the same section
+can answer several questions, each with its own key. `terms.changes`
+compares readings by key at check time. Narrowing a clause’s scope counts
+as an edit. Reordering clauses or their scopes leaves the reading unchanged.
+`scope_change` reports changes to the document’s scopes separately.
+`since` chooses the last reading available at that instant. Omitting it
+compares the latest attempt to the preceding verified reading.
+
+The reader supplied to `terms.refresh` interprets the source. Return
+`None` or raise `CollectionError` or `OSError` if verification fails.
+A failed check retains the earlier evidence and sets `stale` until a
+successful check. Only a reviewer’s explicit `withdrawn=True` confirms
+an empty clause list. This records the removals and leaves a lookup
+without other evidence in `review`. Append complete verified readings
+to `terms.PUBLISHED` when updating the package.
+
+`terms.compare` considers only checks through `as_of`. For each document,
+it uses the most recently checked reading whose effective date has arrived
+or whose publisher gives no fixed effective date. The comparison uses the
+UTC calendar day because the recorded dates have no time zone. Selecting
+the edition before filtering prevents an older reading from restoring a
+removed clause. If the latest reading takes effect later, the report also
+keeps that announcement. A match found only there requires review with
+reason `not_yet_effective`. A failed recheck also sets `stale` on that row.
+
+Save the JSON report to replay the comparison from its filters and checks.
+The report records the cutoff even when it came from the latest check of
+a different source that the comparison omitted.
+
 ## Automated refreshes
 
 [`refresh.run`](src/who_serves_what/refresh.py) begins
@@ -1312,7 +1393,7 @@ reading for the last four.
 | [Benchmark Heaven’s capture of AA’s coding agent board][capture] | On demand | 4 comparisons with 16 results | 74 of the 78 agent setups in the capture |
 | [Human labels of XSTest answers][labels] | On demand | 2 comparisons with 8 results | The file with GPT-4’s answers, and in the other four files refusals of harmless prompts, answers to harmful ones, and partial refusals |
 
-The inventory also lists two sources checked `by_hand`. The [Codex
+The inventory also lists five sources checked `by_hand`. The [Codex
 access table][daybreak-table] and [Responses API guide][daybreak-api]
 each account for 9 rules covering 3 models on December 16, 2026, and
 99 rules covering 11 models on December 22. Each rule counts once,
@@ -1321,6 +1402,10 @@ supporting references by date. The summary totals the dated snapshots.
 `confirmed_at` gives the latest manual check date in
 [`access.PUBLISHED`](#model-access). These entries have no collector,
 run history, or claim about an account’s actual access.
+
+For the three [provider terms](#provider-terms) documents, `covers["terms"]`
+lists each reading’s URL, clause count, check time, and provider dates.
+`source_date` is the latest reading’s stated revision date.
 
 **Frequency.** `refreshed` is the intended frequency. Unless a caller names
 sources, `refresh.run` collects those called `daily`. The workflow names none,
@@ -1676,10 +1761,10 @@ offer.
 
 | | Benchmark Heaven | Every Eval Ever | Who-Serves-What |
 | --- | --- | --- | --- |
-| What is listed | 320 registry entries, one for each measure that a publisher reports for a version of a benchmark, so a score and its cost have separate entries. The prices from OpenRouter and the 16 provider catalogs, the usage statistics from OpenRouter and Chutes, OpenRouter’s table of data policies, DesignArena’s boards, and Epoch’s capability scores have collectors and no entry | 53 collectors. A test fails if one is missing | Nine sources, including four published tables and two access policy pages. Tests check for missing collectors and unlisted primary sources of access rules |
+| What is listed | 320 registry entries, one for each measure that a publisher reports for a version of a benchmark, so a score and its cost have separate entries. The prices from OpenRouter and the 16 provider catalogs, the usage statistics from OpenRouter and Chutes, OpenRouter’s table of data policies, DesignArena’s boards, and Epoch’s capability scores have collectors and no entry | 53 collectors. A test fails if one is missing | Twelve sources, including four published tables, two access policy pages, and three documents on provider terms. Tests check for missing collectors and unlisted policy sources |
 | Intended frequency | One run for all sources is scheduled each day. The committed outcomes show a second full run on each day from December 17 to 21. The collection plan marks 113 entries as daily and 68 as manual snapshots, and the report on health repeats this. Each entry says whether its publisher states a schedule, which most do not, and recommends in words when to check | Each collector is declared daily or weekly, and the scheduler reads the declaration. Of the 28 scheduled ones, 22 are daily and 6 weekly. A source can be skipped while its version is unchanged | The daily run reads the sources declared daily. Others are checked on demand or by hand |
-| Actual frequency | For a benchmark source, the last good run, the start and length of a series of failures, and the number of runs. For a provider catalog, the last good day and the start of a series of failures. A source that has failed for three days or more is reported with the days since its last good data. The time between refreshes is not calculated | A report of every run with its date and outcome, and the date and status of the last run. The time between refreshes is not calculated | The time and outcome of the latest 30 runs and the longest time without a confirmation for each collector. For access policies, the dates of manual checks |
-| Coverage | A row for each entry in every run, with the way it is collected, the outcome, the reason, and the number and dates of its observations. An entry that no run checked appears as such | The number of records produced, unchanged, and uploaded for each run, with the model and path of each unchanged or uploaded record. When a collector drops or excludes rows, also their number, that of all source rows, and examples of the reasons for the drops | Counts of offers by deployment type, results by comparison, and access rules and models by check date, with a sentence on what is left out |
+| Actual frequency | For a benchmark source, the last good run, the start and length of a series of failures, and the number of runs. For a provider catalog, the last good day and the start of a series of failures. A source that has failed for three days or more is reported with the days since its last good data. The time between refreshes is not calculated | A report of every run with its date and outcome, and the date and status of the last run. The time between refreshes is not calculated | The time and outcome of the latest 30 runs and the longest time without a confirmation for each collector. For access policies and provider terms, the dates of manual checks |
+| Coverage | A row for each entry in every run, with the way it is collected, the outcome, the reason, and the number and dates of its observations. An entry that no run checked appears as such | The number of records produced, unchanged, and uploaded for each run, with the model and path of each unchanged or uploaded record. When a collector drops or excludes rows, also their number, that of all source rows, and examples of the reasons for the drops | Counts of offers by deployment type, results by comparison, and access rules, models, and clauses by check date, with a sentence on what is left out |
 | Manual steps | 138 entries have a collector that can bring new scores. On each day from December 17 to 23, 88 to 90 of them kept their earlier scores after a failure. For 105 others, vendor reports and OpenRouter’s boards, the run compares the source with the accepted copy, and a change waits for a review. 60 are collected or reviewed by hand, 8 are readable only in a browser, and 9 are frozen or special cases. Every entry has instructions for collecting it. From AWS Bedrock, Azure, and Google Vertex AI, the run takes only the prices of models that somebody entered, so a new model is added by hand. So are details such as a provider’s country | 25 collectors are switched off, each with a reason, such as a frozen source or a file that somebody has to supply | A list of steps for each source, and a reason for each source that is not daily |
 | Where to read it | The registry and the outcomes of each published run for the benchmark sources are in the repository, with the scripts that compute the reports on health and coverage from them. For a provider catalog, the repository holds the accepted copy with its date, and no record of failures. The job’s own reports stay on its server | The schedule and the reasons are in the code. The state of each collector and the reports of its runs are in the private dataset. Workflow runs and the messages of the dataset’s commits are public | `refresh.inventory` with the published snapshot, and the summary of each run |
 
@@ -1694,8 +1779,8 @@ Eval Ever’s reports are private, but its public workflow runs show how each
 collector ended.
 
 This project’s inventory is short. It holds two daily sources, AA’s board, whose
-record stays out of the published snapshot, four published tables, and two
-access policy pages. A [weekly
+record stays out of the published snapshot, four published tables, two
+access policy pages, and three documents on provider terms. A [weekly
 check](#newer-benchmark-versions-and-models) of Every Eval Ever’s records looks
 for newer versions of their benchmarks.
 
@@ -1862,6 +1947,11 @@ equivalent experiments.
 [fi]: https://docs.fireworks.ai/models/uploading-custom-models
 [fm]: https://docs.fireworks.ai/fine-tuning/models
 [fw-terms]: https://fireworks.ai/terms-of-service
+[fw-july]: https://cdn.sanity.io/files/pv37i0yn/production/60909f1a2f0cae74deb6ba7fc0f6eda8ab3bac4b.pdf
+[cw-terms]: https://docs.coreweave.com/policies/terms-of-service
+[cw-serverless]: https://docs.coreweave.com/products/inference/serverless
+[cw-arena]: https://docs.coreweave.com/policies/coreweave-arena-tos
+[wandb-terms]: https://wandb.ai/site/terms/
 [cw-aup]: https://docs.coreweave.com/policies/terms-of-service/acceptable-use-policy
 [hf-model]: https://huggingface.co/api/models/Qwen/Qwen3.8-27B
 [openai-feed]: https://openai.com/news/rss.xml
