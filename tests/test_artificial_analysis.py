@@ -38,7 +38,7 @@ def row(uid, agent, release, setup, index, scores, components=COMPONENTS, **chan
         "provider": "example",
         "is_router": False,
         "publicly_available": True,
-        "evaluations_completed": len(scores),
+        "evaluations_completed": sum(score is not None for score in scores),
         "index_components": len(components),
         "coding_agent_index": index,
         "evaluations": [
@@ -63,7 +63,7 @@ def board(rows, *, version="2.1", page=1, total=1, **changes):
         "coding_agent_index_version": version,
         "pagination": {
             "page": page,
-            "page_size": 200,
+            "page_size": 1 if total > 1 else 200,
             "total_pages": total,
             "has_more": page < total,
         },
@@ -218,6 +218,66 @@ class ArtificialAnalysisTests(unittest.TestCase):
                 self.pages[1] = second
                 self.collect()
 
+    def test_an_incomplete_response_cannot_pass_as_a_smaller_board(self):
+        first = board([FORGE], total=2)
+        second = board([ANVIL], page=2, total=2)
+        same_id = (PATCHES, (PATCHES[0], TERMINAL[1]), QUESTIONS)
+        same_family = (PATCHES, ("frontiercode-v1", "FrontierCode-AA 1.0"), QUESTIONS)
+        for pages in [
+            [board([FORGE], total=3), second],
+            [first, {**second, "pagination": {**second["pagination"], "page_size": 2}}],
+            [{**first, "pagination": {**first["pagination"], "page_size": 2}}, second],
+            [first, board([ANVIL, {**ANVIL, "id": "more"}], page=2, total=2)],
+            [board([{**FORGE, "index_components": 4}])],
+            [board([{**FORGE, "index_components": 0}])],
+            [board([{**FORGE, "evaluations_completed": 2}])],
+            [board([{**FORGE, "evaluations_completed": "3"}])],
+            [board([{**FORGE, "evaluations": FORGE["evaluations"][:2]}])],
+            [board([row("a1", "Forge", "Alpha", "", 55, (50, 60), COMPONENTS[:2])])],
+            [board([row("a1", "Forge", "Alpha", "", 55, (50, 60, 55), same_id)])],
+            [board([row("a1", "Forge", "Alpha", "", 55, (50, 60, 55), same_family)])],
+            [board([row("a1", "Forge", "Alpha", "", None, (None, None, None))])],
+            [
+                json.dumps(board([FORGE])).replace(
+                    '"score": 45', '"score": 42, "score": 45'
+                )
+            ],
+        ]:
+            with self.subTest(pages=pages), self.assertRaises(CollectionError):
+                self.pages = pages
+                self.collect()
+
+    def test_every_row_of_an_index_must_name_the_same_components(self):
+        extra = ("design-v1", "DesignCheck 1.0")
+        for components in [
+            (PATCHES, (TERMINAL[0], "Terminal-Bench 4.2"), QUESTIONS),
+            (PATCHES, ("other-grader", TERMINAL[1]), QUESTIONS),
+            ((TERMINAL[0], PATCHES[1]), (PATCHES[0], TERMINAL[1]), QUESTIONS),
+            (*COMPONENTS, extra),
+        ]:
+            # Even a pending score on the last page belongs to this index.
+            scores = (60, None, 60, 60)[: len(components)]
+            pending = row("c3", "Lathe", "Gamma 3", "", None, scores, components)
+            self.pages = [board([FORGE], total=2), board([pending], page=2, total=2)]
+            with (
+                self.subTest(components=components),
+                self.assertRaises(CollectionError),
+            ):
+                self.collect()
+
+    def test_unidentified_rows_cannot_hide_a_board_without_usable_measurements(self):
+        pending = row("c3", "Lathe", "Gamma 3", "", None, (None, None, None))
+        unnamed = {**FORGE, "model": None, "model_label": None}
+        scaled = row("d4", "Plane", "Delta 4", "", 0.57, (0.45, 0.60, 0.66))
+        for rows in [
+            [{**pending, "model": None, "model_label": None}],
+            [unnamed, pending],
+            [unnamed, scaled],
+        ]:
+            with self.subTest(rows=rows), self.assertRaises(CollectionError):
+                self.pages = [board(rows)]
+                self.collect()
+
     def test_a_changed_format_never_returns_a_partial_board(self):
         def changed(**changes):
             return board([FORGE, {**ANVIL, **changes}])
@@ -276,17 +336,13 @@ class ArtificialAnalysisTests(unittest.TestCase):
         )
         self.assertEqual(terminal["results"][1]["score"], "61.5")
 
-    def test_unsettled_rows_and_benchmarks_go_to_review(self):
-        extra = ("design-v1", "DesignCheck 1.0")
+    def test_unsettled_rows_go_to_review(self):
         scaled = row("d4", "Plane", "Delta 4", "Low", 0.57, (45, 60, 66))
         partial = row("e5", "Rasp", "Epsilon 5", "", 60, (60, None, 60))
-        wider = row(
-            "f6", "Chisel", "Zeta 6", "", 50, (40, 50, 60, 50), (*COMPONENTS, extra)
-        )
         router = {**row("g7", "Switch", "Unused", "", 57, (45, 60, 66)), "model": None}
         unlabelled = {**router, "id": "h8", "model_label": None}
         twin = {**FORGE, "id": "i9"}
-        self.pages = [board([FORGE, scaled, partial, wider, router, unlabelled, twin])]
+        self.pages = [board([FORGE, scaled, partial, router, unlabelled, twin])]
         report = self.collect()
         self.assertEqual(
             report["review"],
@@ -313,11 +369,6 @@ class ArtificialAnalysisTests(unittest.TestCase):
                 },
                 {"reason": "unidentified_model", "row": "h8"},
                 {
-                    "reason": "unassigned_benchmark",
-                    "benchmark": "DesignCheck 1.0",
-                    "slug": "design-v1",
-                },
-                {
                     "reason": "ambiguous_labels",
                     "model_version": "Alpha 1",
                     "agent": "Forge (Max)",
@@ -327,13 +378,31 @@ class ArtificialAnalysisTests(unittest.TestCase):
         )
         index = report["comparisons"][0]
         ids = [r["id"] for r in index["results"]]
-        self.assertEqual(ids, ["a1", "d4", "e5", "f6", "g7", "i9"])
-        routed = index["results"][4]
+        self.assertEqual(ids, ["a1", "d4", "e5", "g7", "i9"])
+        routed = index["results"][3]
         self.assertEqual(
             (routed["model_version"], routed["agent"]), ("Unused", "Switch")
         )
-        # The unassigned benchmark still counts toward the published index.
-        self.assertEqual(len(index["results"][3]["inputs"]), 4)
+
+    def test_an_unassigned_benchmark_counts_toward_the_index_and_goes_to_review(self):
+        extra = ("design-v1", "DesignCheck 1.0")
+        wider = row(
+            "f6", "Chisel", "Zeta 6", "", 50, (40, 50, 60, 50), (*COMPONENTS, extra)
+        )
+        self.pages = [board([wider])]
+        report = self.collect()
+        (item,) = report["review"]
+        self.assertEqual(
+            item,
+            {
+                "reason": "unassigned_benchmark",
+                "benchmark": "DesignCheck 1.0",
+                "slug": "design-v1",
+            },
+        )
+        index = report["comparisons"][0]
+        self.assertEqual(len(index["results"][0]["inputs"]), 4)
+        self.assertIn("DesignCheck 1.0", index["credit"])
         self.assertEqual(
             [c["benchmark"] for c in report["comparisons"]],
             [

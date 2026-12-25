@@ -19,6 +19,7 @@ from urllib.error import URLError
 import test_artificial_analysis as aa
 import test_coreweave as cw
 import test_fireworks as fw
+import test_published_tables as tables
 
 import who_serves_what
 from who_serves_what import (
@@ -1749,6 +1750,283 @@ class PublicationTests(unittest.TestCase):
         )
 
 
+# The bundled tables can be refreshed after the dates of the host fixtures.
+_LAST_READING = max(
+    datetime.fromisoformat(state["checked_at"])
+    for state in refresh.bundled()["health"].values()
+)
+_FIRST_RUN = (_LAST_READING + timedelta(days=1)).isoformat()
+_NEXT_RUN = (_LAST_READING + timedelta(days=2)).isoformat()
+
+
+class DailyRefreshTests(unittest.TestCase):
+    """Start with a host-only publication and replay a daily run offline."""
+
+    def readings(self, card=None, *later):
+        return [
+            *pages(),
+            *tables.saved(
+                card or tables.card(), tables.launch(), tables.labels(), *later
+            ),
+        ]
+
+    def test_published_snapshot_example_uses_the_card_when_it_is_available(self):
+        readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+        section = readme.split("\n### Read the published snapshot\n", 1)[1]
+        example = section.split("```python\n", 1)[1].split("```", 1)[0]
+        hosts = refresh.run(now=_FIRST_RUN, replay=pages())["snapshot"]
+        daily = refresh.daily(hosts, now=_NEXT_RUN, replay=self.readings())
+        combined = daily["snapshot"]
+        for snapshot, expected in [(hosts, refresh.bundled()), (combined, combined)]:
+            with self.subTest(sources=list(snapshot["data"])):
+                body = json.dumps(refresh.publication(snapshot))
+                scope = {}
+                with patch.object(refresh, "read", return_value=body):
+                    exec(example, scope)  # noqa: S102 - test the checked-in example
+                card = expected["data"]["qwen_card"]["editions"][0]
+                self.assertEqual(scope["board"]["source_url"], card["source_url"])
+
+    def test_upgrade_checks_the_shipped_reading_and_preserves_both_revisions(self):
+        old = refresh.run(now=_FIRST_RUN, replay=pages())["snapshot"]
+        previous = refresh.publication(old)
+        shipped = refresh.bundled()
+        result = refresh.daily(previous, now=_NEXT_RUN, replay=self.readings())
+        self.assertEqual(
+            statuses(result),
+            {
+                "coreweave": "current",
+                "fireworks": "current",
+                "qwen_card": "updated",
+                "openai_launch": "updated",
+                "xstest_labels": "updated",
+            },
+        )
+        self.assertEqual(result["report"]["previous_revision"], previous["revision"])
+        self.assertEqual(result["report"]["alerts"], [])
+        self.assertEqual(previous, refresh.publication(old))
+        self.assertEqual(refresh.bundled(), shipped)
+        data = result["snapshot"]["data"]
+        self.assertEqual(data["coreweave"], old["data"]["coreweave"])
+        old_rows = shipped["data"]["qwen_card"]["records"]
+        for before, after in zip(old_rows, data["qwen_card"]["records"], strict=True):
+            self.assertEqual(after["key"], before["key"])
+            self.assertEqual(after["history"][-1]["evidence"], before["evidence"])
+            self.assertEqual(after["history"][-1]["value"], before["value"])
+        self.assertEqual(len(refresh.outcomes(result["snapshot"])), 2)
+        self.assertEqual(len(refresh.evaluations(result["snapshot"])), 5)
+        self.assertEqual(set(data), set(statuses(result)))
+        self.assertNotIn(aa.API, json.dumps(result))
+        self.assertNotIn(
+            tables.CAPTURE.replace("github.com", "raw.githubusercontent.com"),
+            json.dumps(result),
+        )
+
+    def test_failed_first_check_retains_the_bundled_table_and_confirmation_date(self):
+        shipped = refresh.bundled()
+        result = refresh.daily(
+            now=_NEXT_RUN, replay=self.readings(tables.card(text="moved"))
+        )
+        self.assertEqual(statuses(result)["qwen_card"], "failed")
+        (alert,) = result["report"]["alerts"]
+        self.assertEqual(
+            alert["confirmed_at"], shipped["health"]["qwen_card"]["confirmed_at"]
+        )
+        self.assertEqual(
+            result["snapshot"]["data"]["qwen_card"], shipped["data"]["qwen_card"]
+        )
+        self.assertIsNone(result["report"]["previous_revision"])
+
+    def test_publish_and_read_back_a_correction_without_touching_the_bundle(self):
+        first = refresh.daily(now=_FIRST_RUN, replay=self.readings())
+        corrected = tables.card(["60.5", *tables.CARD_SCORES[1:]], commit=tables.LATER)
+        saved = self.readings(corrected)
+        before = refresh.publication(first["snapshot"])
+        result = refresh.daily(before, now=_NEXT_RUN, replay=saved)
+        self.assertTrue(result["report"]["changed"])
+        (change,) = result["report"]["sources"]["qwen_card"]["corrected"]
+        self.assertEqual(change["changed"], {"score": ["41.5", "60.5"]})
+        with tempfile.TemporaryDirectory() as root:
+            refresh.save(result, root)
+            body = (Path(root) / "publication.json").read_text(encoding="utf-8")
+            expected = refresh.publication(result["snapshot"])
+            with patch.object(refresh, "read", return_value=body):
+                after = refresh.published(
+                    revision=expected["revision"], checksum=expected["checksum"]
+                )
+            replay = refresh.captured(root)
+            self.assertEqual(
+                refresh.daily(before, now=_NEXT_RUN, replay=replay), result
+            )
+        leaders = []
+        for snapshot in (before, after):
+            board = rankings.leaderboard(
+                "terminal", version="2.1", evaluations=refresh.evaluations(snapshot)
+            )
+            leaders.append(board["ranked"][0]["model_version"])
+        self.assertEqual(leaders, ["Muse Glimmer-30B", "Qwen/Qwen3.8-27B"])
+        again = refresh.daily(after, now=_NEXT_RUN, replay=saved)
+        self.assertFalse(again["report"]["changed"])
+        self.assertEqual(again["snapshot"]["data"], after["data"])
+
+    def test_second_read_cannot_contradict_an_unchanged_score(self):
+        first = refresh.daily(now=_FIRST_RUN, replay=self.readings())["snapshot"]
+        changed = ["60.5", *tables.CARD_SCORES[1:]]
+        other = [*changed[:-1], "95"]
+        result = refresh.daily(
+            first,
+            now=_NEXT_RUN,
+            replay=self.readings(tables.card(changed), tables.card(other)),
+        )
+        self.assertEqual(statuses(result)["qwen_card"], "failed")
+        self.assertEqual(first["data"], result["snapshot"]["data"])
+
+    def test_no_private_data_or_damaged_snapshot_can_seed_a_public_run(self):
+        snapshot = refresh.bundled()
+        broken = {**snapshot, "checksum": "broken"}
+        private = refresh.run(
+            sources=KEY, now=DAY[4], replay=scores(aa.board([aa.FORGE]))
+        )["snapshot"]
+        with patch.object(_sources, "_fetch", side_effect=AssertionError):
+            for state in (broken, private, snapshot):
+                with (
+                    self.subTest(names=state["health"].keys()),
+                    self.assertRaises(ValueError),
+                ):
+                    refresh.daily(state)
+
+
+class PrivateBoardTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name) / "board"
+
+    def update(self, *boards, day=0, **options):
+        return refresh.private_board(
+            self.root,
+            api_key="test-key",
+            now=DAY[day],
+            replay=scores(*boards),
+            **options,
+        )
+
+    def test_a_private_run_reads_back_its_own_data_without_publishing_any_scores(self):
+        board = aa.board([aa.FORGE, aa.ANVIL])
+        with self.assertRaises(ValueError):
+            self.update(board)
+        dry = self.update(board, dry_run=True)
+        self.assertFalse(self.root.exists())
+        self.assertEqual(len(dry["sources"]["artificial_analysis"]["added"]), 8)
+        report = self.update(board, first_publication=True)
+        state = refresh.load(self.root)
+        self.assertEqual(state["revision"], report["revision"])
+        self.assertEqual(report["alerts"], [])
+        self.assertEqual(list(state["data"]), ["artificial_analysis"])
+        self.assertEqual(len(refresh.evaluations(state)), 4)
+        self.assertEqual(len(refresh.captured(self.root)), 2)
+        for path in self.root.rglob("*"):
+            if path.is_file():
+                self.assertNotIn("test-key", path.read_text(encoding="utf-8"))
+        public = json.loads(
+            (self.root / "publication.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(public["data"], {})
+        self.assertEqual(public["health"], {})
+        self.assertNotIn("Forge", json.dumps(public))
+        newer = aa.board([aa.FORGE, aa.ANVIL], version="2.2")
+        proposed = self.update(newer, day=1, dry_run=True)
+        self.assertEqual(refresh.load(self.root), state)
+        waiting = self.update(newer, day=1)
+        self.assertEqual(waiting["review"], proposed["review"])
+        self.assertEqual(refresh.load(self.root)["data"], state["data"])
+        accepted = self.update(
+            newer, day=2, approved=[item["id"] for item in waiting["review"]]
+        )
+        self.assertTrue(accepted["changed"])
+        latest = refresh.load(self.root)
+        failed = self.update({"error": "unavailable"}, day=5)
+        self.assertTrue(failed["alerts"][0]["stale"])
+        self.assertEqual(failed["alerts"][0]["confirmed_at"], DAY[2])
+        self.assertEqual(refresh.load(self.root)["data"], latest["data"])
+
+    def test_a_bad_first_read_or_another_sources_directory_cannot_start_the_board(self):
+        with self.assertRaises(CollectionError):
+            self.update({"error": "unavailable"}, first_publication=True)
+        self.assertFalse(self.root.exists())
+        other = refresh.run(now=DAY[0], replay=pages())
+        refresh.save(other, self.root)
+        with self.assertRaises(ValueError):
+            self.update(aa.board([aa.FORGE]), first_publication=True)
+        self.assertEqual(refresh.load(self.root), other["snapshot"])
+
+    def test_a_corrupt_staged_copy_leaves_the_accepted_snapshot_whole(self):
+        board = aa.board([aa.FORGE])
+        self.update(board, first_publication=True)
+        accepted = refresh.load(self.root)
+        write = Path.write_bytes
+
+        def damaged(path, data):
+            return write(path, b"{}" if path.name == "snapshot.json.partial" else data)
+
+        with patch.object(Path, "write_bytes", damaged), self.assertRaises(OSError):
+            self.update(aa.board([aa.FORGE, aa.ANVIL]), day=1)
+        self.assertEqual(refresh.load(self.root), accepted)
+
+    def test_a_mixed_index_cannot_start_or_replace_a_private_snapshot(self):
+        other = deepcopy(aa.ANVIL)
+        other["evaluations"][1]["name"] = "Terminal-Bench 4.2"
+        mixed = aa.board([aa.FORGE, other])
+        with self.assertRaises(CollectionError):
+            self.update(mixed, first_publication=True)
+        self.assertFalse(self.root.exists())
+        self.update(aa.board([aa.FORGE, aa.ANVIL]), first_publication=True)
+        accepted = refresh.load(self.root)
+        report = self.update(mixed, day=1)
+        (alert,) = report["alerts"]
+        self.assertEqual((alert["status"], alert["confirmed_at"]), ("failed", DAY[0]))
+        self.assertEqual(refresh.load(self.root)["data"], accepted["data"])
+
+    def test_the_readback_checks_the_whole_copy_even_when_the_scores_are_unchanged(
+        self,
+    ):
+        board = aa.board([aa.FORGE])
+        self.update(board, first_publication=True)
+        accepted = refresh.load(self.root)
+        with (
+            patch.object(refresh, "load", return_value=accepted),
+            self.assertRaises(CollectionError),
+        ):
+            self.update(board, day=1)
+
+    def test_only_a_private_deployment_can_run_the_job_and_it_uploads_nothing(self):
+        workflow = Path(__file__).parents[1] / ".github" / "workflows" / "refresh.yml"
+        public, job = workflow.read_text(encoding="utf-8").split("\n  private-board:\n")
+        self.assertNotIn("ARTIFICIAL_ANALYSIS_API_KEY", public)
+        self.assertIn("github.event.repository.visibility == 'private'", job)
+        self.assertIn("github.event_name != 'pull_request'", job)
+        self.assertIn("github.ref == 'refs/heads/Dev'", job)
+        self.assertIn("vars.WSW_PRIVATE_BOARD_RUNNER != ''", job)
+        self.assertIn("vars.WSW_PRIVATE_BOARD_RUNNER == ''", public)
+        self.assertIn("github.event.repository.visibility != 'private'", public)
+        self.assertIn("${{ vars.WSW_PRIVATE_BOARD_RUNNER }}", job)
+        self.assertIn("secrets.ARTIFICIAL_ANALYSIS_API_KEY", job)
+        self.assertIn("refresh.private_board(", job)
+        self.assertNotIn("upload-artifact", job)
+        self.assertNotIn("git push", job)
+
+    def test_a_private_schedule_on_the_wrong_branch_reaches_the_hosted_check(self):
+        workflow = Path(__file__).parents[1] / ".github" / "workflows" / "refresh.yml"
+        collect = workflow.read_text(encoding="utf-8").split("\n  collect:\n")[1]
+        condition, steps = collect.split("runs-on: ubuntu-24.04", 1)
+        self.assertIn(
+            "(github.event_name == 'schedule' && github.ref != 'refs/heads/Dev')",
+            condition,
+        )
+        before_checkout = steps.split("uses: actions/checkout@", 1)[0]
+        self.assertIn('if [ "$GITHUB_REF" != "refs/heads/Dev" ]', before_checkout)
+        self.assertIn("exit 1", before_checkout)
+
+
 class ScoreRefreshTests(unittest.TestCase):
     def run_scores(self, accepted, day, *boards, **options):
         return refresh.run(
@@ -1774,8 +2052,10 @@ class ScoreRefreshTests(unittest.TestCase):
 
     def test_a_board_without_a_named_model_has_nothing_to_accept(self):
         nameless = aa.board([{**aa.FORGE, "model": None, "model_label": None}])
-        (item,) = self.run_scores(None, 0, nameless)["report"]["review"]
+        report = self.run_scores(None, 0, nameless)["report"]
+        (item,) = report["review"]
         self.assertEqual(item["reason"], "unidentified_model")
+        self.assertIn("unidentified_model", refresh.summary(report))
         result = self.run_scores(None, 0, nameless, approved=item["id"])
         self.assertEqual(self.outcome(result)["status"], "current")
         self.assertEqual(result["snapshot"]["data"], {})
@@ -2216,6 +2496,62 @@ class ScoreRefreshTests(unittest.TestCase):
                 self.assertEqual(list(result["snapshot"]["data"]), ["coreweave"])
                 json.dumps(result, ensure_ascii=False).encode()
 
+    def test_a_second_read_cannot_introduce_an_unreviewed_identity_change(self):
+        accepted = self.first()
+        first = aa.board([aa.FORGE])
+        for reason, extra in [
+            ("unidentified_model", {**aa.ANVIL, "model": None, "model_label": None}),
+            ("ambiguous_labels", {**aa.FORGE, "id": "twin"}),
+            ("identity_changed", {**aa.ANVIL, "id": "replacement"}),
+        ]:
+            with self.subTest(reason=reason):
+                again = aa.board([aa.FORGE, extra])
+                result = self.run_scores(accepted, 1, first, again)
+                outcome = self.outcome(result)
+                self.assertEqual(outcome["status"], "failed")
+                self.assertIn(reason, outcome["error"])
+                self.assertEqual(outcome["removed"], [])
+                self.assertEqual(result["snapshot"]["data"], accepted["data"])
+                (alert,) = result["report"]["alerts"]
+                self.assertEqual(alert["confirmed_at"], DAY[0])
+
+    def test_approving_an_unidentified_model_cannot_excuse_a_broken_board(self):
+        accepted = self.first()
+        missing = {**aa.ANVIL, "model": None, "model_label": None}
+        valid = aa.board([aa.FORGE, missing])
+        (item,) = self.run_scores(accepted, 1, valid)["report"]["review"]
+        self.assertEqual(item["reason"], "unidentified_model")
+        mixed = deepcopy(missing)
+        mixed["evaluations"][1]["name"] = "Terminal-Bench 4.2"
+        no_harness = deepcopy(missing)
+        del no_harness["evaluations"][1]["agent_version"]
+        incomplete = {**missing, "evaluations": missing["evaluations"][:2]}
+        for row in (mixed, incomplete, no_harness):
+            broken = aa.board([row, aa.FORGE])
+            for reads in [(broken,), (valid, broken)]:
+                with self.subTest(components=row["evaluations"], read=len(reads)):
+                    result = self.run_scores(accepted, 2, *reads, approved=item["id"])
+                    self.assertEqual(self.outcome(result)["status"], "failed")
+                    self.assertEqual(self.outcome(result)["removed"], [])
+                    self.assertEqual(result["snapshot"]["data"], accepted["data"])
+                    (alert,) = result["report"]["alerts"]
+                    self.assertEqual(alert["confirmed_at"], DAY[0])
+
+    def test_confirmation_checks_the_approved_rows_even_if_they_move(self):
+        twin = {**aa.FORGE, "id": "twin"}
+        first = aa.board([aa.FORGE, twin])
+        (item,) = self.run_scores(None, 0, first)["report"]["review"]
+        # An unrelated new row can wait, but a third copy changes the approval.
+        extra = aa.board([twin, aa.ANVIL, aa.FORGE])
+        result = self.run_scores(None, 1, first, extra, approved=item["id"])
+        self.assertEqual(self.outcome(result)["status"], "updated")
+        source = result["snapshot"]["data"]["artificial_analysis"]
+        self.assertEqual(set(keys(source["records"])), {"a1", "twin"})
+        third = aa.board([twin, {**twin, "id": "third"}, aa.FORGE])
+        result = self.run_scores(None, 1, first, third, approved=item["id"])
+        self.assertEqual(self.outcome(result)["status"], "failed")
+        self.assertEqual(result["snapshot"]["data"], {})
+
     def test_a_withdrawn_row_differs_from_a_retired_edition(self):
         accepted = self.first()
         result = self.run_scores(accepted, 1, aa.board([aa.FORGE]))
@@ -2229,11 +2565,108 @@ class ScoreRefreshTests(unittest.TestCase):
         # The board changed when the row left, although no other score did.
         self.assertEqual(board["source_date"], "2026-12-21")
 
+    def test_a_new_harness_or_benchmark_identifier_requires_review(self):
+        accepted = self.first()
+        for field, value, affected in [
+            ("agent_version", "1.5.0", ["b2"]),
+            ("slug", "a-new-grader", ["a1", "b2"]),
+        ]:
+            with self.subTest(field=field):
+                after = deepcopy(aa.board([aa.FORGE, aa.ANVIL]))
+                for row in after["data"]:
+                    if row["id"] in affected:
+                        row["evaluations"][0][field] = value
+                held = self.run_scores(accepted, 1, after)
+                self.assertEqual(self.outcome(held)["status"], "held")
+                self.assertEqual(held["snapshot"]["data"], accepted["data"])
+                review = held["report"]["review"]
+                self.assertEqual(keys(review), affected)
+                for item in review:
+                    self.assertEqual(item["reason"], "configuration_changed")
+                    self.assertEqual(item["to"][field], value)
+                approved = self.run_scores(
+                    accepted, 2, after, approved=[item["id"] for item in review]
+                )
+                self.assertEqual(self.outcome(approved)["status"], "updated")
+                self.assertEqual(self.outcome(approved)["review"], [])
+
+    def test_an_equal_number_from_another_row_or_benchmark_is_no_evidence(self):
+        source = refresh._SOURCES["artificial_analysis"]
+        twin = aa.row("b2", "Anvil", "Beta 2", "Max", 57, (45, 45, 81))
+        for place in ("row", "component", "input", "page", "missing"):
+
+            def wrong(report, pages, place=place):
+                records, *rest = source.records(report, pages)
+                index = next(
+                    r for r in records if "derivation" in r and r["key"][-1] == "b2"
+                )
+                score = next(
+                    r
+                    for r in records
+                    if r["key"][2] == "patches" and r["key"][-1] == "b2"
+                )
+                if place == "input":
+                    index["derivation"]["inputs"][0]["pointer"] = (
+                        "/data/1/evaluations/1/score"
+                    )
+                elif place == "page":
+                    index["evidence"][0]["location"]["page"] = 2
+                elif place == "missing":
+                    index["evidence"][0]["location"]["pointer"] = (
+                        "/data/3/coding_agent_index"
+                    )
+                elif place == "row":
+                    index["evidence"][0]["location"]["pointer"] = (
+                        "/data/0/coding_agent_index"
+                    )
+                else:
+                    score["evidence"][0]["location"]["pointer"] = (
+                        "/data/1/evaluations/1/score"
+                    )
+                return records, *rest
+
+            with (
+                self.subTest(place=place),
+                patch.dict(
+                    refresh._SOURCES, artificial_analysis=source._replace(records=wrong)
+                ),
+            ):
+                result = self.run_scores(None, 0, aa.board([aa.FORGE, twin]))
+                self.assertEqual(self.outcome(result)["status"], "failed")
+                self.assertEqual(result["snapshot"]["data"], {})
+
+    def test_previously_measured_scores_that_turn_null_wait_for_review(self):
+        accepted = self.first()
+        pending = aa.row("b2", "Anvil", "Beta 2", "High", None, (44.59, None, 55.11))
+        board = aa.board([aa.FORGE, pending])
+        held = self.run_scores(accepted, 1, board)
+        self.assertEqual(held["snapshot"]["data"], accepted["data"])
+        review = held["report"]["review"]
+        self.assertEqual([item["reason"] for item in review], ["missing_score"] * 2)
+        result = self.run_scores(
+            accepted, 2, board, approved=[item["id"] for item in review]
+        )
+        self.assertEqual(self.outcome(result)["status"], "updated")
+        self.assertEqual(self.ranking(result["snapshot"])[0], [(1, "Forge (Max)", 57)])
+
+    def test_a_later_correction_leaves_the_withdrawn_agent_and_its_date_intact(self):
+        removed = self.run_scores(self.first(), 1, aa.board([aa.FORGE]))["snapshot"]
+        corrected = aa.row("a1", "Forge", "Alpha 1", "Max", 58, (48, 60, 66))
+        result = self.run_scores(removed, 2, aa.board([corrected]))
+        self.assertEqual(self.outcome(result)["status"], "updated")
+        self.assertEqual(
+            result["snapshot"]["data"]["artificial_analysis"]["withdrawn"],
+            removed["data"]["artificial_analysis"]["withdrawn"],
+        )
+
     def test_a_board_that_fails_keeps_the_accepted_scores(self):
         accepted = self.first()
         for board in [
             {"error": "Rate limit exceeded"},
             aa.board([aa.FORGE], tier="free"),
+            aa.board(
+                [aa.row("a1", "Forge", "Alpha 1", "Max", None, (None, None, None))]
+            ),
         ]:
             with self.subTest(board=board):
                 result = self.run_scores(accepted, 1, board)
@@ -2287,10 +2720,10 @@ class InventoryTests(unittest.TestCase):
                 "coreweave": "daily",
                 "fireworks": "daily",
                 "artificial_analysis": "on_demand",
-                "qwen_card": "on_demand",
-                "openai_launch": "on_demand",
+                "qwen_card": "daily",
+                "openai_launch": "daily",
                 "agent_board_capture": "on_demand",
-                "xstest_labels": "on_demand",
+                "xstest_labels": "daily",
                 "openai_daybreak_codex": "by_hand",
                 "openai_daybreak_api": "by_hand",
                 "fireworks_terms": "by_hand",
@@ -2449,13 +2882,11 @@ class InventoryTests(unittest.TestCase):
             re.findall(r'- cron: "(\d+ \d+ \* \* \*)"', workflow),
         )
         self.assertEqual(workflow.count("- cron: "), 1)
-        # The workflow leaves the choice of sources to the default of `run`.
-        self.assertIn("refresh.run(", workflow)
-        self.assertNotIn("sources=", workflow)
+        self.assertIn("refresh.daily(", workflow)
         named = self.entries()
         self.assertEqual(
             [name for name, entry in named.items() if entry["refreshed"] == "daily"],
-            list(refresh.run.__kwdefaults__["sources"]),
+            list(statuses(refresh.daily(replay=[], now=_NEXT_RUN))),
         )
 
     def test_the_recorded_runs_show_how_often_a_source_was_confirmed(self):

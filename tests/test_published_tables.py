@@ -641,6 +641,8 @@ class RefreshTests(CardTests):
             ("qwen_card", {"score": "33", **cited("33", column="Opus4.6 Max")}),
             ("qwen_card", cited("41.5", column="Another model")),
             ("qwen_card", cited("41.5", row="Another row")),
+            # A real cell in this model's column, for another benchmark.
+            ("qwen_card", {"score": "1", **cited("1", row="Another benchmark")}),
             ("qwen_card", cited("41.5", table=0)),
             ("qwen_card", cited("41.5", table=2)),
             ("openai_launch", {"score": "1.50"}),

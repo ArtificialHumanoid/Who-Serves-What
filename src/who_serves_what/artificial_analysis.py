@@ -41,6 +41,14 @@ def _reject(constant):
     raise ValueError(constant)
 
 
+def _unique(pairs):
+    """A repeated field would silently overwrite the value that preceded it."""
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate field")
+    return obj
+
+
 def _field(mapping, name, kind, *, optional=False):
     """Read one field of the documented response and check its JSON type."""
     if not isinstance(mapping, dict) or name not in mapping:
@@ -79,7 +87,7 @@ def _half_unit(decimal):
 def _pages(api_key):
     """Read every page. Return the tier, the index version, and the rows of each page."""
     pages = []
-    tier = version = None
+    tier = version = total = size = None
     while True:
         number = len(pages) + 1
         text = read(
@@ -89,21 +97,26 @@ def _pages(api_key):
         )
         try:
             body = json.loads(
-                text, parse_float=_Number, parse_int=_Number, parse_constant=_reject
+                text,
+                parse_float=_Number,
+                parse_int=_Number,
+                parse_constant=_reject,
+                object_pairs_hook=_unique,
             )
         except (ValueError, RecursionError):
             raise CollectionError("Invalid JSON from the coding agent board") from None
+        paging = _field(body, "pagination", dict)
         found = (
             _field(body, "tier", str),
             _field(body, "coding_agent_index_version", str),
+            _count(paging, "total_pages"),
+            _count(paging, "page_size"),
         )
         if found[0] not in ("pro", "commercial"):
             raise CollectionError("Unexpected tier in the coding agent board")
-        if pages and found != (tier, version):
+        if pages and found != (tier, version, total, size):
             raise CollectionError("The coding agent board changed between pages")
-        tier, version = found
-        paging = _field(body, "pagination", dict)
-        total = _count(paging, "total_pages")
+        tier, version, total, size = found
         more = _field(paging, "has_more", bool)
         if (
             _count(paging, "page") != number
@@ -112,8 +125,8 @@ def _pages(api_key):
         ):
             raise CollectionError("Inconsistent pages in the coding agent board")
         rows = _field(body, "data", list)
-        if not rows:
-            raise CollectionError("Missing or empty page of the coding agent board")
+        if not rows or len(rows) > size or (more and len(rows) != size):
+            raise CollectionError("Unexpected page length in the coding agent board")
         pages.append(rows)
         if not more:
             return tier, version, pages
@@ -200,8 +213,9 @@ def collect(*, api_key):
     index = _comparison(
         "index", "coding", _INDEX, version, unit="points", basis="derived", **dated
     )
-    components, unassigned, weighted = {}, {}, set()
-    review, seen, labels, stated = [], set(), {}, []
+    components, unassigned, index_components = {}, {}, {}
+    review, seen, labels = [], set(), {}
+    stated, unidentified = [], []
     for page, rows in enumerate(pages, 1):
         for position, row in enumerate(rows):
             uid = _field(row, "id", str)
@@ -209,10 +223,6 @@ def collect(*, api_key):
                 raise CollectionError("Duplicate row in the coding agent board")
             seen.add(uid)
             model, agent = _participant(row)
-            if model is None:
-                review.append({"reason": "unidentified_model", "row": uid})
-                continue
-            labels.setdefault((model, agent), []).append(uid)
             participant = {
                 "id": uid,
                 "model_version": model,
@@ -220,19 +230,25 @@ def collect(*, api_key):
                 "details": _details(row),
             }
             where = f"/data/{position}"
-            inputs = []
+            inputs, families, by_slug = [], set(), {}
             for item, evaluation in enumerate(_field(row, "evaluations", list)):
                 name = _field(evaluation, "name", str)
-                if name in {given["benchmark"] for given in inputs}:
-                    raise CollectionError("Duplicate benchmark on one board row")
-                score = _score(evaluation, "score")
-                stated.append(score)
-                pointer = f"{where}/evaluations/{item}/score"
-                inputs.append({"benchmark": name, "score": score, "pointer": pointer})
                 match = _EDITION.fullmatch(name)
                 family, number = match.groups() if match else (name, None)
+                slug = _field(evaluation, "slug", str)
+                if family in families or slug in by_slug:
+                    raise CollectionError("Duplicate benchmark on one board row")
+                families.add(family)
+                by_slug[slug] = name
+                score = _score(evaluation, "score")
+                harness = _field(evaluation, "agent_version", str, optional=True)
+                pointer = f"{where}/evaluations/{item}/score"
+                inputs.append({"benchmark": name, "score": score, "pointer": pointer})
+                # Even a row omitted from the rankings must describe the same index.
+                if model is None:
+                    continue
                 if family not in _FAMILIES:
-                    unassigned[name] = _field(evaluation, "slug", str)
+                    unassigned[name] = slug
                     continue
                 task, credit = _FAMILIES[family]
                 comparison = components.setdefault(
@@ -252,17 +268,42 @@ def collect(*, api_key):
                         **dated,
                     ),
                 )
-                harness = _field(evaluation, "agent_version", str, optional=True)
                 comparison["results"].append(
                     {
                         **participant,
                         "score": score,
-                        "details": {**participant["details"], "agent_version": harness},
+                        "details": {
+                            **participant["details"],
+                            "agent_version": harness,
+                            "slug": slug,
+                        },
                         "evidence": {"page": page, "pointer": pointer},
                     }
                 )
+            # A missing evaluation and an explicit null are different. Even
+            # an incomplete agent must name the benchmarks still outstanding.
+            scores = [given["score"] for given in inputs]
+            completed = sum(score is not None for score in scores)
+            if (
+                _count(row, "index_components") != len(inputs)
+                or _field(row, "evaluations_completed", _Number) != str(completed)
+                or (version == "2.1" and len(inputs) < 3)
+            ):
+                raise CollectionError("Incomplete components in the coding agent board")
+            # The same index must compare the same editions on every page.
+            # Match names to identifiers even when the scores are still pending.
+            if index_components and by_slug != index_components:
+                raise CollectionError(
+                    "Inconsistent components in the coding agent board"
+                )
+            index_components = by_slug
             score = _score(row, "coding_agent_index")
-            stated.append(score)
+            if model is None:
+                unidentified.extend([score, *scores])
+                review.append({"reason": "unidentified_model", "row": uid})
+                continue
+            labels.setdefault((model, agent), []).append(uid)
+            stated.extend([score, *scores])
             index["results"].append(
                 {
                     **participant,
@@ -274,22 +315,25 @@ def collect(*, api_key):
                     },
                 }
             )
-            if score is not None:
-                weighted.update(given["benchmark"] for given in inputs)
-                scores = [given["score"] for given in inputs]
-                if not _consistent(score, scores):
-                    # The components are part of what a maintainer accepts.
-                    review.append(
-                        {
-                            "reason": "derived_mismatch",
-                            "row": uid,
-                            "index": score,
-                            "components": {
-                                given["benchmark"]: given["score"] for given in inputs
-                            },
-                        }
-                    )
-    if max((Fraction(s) for s in stated if s is not None), default=100) <= 1:
+            if score is not None and not _consistent(score, scores):
+                # The components are part of what a maintainer accepts.
+                review.append(
+                    {
+                        "reason": "derived_mismatch",
+                        "row": uid,
+                        "index": score,
+                        "components": {
+                            given["benchmark"]: given["score"] for given in inputs
+                        },
+                    }
+                )
+    # A board with only unidentified models goes to review. Otherwise,
+    # the rows eligible for ranking must establish the scale on their own.
+    measured = (Fraction(s) for s in (stated or unidentified) if s is not None)
+    highest = max(measured, default=None)
+    if highest is None:
+        raise CollectionError("The coding agent board contains no measurements")
+    if highest <= 1:
         # The endpoint's description mentions a 0–1 scale. Its schema uses 0–100.
         raise CollectionError("The coding agent board is not on the 0–100 scale")
     review.extend(
@@ -306,11 +350,8 @@ def collect(*, api_key):
         for (model, agent), rows in sorted(labels.items())
         if len(rows) > 1
     )
-    index["credit"] = (
-        "Equal weight for "
-        + (", ".join(sorted(weighted)) or "each component benchmark")
-        + "."
-    )
+    weighted = ", ".join(sorted(index_components.values()))
+    index["credit"] = f"Equal weight for {weighted}."
     index["settings"] = f"{edition}, complete agents with their own tools."
     index["formula"] = _FORMULA
     return {
