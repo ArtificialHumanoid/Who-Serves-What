@@ -14,7 +14,7 @@ on:
         type: string
         default: ""
       first_publication:
-        description: Create the snapshots branch if it is missing
+        description: Start a new public or private snapshot history if missing
         type: boolean
         default: false
   pull_request:
@@ -34,8 +34,10 @@ concurrency:
 jobs:
   collect:
     name: Collect and check
+    # A private board deployment has no public snapshot branch to maintain.
+    if: github.event.repository.visibility != 'private' || vars.WSW_PRIVATE_BOARD_RUNNER == ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     outputs:
       accepted: ${{ steps.accepted.outputs.commit }}
       revision: ${{ steps.refresh.outputs.revision }}
@@ -80,7 +82,7 @@ jobs:
           fi
       - name: Collect, check the evidence, and stage the changes
         id: refresh
-        timeout-minutes: 12
+        timeout-minutes: 20
         env:
           APPROVE: ${{ inputs.approve }}
           PYTHONPATH: src
@@ -91,7 +93,7 @@ jobs:
 
           from who_serves_what import refresh
 
-          result = refresh.run(
+          result = refresh.daily(
               refresh.load("accepted"),
               approved=re.findall(r"[^\s,]+", os.environ["APPROVE"]),
               recheck_after=60,
@@ -260,3 +262,55 @@ jobs:
         run: |
           echo "::error::A source failed, went stale, or awaits review. See the run summary."
           exit 1
+
+  private-board:
+    name: Refresh the private coding agent board
+    # Only a dedicated private deployment opts in. Its runner keeps the
+    # responses, the full report, and the accepted snapshot on local disk.
+    if: >-
+      github.event.repository.visibility == 'private' &&
+      vars.WSW_PRIVATE_BOARD_RUNNER != '' &&
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/Dev'
+    runs-on: [self-hosted, linux, "${{ vars.WSW_PRIVATE_BOARD_RUNNER }}"]
+    timeout-minutes: 30
+    steps:
+      - name: Require the exact publishing branch
+        run: test "$GITHUB_REF" = refs/heads/Dev
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the board and verify the private copy
+        timeout-minutes: 25
+        env:
+          APPROVE: ${{ inputs.approve }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          FIRST_PUBLICATION: ${{ inputs.first_publication }}
+          ARTIFICIAL_ANALYSIS_API_KEY: ${{ secrets.ARTIFICIAL_ANALYSIS_API_KEY }}
+          PYTHONPATH: src
+        run: |
+          umask 077
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          from who_serves_what import refresh
+
+          state = Path.home() / ".local/state/who-serves-what" / os.environ["GITHUB_REPOSITORY_ID"]
+          report = refresh.private_board(
+              state / "artificial_analysis",
+              api_key=os.environ["ARTIFICIAL_ANALYSIS_API_KEY"],
+              approved=re.findall(r"[^\s,]+", os.environ["APPROVE"]),
+              dry_run=os.environ["DRY_RUN"] == "true",
+              first_publication=os.environ["FIRST_PUBLICATION"] == "true",
+              recheck_after=60,
+          )
+          outcome = report["sources"]["artificial_analysis"]
+          print("Artificial Analysis", outcome["status"])
+          for change in ("added", "corrected", "removed", "frozen"):
+              print(change, len(outcome[change]))
+          for item in report["review"]:
+              print(item["id"], item["reason"])
+          if report["alerts"]:
+              raise SystemExit("The private board needs review. See the report on the runner.")
+          PY

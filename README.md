@@ -18,9 +18,10 @@ collects published evaluation results in one format and lists no hosts.
 [DESIGN.md](DESIGN.md#comparison-with-benchmark-heaven-and-every-eval-ever)
 compares the three projects.
 
-A [daily refresh](#refresh-the-data) records each host’s offerings with the
-evidence for every row, so you can read the last accepted snapshot without
-contacting a host.
+A [daily refresh](#read-the-published-snapshot) checks both host catalogs,
+Qwen’s model card, OpenAI’s launch table, and XSTest’s answer labels. Each
+accepted correction keeps the previous value and the evidence for both.
+The bundled comparisons still work offline.
 
 For example, a host can offer your exact base model and still reject your
 rank-32 adapter if its serverless deployment caps the rank at 16.
@@ -1009,7 +1010,8 @@ Some changes wait for a maintainer:
 - An offer leaves the result without a table row that explains it, and its
   page still names the base.
 - A benchmark edition is new or retired.
-- A row of AA’s board changes its name or its identifier.
+- A row of AA’s board changes its name, identifier, provider, variant,
+  harness version, or benchmark identifier, or loses a score.
 
 A base whose ID a host renames counts as one removal and one addition. It
 waits only if the removal meets one of the first two rules, for example
@@ -1023,9 +1025,10 @@ chose. [DESIGN.md](DESIGN.md#automated-refreshes) describes each rule.
 
 ### Read the published snapshot
 
-The [refresh workflow](.github/workflows/refresh.yml) runs every day and on
-demand. It publishes the snapshot on the `snapshots` branch and reads it
-back to check that readers receive the same copy.
+The [refresh workflow](.github/workflows/refresh.yml) calls `refresh.daily`
+every day and on demand. It publishes the snapshot on the `snapshots` branch
+and reads it back to check that readers receive the same copy. To preview
+the next refresh locally, call `refresh.daily(snapshot, recheck_after=60)`.
 
 ```python
 from who_serves_what import rankings, refresh
@@ -1034,6 +1037,7 @@ snapshot = refresh.published()
 reports = refresh.reports(snapshot)
 board = rankings.leaderboard(
     "terminal", "Terminal-Bench", "2.1",
+    evaluations=refresh.evaluations(snapshot),
     reports=reports.values(), hosts=["CoreWeave", "Fireworks"],
 )
 ```
@@ -1044,6 +1048,10 @@ or `checksum=` to require one exact copy.
 `refresh.reports` returns one collector report per host for `leaderboards`
 and `providers.compare`. Each report’s `checked_at` is the last time the
 source confirmed its offerings, so compare it with today’s date.
+`refresh.evaluations` returns the published benchmark comparisons and
+`refresh.outcomes` returns the published label counts. Omit `evaluations`
+from a ranking call to use the package’s dated comparisons, which include
+the separate [coding agent snapshot](#artificial-analysis-scores).
 `snapshot["health"]` also shows whether the latest run failed or is waiting
 for review.
 
@@ -1222,11 +1230,32 @@ pointer it came from.
 The index is marked `derived` and keeps its formula and inputs.
 
 AA’s [Data Platform Terms](https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf)
-license the data for internal use and restrict republishing it.
-`refresh.publication` therefore leaves AA’s records out of the copy meant
-for a public address and names the source under `withheld`. The refresh
-workflow does not collect them. Credit Artificial Analysis wherever you show
-its scores.
+restrict redistribution and use in benchmarking products. The public workflow
+never requests AA’s board. `refresh.publication` omits AA’s records and their
+status and lists the reason under `withheld`. Credit Artificial Analysis
+wherever you show its scores.
+
+For authorized internal use, `refresh.private_board` checks the index and
+its components together. Give it a private directory with a single writer.
+
+```python
+import os
+from pathlib import Path
+
+from who_serves_what import refresh
+
+folder = Path.home() / ".local/state/who-serves-what/board"
+key = os.environ["ARTIFICIAL_ANALYSIS_API_KEY"]
+preview = refresh.private_board(folder, api_key=key, dry_run=True)
+print(refresh.summary(preview))
+```
+
+Use `first_publication=True` in place of `dry_run=True` once to start a new
+history. Omit both flags on later runs. Check the returned report’s `alerts`
+and read the accepted comparisons with
+`refresh.evaluations(refresh.load(folder))`. The report, responses, and
+snapshot contain private data. [Configure the daily job](DESIGN.md#artificial-analysis-scores)
+in a private deployment to keep them on one runner.
 
 ## Supply another comparison
 

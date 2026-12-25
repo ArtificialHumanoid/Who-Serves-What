@@ -1,4 +1,4 @@
-"""Refresh live sources and return the next snapshot without writing files."""
+"""Collect, verify, and store snapshots of provider catalogs and benchmarks."""
 
 import inspect
 import json
@@ -38,10 +38,12 @@ __all__ = [
     "PUBLISHED_URL",
     "bundled",
     "captured",
+    "daily",
     "evaluations",
     "inventory",
     "load",
     "outcomes",
+    "private_board",
     "publication",
     "published",
     "reports",
@@ -299,9 +301,13 @@ _SOURCES = {
             "refreshed": "on_demand",
             "reason": "The API needs a Pro or Commercial key, and AA's terms keep "
             "its scores out of the published copy.",
-            "leaves_out": "AA's other boards, and any change of method that keeps "
-            "the version name.",
-            "manual_steps": ["Start each run with a key.", _REVIEW, _ADAPT],
+            "leaves_out": "AA's other boards and changes of method that leave "
+            "the reported configuration and edition intact.",
+            "manual_steps": [
+                "Supply a key on demand or configure a private daily run.",
+                _REVIEW,
+                _ADAPT,
+            ],
         },
         artificial_analysis.collect,
         _score_records,
@@ -316,13 +322,12 @@ _SOURCES = {
             {
                 "title": table.title,
                 "url": table.url,
-                "refreshed": "on_demand",
-                "reason": "The table belongs to a dated release, and its last reading "
-                "ships with the package.",
+                "refreshed": "on_demand" if table.terms else "daily",
+                "reason": table.terms,
                 "leaves_out": table.leaves_out,
                 "manual_steps": [
                     "Read the weekly check's lists, and describe a newer table.",
-                    "Start each run and commit the reading that it accepts.",
+                    "Choose a reading to ship with the package.",
                     _REVIEW,
                     _ADAPT,
                 ],
@@ -334,7 +339,8 @@ _SOURCES = {
         for name, table in published_tables._TABLES.items()
     },
 }
-# The refresh workflow leaves the choice of sources to `run`, which takes these.
+# Keep the ordinary host check independent of the scheduled benchmark readings.
+_HOSTS = ("coreweave", "fireworks")
 _DAILY = tuple(n for n, s in _SOURCES.items() if s.about["refreshed"] == "daily")
 # These pages need a maintainer to interpret the rules for each sign-in path.
 _ACCESS_SOURCES = {
@@ -446,20 +452,85 @@ def _found(sha256, location, bodies, documents):
     return text, set() if text is None else values(text)
 
 
-def _check(records, captures):
+def _board_row(record, page, place):
+    """Check the row, edition, and input identities beside a quoted AA score."""
+    match = re.fullmatch(
+        r"/data/([0-9]+)/(?:coding_agent_index|evaluations/([0-9]+)/score)",
+        place["pointer"],
+    )
+    if not match or str(place["page"]) != page["pagination"]["page"]:
+        return False
+    # The pointer already resolved to a number or an explicit null.
+    row = page["data"][int(match[1])]
+    value = record["value"]
+    if row["id"] != record["key"][-1] or artificial_analysis._participant(row) != (
+        value["model_version"],
+        value["agent"],
+    ):
+        return False
+    view, _, benchmark, version = record["edition"]
+    index = page["coding_agent_index_version"]
+    if match[2] is None:
+        expected = {
+            (item["name"], f"/data/{match[1]}/evaluations/{n}/score")
+            for n, item in enumerate(row["evaluations"])
+        }
+        inputs = record.get("derivation", {}).get("inputs", ())
+        return (
+            view == "index"
+            and version == index
+            and len(inputs) == len(expected)
+            and {(i["benchmark"], i["pointer"]) for i in inputs} == expected
+        )
+    evaluation = row["evaluations"][int(match[2])]
+    name = evaluation["name"]
+    return (
+        view == "agent"
+        and (
+            name in (f"{benchmark} {version}", f"{benchmark} v{version}")
+            or (
+                name == benchmark and version == f"{artificial_analysis._INDEX} {index}"
+            )
+        )
+        and evaluation["slug"] == value["details"]["slug"]
+        and evaluation["agent_version"] == value["details"]["agent_version"]
+    )
+
+
+def _identifies(record, entry, documents, labels):
+    """A matching number in another row or column does not verify a result."""
+    place = entry["location"]
+    if "row" in place:
+        return (
+            place["column"] == record["key"][-1]
+            and place["row"] == labels[_edition(record)]
+        )
+    if "label" in place:
+        return (
+            place["among"] == record["edition"][3]
+            and place["label"] == labels[_edition(record)]
+            and entry["url"].endswith("/" + record["key"][-1])
+        )
+    if "page" in place:
+        return _board_row(record, documents[entry["sha256"], "pointer"], place)
+    return True
+
+
+def _check(records, captures, editions):
     """Re-read every quoted location and each field it has to state."""
     bodies = {
         c["sha256"]: c["text"] for c in captures if digest(c["text"]) == c["sha256"]
     }
     documents = {}
+    labels = {tuple(e["key"]): e.get("listed_as") for e in editions}
     for record in records:
         quoted = []
         for entry in record["evidence"]:
             place = entry["location"]
             text, stated = _found(entry["sha256"], place, bodies, documents)
-            # The key of a record from a table names its column or its category.
-            named = {place[name] for name in ("column", "among") if name in place}
-            if text != entry["quote"] or not named <= set(record["key"]):
+            if text != entry["quote"] or not _identifies(
+                record, entry, documents, labels
+            ):
                 raise CollectionError(f"No captured evidence for {record['key']}")
             quoted.append(stated)
         fields, value = record["verified_fields"], record["value"]
@@ -517,7 +588,7 @@ def _collect(name, options, saved, log):
             if key in found:
                 raise CollectionError(f"Duplicate identity {record['key']}")
             found[key] = record
-        _check(records, pages)
+        _check(records, pages, meta["editions"])
     except RecursionError:
         # How deep a parser goes depends on the interpreter and its stack.
         raise CollectionError("The source sent a document nested too deeply") from None
@@ -600,6 +671,26 @@ def _stage(name, previous, read):
                     "to": record.get("label"),
                 }
             )
+        if earlier is not None and "label" in record:
+            if (
+                earlier["value"]["score"] is not None
+                and record["value"]["score"] is None
+            ):
+                changes.append({"reason": "missing_score", "key": list(key)})
+            old_details = earlier["value"]["details"]
+            details = record["value"]["details"]
+            if any(
+                old_details.get(k) != details.get(k)
+                for k in ("agent_version", "slug", "variant_of", "provider")
+            ):
+                changes.append(
+                    {
+                        "reason": "configuration_changed",
+                        "key": list(key),
+                        "from": old_details,
+                        "to": details,
+                    }
+                )
     for key, accepted in sorted(old.items()):
         if key not in current:
             (frozen if _edition(accepted) in before - after else removed).append(
@@ -692,7 +783,9 @@ def _confirm(staged, first, again):
             raise CollectionError(
                 f"A second read did not confirm the date of {edition['key']}"
             )
-    for record in [*staged.added, *(new for _, new in staged.corrected)]:
+    # A correction belongs to a comparison. Mixing it with a row that the
+    # second read contradicts can produce a ranking that neither read supports.
+    for record in first.records.values():
         second = again.records.get(tuple(record["key"]))
         if second is None or second["value"] != record["value"]:
             raise CollectionError(f"A second read did not confirm {record['key']}")
@@ -790,10 +883,89 @@ def _changes(staged):
     }
 
 
+def daily(accepted=None, **options):
+    """
+    Refresh the public catalogs and benchmark tables for the scheduled workflow.
+
+    Pass the last publication or `None`, and any options of `run` except
+    `sources`. The result has the same form as that of `run`. Nothing is written.
+
+    On the first check of a table, compare against its shipped reading. Keep
+    that reading with its dates and evidence if the check fails. Later runs
+    always start from the last publication, even after a package upgrade.
+
+    # Raises
+    - `ValueError` if a source would have to be withheld from a public run.
+    """
+    if accepted is not None:
+        _validate(accepted, ValueError)
+    data = dict(accepted["data"]) if accepted else {}
+    health = dict(accepted["health"]) if accepted else {}
+    # The report and the staged snapshot are themselves public artifacts.
+    # Filtering just the final publication would let private data reach them.
+    if any(n not in _SOURCES or _SOURCES[n].terms for n in {*health, *_DAILY}):
+        raise ValueError("The daily publication takes only public sources")
+    missing = set(_DAILY).intersection(published_tables._TABLES) - health.keys()
+    if missing:
+        shipped = bundled()
+        _validate(shipped, ValueError)
+        for name in sorted(missing & shipped["data"].keys()):
+            data[name] = shipped["data"][name]
+            health[name] = shipped["health"][name]
+    start = _sealed(
+        {"format": _FORMAT, "revision": _revision(data), "data": data, "health": health}
+    )
+    result = run(start, sources=_DAILY, **options)
+    # The report compares publications, including the first addition of a
+    # table whose values are identical to those in the package.
+    previous = accepted["revision"] if accepted else None
+    report = result["report"]
+    report.update(previous_revision=previous, changed=previous != report["revision"])
+    return result
+
+
+def private_board(
+    directory, *, api_key, dry_run=False, first_publication=False, **options
+):
+    """
+    Refresh the AA coding agent board in a directory for one authorized reader.
+
+    Use a dedicated private directory with one writer. Pass the options of
+    `run` other than `accepted` and `sources`. Set `first_publication` once
+    to start without a previous snapshot. Use `dry_run` to preview changes
+    without writing any files, including before the first publication.
+
+    # Returns
+    - The private report. Check `alerts` after every run. A held or failed
+      reading keeps the earlier data and updates its status.
+
+    # Raises
+    - `ValueError` for a missing or unrelated snapshot.
+    - `CollectionError` if the first publication fails or the stored copy
+      differs from the accepted snapshot.
+    """
+    previous = load(directory)
+    if previous is None:
+        if not (first_publication or dry_run):
+            raise ValueError("Check the missing board before setting first_publication")
+    elif set(previous["health"]) != {"artificial_analysis"}:
+        raise ValueError("Use a separate directory for the private board")
+    result = run(
+        previous, sources={"artificial_analysis": {"api_key": api_key}}, **options
+    )
+    if not dry_run:
+        if previous is None and not result["snapshot"]["data"]:
+            raise CollectionError("Check a dry run before starting the private board")
+        save(result, directory)
+        if load(directory) != result["snapshot"]:
+            raise CollectionError("The stored board differs from the accepted snapshot")
+    return result["report"]
+
+
 def run(
     accepted=None,
     *,
-    sources=_DAILY,
+    sources=_HOSTS,
     approved=(),
     now=None,
     stale_after=timedelta(days=2),
@@ -810,8 +982,8 @@ def run(
     - `accepted`: the last accepted snapshot, or `None` for the first run.
     - `sources`: one source name, several names, or a mapping from each name
       to keyword arguments for its collector, such as
-      `{"artificial_analysis": {"api_key": key}}`. The default names the
-      sources that `inventory` calls `daily`.
+      `{"artificial_analysis": {"api_key": key}}`. The default checks CoreWeave
+      and Fireworks. Use `daily` for the scheduled set of public sources.
     - `approved`: the `id` of each review item a maintainer accepts. The
       snapshot keeps an approval while its item is still raised, and through
       runs that cannot read the source.
@@ -1117,6 +1289,8 @@ def save(result, directory):
         partial_file = path.with_name(path.name + ".partial")
         try:
             partial_file.write_bytes(content)
+            if partial_file.read_bytes() != content:
+                raise OSError("The staged file differs from the content to store")
             os.replace(partial_file, path)
         finally:
             partial_file.unlink(missing_ok=True)

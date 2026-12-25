@@ -38,7 +38,7 @@ def row(uid, agent, release, setup, index, scores, components=COMPONENTS, **chan
         "provider": "example",
         "is_router": False,
         "publicly_available": True,
-        "evaluations_completed": len(scores),
+        "evaluations_completed": sum(score is not None for score in scores),
         "index_components": len(components),
         "coding_agent_index": index,
         "evaluations": [
@@ -63,7 +63,7 @@ def board(rows, *, version="2.1", page=1, total=1, **changes):
         "coding_agent_index_version": version,
         "pagination": {
             "page": page,
-            "page_size": 200,
+            "page_size": 1 if total > 1 else 200,
             "total_pages": total,
             "has_more": page < total,
         },
@@ -216,6 +216,35 @@ class ArtificialAnalysisTests(unittest.TestCase):
         ]:
             with self.subTest(second=second), self.assertRaises(CollectionError):
                 self.pages[1] = second
+                self.collect()
+
+    def test_an_incomplete_response_cannot_pass_as_a_smaller_board(self):
+        first = board([FORGE], total=2)
+        second = board([ANVIL], page=2, total=2)
+        same_id = (PATCHES, (PATCHES[0], TERMINAL[1]), QUESTIONS)
+        same_family = (PATCHES, ("frontiercode-v1", "FrontierCode-AA 1.0"), QUESTIONS)
+        for pages in [
+            [board([FORGE], total=3), second],
+            [first, {**second, "pagination": {**second["pagination"], "page_size": 2}}],
+            [{**first, "pagination": {**first["pagination"], "page_size": 2}}, second],
+            [first, board([ANVIL, {**ANVIL, "id": "more"}], page=2, total=2)],
+            [board([{**FORGE, "index_components": 4}])],
+            [board([{**FORGE, "index_components": 0}])],
+            [board([{**FORGE, "evaluations_completed": 2}])],
+            [board([{**FORGE, "evaluations_completed": "3"}])],
+            [board([{**FORGE, "evaluations": FORGE["evaluations"][:2]}])],
+            [board([row("a1", "Forge", "Alpha", "", 55, (50, 60), COMPONENTS[:2])])],
+            [board([row("a1", "Forge", "Alpha", "", 55, (50, 60, 55), same_id)])],
+            [board([row("a1", "Forge", "Alpha", "", 55, (50, 60, 55), same_family)])],
+            [board([row("a1", "Forge", "Alpha", "", None, (None, None, None))])],
+            [
+                json.dumps(board([FORGE])).replace(
+                    '"score": 45', '"score": 42, "score": 45'
+                )
+            ],
+        ]:
+            with self.subTest(pages=pages), self.assertRaises(CollectionError):
+                self.pages = pages
                 self.collect()
 
     def test_a_changed_format_never_returns_a_partial_board(self):

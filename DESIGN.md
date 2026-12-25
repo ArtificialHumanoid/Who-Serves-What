@@ -979,9 +979,9 @@ leaderboard without fetching the source, verifying the attribution, or
 saving a record of the run. The [host collectors](#host-sources) check
 adapter support separately.
 
-The [automated refresh](#automated-refreshes) reads the two host catalogs daily
-and the published tables on demand. It records the evidence for each row, score,
-and count.
+The [automated refresh](#automated-refreshes) reads two host catalogs and
+three published tables daily. It records the evidence for each row, score,
+and count. The dated copy of AA’s board remains pinned to one commit.
 
 Benchmark Heaven [stages daily updates][refresh]. Its [observation API][observations]
 distinguishes measured, self-reported, and derived scores. Each observation
@@ -1127,21 +1127,26 @@ a different source that the comparison omitted.
 
 ## Automated refreshes
 
-[`refresh.run`](src/who_serves_what/refresh.py) begins
-[issue #5](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/5).
-It collects the chosen sources, compares each with the last accepted
+[`refresh.run`](src/who_serves_what/refresh.py) collects the chosen
+sources, compares each with the last accepted
 snapshot, and returns the next snapshot, a report, and the pages it read.
 It writes nothing. Storing and publishing are separate steps, so every
 run is a dry run until its result is saved.
 
-The [refresh workflow](.github/workflows/refresh.yml) runs it daily and on
-demand for the CoreWeave and Fireworks catalogs. A new reading of the [published
-tables](#published-tables) behind the bundled results is accepted only when
-somebody calls `refresh.run` with their names. The
-[weekly check](#newer-benchmark-versions-and-models) reads the same tables and
-compares them with the shipped reading. A collector for [AA’s coding
-agent board](#artificial-analysis-scores) runs with the caller’s key and stays
-out of the published copy.
+The [refresh workflow](.github/workflows/refresh.yml) calls `refresh.daily`
+daily and on demand for CoreWeave, Fireworks, and the three
+[published tables](#published-tables) that can go into the public snapshot.
+For the first check of each table, it starts with the accepted reading in
+the package. A correction therefore keeps the earlier evidence even when
+the previous publication covered only the two hosts. Subsequent checks
+start with the last publication. The report compares its revision with
+that publication’s revision. The package keeps its dated readings.
+
+The [weekly check](#newer-benchmark-versions-and-models) compares all four
+tables with the package and looks for newer editions. The separate
+[private job](#artificial-analysis-scores) follows AA’s live coding agent
+board. [Issue #5](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/5)
+tracks the rollout.
 
 ### Records and evidence
 
@@ -1231,8 +1236,8 @@ Both hashes detect damage and stale copies. Neither is a signature.
 4. Hold the source if anything is
    [left to a maintainer](#changes-left-to-a-maintainer).
 5. Collect again after `recheck_after` seconds. The second read has to
-   show the same additions, corrections, and absences, and the same date for
-   each published table. The workflow waits 60 seconds.
+   confirm every staged value, including unchanged rows, the absences,
+   and each published table’s date. The workflow waits 60 seconds.
 6. Accept the staged changes. A row that only the second read shows waits
    for the next run.
 
@@ -1255,7 +1260,8 @@ maintainer.
 
 For a cell of a web page or a count of labels, step 2 uses the collector’s own
 parser. It confirms that the recorded page gives the quote at that place, and
-that the place is in the record’s own column or category. That the parser reads
+that the place matches the record’s benchmark row and column or the
+file, category, and label of the count. That the parser reads
 a page correctly rests on its tests, and on the first reading, which gave the
 same 45 numbers that maintainers had entered by hand until then.
 
@@ -1286,8 +1292,8 @@ page is not reported.
 | CoreWeave serverless | Base ID, maximum rank | Upload requirements, which the guide states in prose |
 | Fireworks serverless | Base ID, display name, adapters loaded at once | Rank limits, which combine the table with the import rule. Targets, which come from a second table |
 | Fireworks dedicated | Base ID, display name | Rank limits, which the import rules state in prose |
-| AA scores | Each score and each input of an index | AA’s row ID, the benchmark and its version, and the names of the model release and agent setup |
-| Published tables | Each score and its column, each count with its total and its category, and each input of the captured index | The benchmark that a row measures and its version, the agent setup that a place in the capture belongs to, and the date |
+| AA scores | Page, row ID, model and agent, component name, edition, identifier, harness version, score, and index inputs on that row | How model and agent names are parsed and which task each component measures |
+| Published tables | Each score with its row and column, each count with its file, label, total, and category, and each input of the captured index | The task and version assigned to a row, the agent setup in the dated capture, and the date |
 
 That a host accepts adapters trained elsewhere comes from sentences in its
 guides. The collector requires those sentences, and the record does not quote
@@ -1300,6 +1306,8 @@ them.
 | `new_edition`, `retired_edition` | A benchmark or index version appears or disappears |
 | `relabelled` | A score keeps its row ID and changes its model release or agent setup, also when it returns after an absence |
 | `identity_changed` | A score with the names of a row that left, in this run or an earlier one, appears under another ID |
+| `configuration_changed` | A result keeps its ID but changes its harness version, benchmark identifier, provider, or the configuration whose scores it shares |
+| `missing_score` | AA lists a null in place of a measured score or index |
 | `still_named` | An offer leaves the result, the collector read no table row for its base, and the page still names the base |
 | `mass_withdrawal` | More than ten of a source’s records, or more than half of them, disappear in one run |
 | `derived_mismatch` | AA’s index differs from the mean of its components by more than rounding allows |
@@ -1311,7 +1319,7 @@ Each item’s `id` is a hash of its source and its content. Passing the
 is approved, the source keeps its last accepted data, and the summary
 lists what it proposes.
 
-- The first six reasons describe a change to the accepted data. Their
+- The reasons through `mass_withdrawal` describe changes to accepted data. Their
   `id` also covers the accepted state that the change departs from, so the
   same change at a later date needs a new approval.
 - The last four describe the source as it stands, and the `id` lasts while
@@ -1348,7 +1356,7 @@ If a retired edition returns, that waits for a maintainer as well. The rows
 it lists again rejoin the accepted ones with their history, and its other
 frozen rows are dated as withdrawn.
 
-A harness version that changes on the same row counts as a correction.
+After approval, a new harness version on the same row counts as a correction.
 The earlier score stays in the history with the harness version that
 produced it.
 
@@ -1380,18 +1388,18 @@ out, and which steps a maintainer does. Each run adds the list to its report,
 and its summary ends with it as a table. A published table that the run’s
 snapshot lacks is listed as the package ships it.
 
-A run on December 23, 2026, gave this list, with the counts of the shipped
-reading for the last four.
+The public schedule covers five sources. Counts below come from a local
+run on December 25, 2026, and the shipped copy of the dated agent board.
 
 | Source | Refreshed | Covers | Leaves out |
 | --- | --- | --- | --- |
 | [CoreWeave’s serverless LoRA guide][cw] | Daily | 5 serverless offers | Dedicated deployments, and any base that the guide lists only outside its table of supported bases |
 | [Fireworks’ LoRA documentation][fs] | Daily | 36 dedicated offers, 3 serverless offers, and 4 unsettled bases | Any base that the documentation lists only outside the tables of its serverless guide and its training page. The daily run has no key, so it does not ask the List Models API |
-| [AA’s coding agent board][aa-api] | On demand, because the API needs a key and AA’s terms keep its scores out of the published copy | Nothing until a run with a key | AA’s other boards, and any change of method that keeps the version name |
-| [Qwen3.8-27B model card][qwen] | On demand, because the table belongs to a dated release and its last reading ships with the package. This also holds for the next three | 1 comparison with 5 results | The card’s other benchmarks |
-| [OpenAI’s launch table for GPT-6.3 Astra][openai] | On demand | 4 comparisons with 16 results | The table’s five other benchmarks and its costs |
+| [AA’s coding agent board][aa-api] | On demand with a key, or daily in a configured private deployment | Nothing until a run with a key | AA’s other boards and changes of method that leave the recorded fields intact |
+| [Qwen3.8-27B model card][qwen] | Daily | 1 comparison with 5 results | The card’s other benchmarks |
+| [OpenAI’s launch table for GPT-6.3 Astra][openai] | Daily | 4 comparisons with 16 results | The table’s five other benchmarks and its costs |
 | [Benchmark Heaven’s capture of AA’s coding agent board][capture] | On demand | 4 comparisons with 16 results | 74 of the 78 agent setups in the capture |
-| [Human labels of XSTest answers][labels] | On demand | 2 comparisons with 8 results | The file with GPT-4’s answers, and in the other four files refusals of harmless prompts, answers to harmful ones, and partial refusals |
+| [Human labels of XSTest answers][labels] | Daily | 2 comparisons with 8 results | The file with GPT-4’s answers, and in the other four files refusals of harmless prompts, answers to harmful ones, and partial refusals |
 
 The inventory also lists five sources checked `by_hand`. The [Codex
 access table][daybreak-table] and [Responses API guide][daybreak-api]
@@ -1407,10 +1415,9 @@ For the three [provider terms](#provider-terms) documents, `covers["terms"]`
 lists each reading’s URL, clause count, check time, and provider dates.
 `source_date` is the latest reading’s stated revision date.
 
-**Frequency.** `refreshed` is the intended frequency. Unless a caller names
-sources, `refresh.run` collects those called `daily`. The workflow names none,
-so this declaration decides what the scheduled run reads. How often a source
-was confirmed in fact comes from its runs. `health` keeps the time and the
+**Frequency.** `refreshed` gives the public schedule. `refresh.daily` collects
+the sources marked `daily`. `refresh.run` defaults to the two hosts.
+Recorded runs show how often a check confirmed the source. `health` keeps the time and the
 outcome of the latest 30, and for each run since when the source had been
 unconfirmed. `runs` gives how many were recorded, how many confirmed the source,
 how many of those changed it, and the longest time without a confirmation. A run
@@ -1427,12 +1434,11 @@ types counts once. `leaves_out` is a sentence in the code, and a maintainer
 has to keep it true. A collector without an entry fails the tests. A source
 that this version does not know is listed by its name, without counts.
 
-**Manual steps.** A daily source leaves two: decide on the changes that a run
-holds, and adapt the collector when the source changes its format. A run of AA’s
-board also has to be started with a key. For a published table, a maintainer
-also reads what the [weekly check](#newer-benchmark-versions-and-models) lists,
-chooses what to take from a newer table, starts each run, and commits the
-reading that it accepts. Nobody types a score or a count.
+**Manual steps.** A maintainer decides on held changes and adapts collectors
+to new formats. The maintainer also reviews the
+[weekly check](#newer-benchmark-versions-and-models), describes new tables,
+and chooses which readings to ship with the package. Daily corrections
+reach snapshot readers without a package release or manual transcription.
 
 Prices and measurements for [provider comparisons](#provider-comparisons) come
 from the caller and have no entry.
@@ -1468,15 +1474,16 @@ Publishing runs take turns, because each has to start from the snapshot
 that the previous one published. When several wait, GitHub keeps the
 latest and cancels the others.
 
-`refresh.save` stores the pages a run read under their hashes. It replaces
-each file in one step and writes the snapshot last, so a write that fails
-leaves the earlier snapshot in place. The workflow does not keep the
+`refresh.save` stores the pages a run read under their hashes. It checks
+the bytes of each staged file before replacing its predecessor and writes
+the snapshot last. A failed write leaves the earlier snapshot in place.
+The public workflow does not keep the
 pages, because both hosts’ terms restrict copying their content
 ([Fireworks][fw-terms], [CoreWeave][cw-aup]). A run reads the Markdown
 pages that each documentation site lists for automated readers
-([CoreWeave][cw-llms], [Fireworks][fw-llms]). It reads six pages, and it
-reads a source’s pages once more when that source changed. The published
-snapshot quotes only the rows that name a base and links to their pages.
+([CoreWeave][cw-llms], [Fireworks][fw-llms]). It reads six pages for the
+hosts and nine for the benchmark tables, and reads a changed source again.
+The public snapshot quotes the relevant rows, cells, and counts.
 
 ### Operating the workflow
 
@@ -1518,7 +1525,7 @@ snapshot quotes only the rows that name a base and links to their pages.
   notice goes to whoever enabled it.
 - **Time limits.** A read waits up to 20 seconds for each part of a response,
   so a host that keeps sending slowly holds up the whole run. The collecting
-  step stops after 12 minutes, the read-back after 20, and the two steps that
+  step stops after 20 minutes, the read-back after 20, and the two steps that
   read or write the `snapshots` branch after 2. A step that reaches its limit
   fails the run. If GitHub cancels a job instead, for example because its
   runner stalled, the run ends as cancelled, and a notice for failed runs only
@@ -1546,9 +1553,9 @@ snapshot quotes only the rows that name a base and links to their pages.
   published file without a token. A limit on anonymous reads can
   therefore fail a run before it publishes, or at the read-back after the
   push.
-- **Withheld sources.** The published copy is the next run’s accepted
-  state. A withheld source would start over in every scheduled run, so
-  the workflow collects none.
+- **Withheld sources.** The public job refuses a previous snapshot with
+  restricted or unknown sources before collection. Its report and staging
+  artifact are public too. The private job keeps its own history.
 
 ### Published tables
 
@@ -1710,19 +1717,52 @@ reads `GET /api/v2/language/agents/coding` with the caller’s own key, which
 has to be a Pro or Commercial key. The project has no key, so the collector
 has run only against simulated responses in the documented format.
 
-AA’s [Data Platform Terms][aa-data], version 1.1 of August 19, 2026,
-license the API’s data for internal use and restrict republishing it.
-`refresh.publication` therefore withholds these records, and the workflow
-does not collect them. Publishing them from this project requires AA’s
-written consent.
+AA’s [Data Platform Terms][aa-data], sections 2.3–2.5, restrict both
+redistribution and use in benchmarking products. The public workflow has
+no access to a key or private directory. `refresh.publication` withholds
+the live records and the dated capture. Publishing AA scores here requires
+written permission covering the intended use and distribution.
+
+For authorized internal use, the same schedule can run
+[`refresh.private_board`](README.md#artificial-analysis-scores) in a
+separate private deployment.
+
+1. Use a private repository with trusted writers, `Dev` as its default
+   branch, and a dedicated persistent Linux runner with Python 3.10 or
+   newer. Give that runner a unique label and set the repository variable
+   `WSW_PRIVATE_BOARD_RUNNER` to it. Store `ARTIFICIAL_ANALYSIS_API_KEY`
+   as a secret there. Restrict access to the authorized reader.
+2. Run **Refresh** manually from `Dev` with `dry_run`. Only the private
+   job runs. It skips pull requests, writes no snapshot during a dry run,
+   and sends only the status, counts, review IDs, and reasons to the
+   summary. Inspect the proposed rows on the runner with the
+   [private preview](README.md#artificial-analysis-scores).
+3. Start an empty history once with `first_publication`. The job stores
+   the full report, evidence, and snapshot under
+   `~/.local/state/who-serves-what/<repository-id>/artificial_analysis`
+   and reads the snapshot back to check the whole copy. It uploads no
+   files. Use this directory for local previews and rankings too.
+4. Subsequent runs use the same directory. A missing history stops the
+   job. Restore it before the next run. A failed or held source keeps
+   its accepted data and raises an alert. Review `report.json` locally
+   before using `approve` in a manual run. Keep the runner, backups,
+   and the retention period within the scope of your authorization.
 
 The collector takes the index version from `coding_agent_index_version`
 and each component’s edition from its name, such as `Terminal-Bench 4.1`.
 A component without a version in its name takes the index version. The
-row schema documents scores from 0 to 100, while the endpoint’s
-description mentions a scale from 0 to 1. The collector expects 0 to 100.
+row schema and example in the [API specification][aa-schema] use 0 to
+100, while the endpoint description gives 0 to 1 for component scores.
+The collector expects 0 to 100.
 It rejects a board whose scores all lie at or below 1, and it sends an
 index that disagrees with its components to review.
+
+Page size, total pages, tier, and edition must stay fixed. Only the last
+page can be short. Repeated JSON fields, duplicate benchmark families or
+identifiers, incomplete component lists, and counts that disagree with
+measured results fail the source. So does a board without measurements.
+A null for a pending measurement keeps the agent unranked on that
+benchmark. A null that replaces a score waits for review.
 
 ### Refreshes at Benchmark Heaven and Every Eval Ever
 
@@ -1736,24 +1776,29 @@ Ever calls it an adapter, which has nothing to do with a LoRA adapter.
 
 | | Benchmark Heaven | Every Eval Ever | Who-Serves-What |
 | --- | --- | --- | --- |
-| Schedule | Daily at 05:17 UTC, with a dry-run option. A price watch can start another run that reads prices only | Daily at 03:17 UTC, and on demand for one source or all, with a dry-run option. Each source is due daily or weekly | Daily at 06:23 UTC and on demand. Pull requests and library calls are dry runs. A [weekly check](#newer-benchmark-versions-and-models) publishes nothing |
-| Sources | The benchmark boards and vendor reports in its registry, DesignArena’s boards, Epoch’s capability scores, usage statistics from OpenRouter and Chutes, OpenRouter’s table of its providers’ data policies, and prices from OpenRouter and 16 provider catalogs | 28 scheduled collectors for leaderboards and other published results. It lists no provider’s offers | The LoRA documentation of two hosts. A library call can also read four published tables, and AA’s board with a key. The weekly check reads those tables and Every Eval Ever’s records. A maintainer checks two pages for the [access rules](#model-access) |
+| Schedule | Daily at 05:17 UTC, with a dry-run option. A price watch can start another run that reads prices only | Daily at 03:17 UTC, and on demand for one source or all, with a dry-run option. Each source is due daily or weekly | Daily at 06:23 UTC and on demand. Pull requests run the public checks without publishing. A [weekly check](#newer-benchmark-versions-and-models) publishes nothing |
+| Sources | The benchmark boards and vendor reports in its registry, DesignArena’s boards, Epoch’s capability scores, usage statistics from OpenRouter and Chutes, OpenRouter’s table of its providers’ data policies, and prices from OpenRouter and 16 provider catalogs | 28 scheduled collectors for leaderboards and other published results. It lists no provider’s offers | Two host catalogs and three tables in the public job. AA’s live board in a private deployment. The weekly check reads all four tables and Every Eval Ever’s records. A maintainer checks access policies and provider terms |
 | Evidence | Captured response bodies, each with its address, time, and hash. Each observation adds its dates and its [location in the source][observations] | Captured responses, each with its address, size, and hash, in a private dataset. For a source already hosted at a fixed revision, only the address and the revision. A public record names its source, the retrieval time, and the run that added it | The address, time, hash, location, and quoted row, cell, number, or count in each record. Only a private run stores the pages |
 | Checking a value | A program compares every number from its main sources, such as OpenRouter and AA’s coding agent board, with the captured body. A producer model and a critic model from another family review the collector of each main source with one or two example rows, each changed score of the other boards in the registry, and each vendor claim. If the review gives no usable answer, the program’s check suffices for a main source. Prices from the provider catalogs and Epoch’s scores get neither check in the repository’s code | A validator checks the format, and that each score lies within the range given for its metric. A few collectors also check a score against the source’s own counts, outputs, or logs. No step for all sources compares a score with the captured response | Every quoted location is read again in the captured page, and a second read has to agree. No model takes part |
 | Reordered tables | Unique identities survive reordering. A missing identity fails unless a reviewed record withdraws it, and a duplicate fails unless its rows are unchanged | The order of a list does not matter when a record is compared with earlier ones. A record that stores its rank counts as new when the rank changes. Two records in one run that differ only in ID and retrieval time fail it | Unique identities survive reordering, and duplicates fail. A row that a host or AA’s board no longer lists counts as withdrawn after a second read. A published table that lacks a described row fails |
 | Withdrawn offers | An offer at OpenRouter is dated when still absent after a 60-second re-check. The run fails if OpenRouter loses more than 10 models or 2%, whichever is larger, or more than 5% of the endpoints. Retirements announced in advance do not count. Most collectors of a provider’s own catalog drop a missing model without a date, and keep the earlier copy if more than half of its models are missing | Does not collect offers | Dated when a second read after 60 seconds agrees. The source waits for a maintainer if it loses more than 10 offers, or more than half of them, or if no row for a lost base was read and its page still names it |
 | Withdrawn scores | Require review, apart from a small fall in the number of AA’s results. The earlier value stays on record, and an estimate made from it is marked as no longer published | The record stays and is not marked | For AA’s board, dated when a second read agrees, with the same limits on losses. A published table fails, and its accepted scores stay |
 | Changed scores | The new observation replaces the earlier one, after a review unless it comes from a main source. A dated copy of every accepted state of the scores is kept | A new record beside the earlier one, which stays | The record takes the new value, and `history` keeps the earlier one with its evidence |
-| Version and method changes | Require review | No check covers all sources. AA’s index had version 5 in the run of December 18 and 5.1 in that of December 19, and both were published under the same name. A few collectors stop when a definition or a task set changes, and most of those are switched off. Of the scheduled ones, Terminal-Bench-Science’s accepts only release 0.1, and LM Harmony’s leaves out a task that it does not know and reports it | A new version on AA’s board waits for a maintainer’s approval, which names the edition and the accepted state it replaces. A published table whose row names another version fails until a maintainer describes it. The weekly check lists newer versions that Every Eval Ever’s records name. A change of method that keeps the version name goes unnoticed |
+| Version and method changes | Require review | No check covers all sources. AA’s index had version 5 in the run of December 18 and 5.1 in that of December 19, and both were published under the same name. A few collectors stop when a definition or a task set changes, and most of those are switched off. Of the scheduled ones, Terminal-Bench-Science’s accepts only release 0.1, and LM Harmony’s leaves out a task that it does not know and reports it | New AA editions, benchmark identifiers, and harness versions wait for review. Method changes that leave the recorded fields intact can go unnoticed. A published table with a new row label needs a description. The weekly check lists newer versions that Every Eval Ever names |
 | Failures | The candidate is quarantined and the accepted observation keeps its date. The run stops if OpenRouter’s models and prices or DesignArena’s boards cannot be read or are rejected, or if AA’s coding agent board cannot be read. If only the usage statistics are rejected, the run keeps their earlier copy and continues. The first failed run posts to an internal board, and a message follows the second in a row unless an automatic repair is under way | Each collector fails alone, and the workflow fails with it. A collector that accounts for every row it dropped publishes the others | The source keeps its accepted data and dates. The run fails on the first alert |
-| Publication | A pass is bound to the dataset’s hash and commit, and the deployment is checked against the expected dataset | Valid records go straight to the public dataset. A bad batch is corrected afterwards, and each record names its run for that purpose | The revision is the hash of the data, and the checksum identifies the copy. The workflow reads the published file back at two addresses and requires both |
+| Publication | A pass is bound to the dataset’s hash and commit, and the deployment is checked against the expected dataset | Valid records go straight to the public dataset. A bad batch is corrected afterwards, and each record names its run for that purpose | The public job checks the revision and checksum at both the commit and branch addresses. The private job reads its local snapshot back and compares it with the accepted copy |
 
 Both other projects cover far more sources. Benchmark Heaven has models review
 the collectors of its main sources and every changed score of the other boards
 in its registry. Every Eval Ever takes in results from many publishers in one
-format and publishes them unattended. This project covers two hosts with checks
-that need no model, and its published snapshot quotes the table row behind every
-offer.
+format and publishes them unattended. In a December 25, 2026 rehearsal,
+the public workflow started from the host-only publication. It confirmed
+48 host records, including four unsettled bases, 21 scores, and eight
+counts. It reported no corrections or alerts. Its first combined
+revision, `a4e6c839461c`, reached a temporary Git remote. Both the commit
+and branch addresses returned the expected revision and checksum.
+Retrying publication made no further commit. A separate private run with
+two simulated agents accepted eight scores and found no change on replay.
 
 #### How sources are tracked
 
@@ -1778,25 +1823,23 @@ therefore work out from public files how often such a source was confirmed. Ever
 Eval Ever’s reports are private, but its public workflow runs show how each
 collector ended.
 
-This project’s inventory is short. It holds two daily sources, AA’s board, whose
-record stays out of the published snapshot, four published tables, two
-access policy pages, and three documents on provider terms. A [weekly
+This project’s inventory holds two host catalogs, AA’s board, four
+published tables, two access policy pages, and three documents on
+provider terms. A [weekly
 check](#newer-benchmark-versions-and-models) of Every Eval Ever’s records looks
 for newer versions of their benchmarks.
 
 ### Work that remains
 
-- The [weekly check](#newer-benchmark-versions-and-models) compares the
-  [published tables](#published-tables) with the shipped reading and ships
-  nothing. A maintainer calls `refresh.run` with their names and commits the
-  result. AA’s board needs a key and AA’s consent before any automated
-  publication.
-- The collector for AA’s board has not run against the live API.
+- A maintainer still chooses which dated comparisons ship with the
+  package. The public snapshot can carry corrections in the meantime.
+- AA’s private job has run against simulated responses. The project has
+  no live key or written permission to distribute this board.
 - An alert is a failed workflow run. No issue or message is opened, and
   nothing outside GitHub notices a schedule that stopped.
-- The evidence check does not establish which table of a page a quoted
-  row belongs to. For a score, it compares the number and not the row ID or
-  the benchmark beside it.
+- The host evidence check does not establish which table of a page a
+  quoted row belongs to. The dated capture of AA’s board still relies on
+  the collector to identify the agent beside a score.
 - Rank rules, Fireworks’ targets, CoreWeave’s upload requirements, and the
   sentences by which a host accepts adapters trained elsewhere have no quote
   and are not compared with the captured page. When only such a rule changes,
@@ -1957,6 +2000,7 @@ equivalent experiments.
 [openai-feed]: https://openai.com/news/rss.xml
 [xstest-feed]: https://github.com/paul-rottger/xstest/commits/main.atom
 [aa-api]: https://artificialanalysis.ai/data-api/docs
+[aa-schema]: https://artificialanalysis.ai/api/v2/openapi
 [aa-data]: https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf
 [bh-daily]: https://github.com/fstandhartinger/model-market-comparison/blob/4c720311b8047e6957577305dddbbb5e9aee4b73/ops/daily/README.md
 [eee-cron]: https://github.com/evaleval/every_eval_ever/blob/39352319c9b51524251d9c5d3f4f879540037b06/every_eval_ever/cron/README.md
