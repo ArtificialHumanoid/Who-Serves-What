@@ -265,6 +265,19 @@ class ArtificialAnalysisTests(unittest.TestCase):
             ):
                 self.collect()
 
+    def test_unidentified_rows_cannot_hide_a_board_without_usable_measurements(self):
+        pending = row("c3", "Lathe", "Gamma 3", "", None, (None, None, None))
+        unnamed = {**FORGE, "model": None, "model_label": None}
+        scaled = row("d4", "Plane", "Delta 4", "", 0.57, (0.45, 0.60, 0.66))
+        for rows in [
+            [{**pending, "model": None, "model_label": None}],
+            [unnamed, pending],
+            [unnamed, scaled],
+        ]:
+            with self.subTest(rows=rows), self.assertRaises(CollectionError):
+                self.pages = [board(rows)]
+                self.collect()
+
     def test_a_changed_format_never_returns_a_partial_board(self):
         def changed(**changes):
             return board([FORGE, {**ANVIL, **changes}])

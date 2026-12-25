@@ -214,7 +214,8 @@ def collect(*, api_key):
         "index", "coding", _INDEX, version, unit="points", basis="derived", **dated
     )
     components, unassigned, index_components = {}, {}, {}
-    review, seen, labels, stated = [], set(), {}, []
+    review, seen, labels = [], set(), {}
+    stated, unidentified = [], []
     for page, rows in enumerate(pages, 1):
         for position, row in enumerate(rows):
             uid = _field(row, "id", str)
@@ -222,10 +223,6 @@ def collect(*, api_key):
                 raise CollectionError("Duplicate row in the coding agent board")
             seen.add(uid)
             model, agent = _participant(row)
-            if model is None:
-                review.append({"reason": "unidentified_model", "row": uid})
-                continue
-            labels.setdefault((model, agent), []).append(uid)
             participant = {
                 "id": uid,
                 "model_version": model,
@@ -244,9 +241,12 @@ def collect(*, api_key):
                 families.add(family)
                 by_slug[slug] = name
                 score = _score(evaluation, "score")
-                stated.append(score)
+                harness = _field(evaluation, "agent_version", str, optional=True)
                 pointer = f"{where}/evaluations/{item}/score"
                 inputs.append({"benchmark": name, "score": score, "pointer": pointer})
+                # Even a row omitted from the rankings must describe the same index.
+                if model is None:
+                    continue
                 if family not in _FAMILIES:
                     unassigned[name] = slug
                     continue
@@ -268,7 +268,6 @@ def collect(*, api_key):
                         **dated,
                     ),
                 )
-                harness = _field(evaluation, "agent_version", str, optional=True)
                 comparison["results"].append(
                     {
                         **participant,
@@ -283,7 +282,8 @@ def collect(*, api_key):
                 )
             # A missing evaluation and an explicit null are different. Even
             # an incomplete agent must name the benchmarks still outstanding.
-            completed = sum(given["score"] is not None for given in inputs)
+            scores = [given["score"] for given in inputs]
+            completed = sum(score is not None for score in scores)
             if (
                 _count(row, "index_components") != len(inputs)
                 or _field(row, "evaluations_completed", _Number) != str(completed)
@@ -298,7 +298,12 @@ def collect(*, api_key):
                 )
             index_components = by_slug
             score = _score(row, "coding_agent_index")
-            stated.append(score)
+            if model is None:
+                unidentified.extend([score, *scores])
+                review.append({"reason": "unidentified_model", "row": uid})
+                continue
+            labels.setdefault((model, agent), []).append(uid)
+            stated.extend([score, *scores])
             index["results"].append(
                 {
                     **participant,
@@ -310,23 +315,25 @@ def collect(*, api_key):
                     },
                 }
             )
-            if score is not None:
-                scores = [given["score"] for given in inputs]
-                if not _consistent(score, scores):
-                    # The components are part of what a maintainer accepts.
-                    review.append(
-                        {
-                            "reason": "derived_mismatch",
-                            "row": uid,
-                            "index": score,
-                            "components": {
-                                given["benchmark"]: given["score"] for given in inputs
-                            },
-                        }
-                    )
-    if stated and all(score is None for score in stated):
+            if score is not None and not _consistent(score, scores):
+                # The components are part of what a maintainer accepts.
+                review.append(
+                    {
+                        "reason": "derived_mismatch",
+                        "row": uid,
+                        "index": score,
+                        "components": {
+                            given["benchmark"]: given["score"] for given in inputs
+                        },
+                    }
+                )
+    # A board with only unidentified models goes to review. Otherwise,
+    # the rows eligible for ranking must establish the scale on their own.
+    measured = (Fraction(s) for s in (stated or unidentified) if s is not None)
+    highest = max(measured, default=None)
+    if highest is None:
         raise CollectionError("The coding agent board contains no measurements")
-    if max((Fraction(s) for s in stated if s is not None), default=100) <= 1:
+    if highest <= 1:
         # The endpoint's description mentions a 0–1 scale. Its schema uses 0–100.
         raise CollectionError("The coding agent board is not on the 0–100 scale")
     review.extend(
@@ -343,9 +350,7 @@ def collect(*, api_key):
         for (model, agent), rows in sorted(labels.items())
         if len(rows) > 1
     )
-    weighted = (
-        ", ".join(sorted(index_components.values())) or "each component benchmark"
-    )
+    weighted = ", ".join(sorted(index_components.values()))
     index["credit"] = f"Equal weight for {weighted}."
     index["settings"] = f"{edition}, complete agents with their own tools."
     index["formula"] = _FORMULA

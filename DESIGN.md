@@ -1734,7 +1734,9 @@ separate private deployment.
    branch, and a dedicated persistent Linux runner with Python 3.10 or
    newer. Give that runner a unique label and set the repository variable
    `WSW_PRIVATE_BOARD_RUNNER` to it. Store `ARTIFICIAL_ANALYSIS_API_KEY`
-   as a secret there. Restrict access to the authorized reader.
+   as a secret there. Restrict access to the authorized reader. If the
+   default branch changes, the next scheduled run fails its branch check
+   before checkout.
 2. Run **Refresh** manually from `Dev` with `dry_run`. Only the private
    job runs. It skips pull requests, writes no snapshot during a dry run,
    and sends only the status, counts, review IDs, and reasons to the
@@ -1763,7 +1765,9 @@ index that disagrees with its components to review.
 Page size, total pages, tier, and edition must stay fixed. Only the last
 page can be short. Each row in the index must pair the same benchmark
 identifiers with the same names and editions, in any order, even across
-pages and for pending scores. A board mixing Terminal-Bench 4.1 and 4.2
+pages and for pending scores. These checks also apply to rows without
+a model name, even after a maintainer approves leaving them out of the
+rankings. A board mixing Terminal-Bench 4.1 and 4.2
 therefore fails even if every row has three components and the right mean.
 Repeated JSON fields, duplicate benchmark families or identifiers within
 a row, incomplete component lists, and counts that disagree with measured

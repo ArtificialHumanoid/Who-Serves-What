@@ -1035,12 +1035,17 @@ from who_serves_what import rankings, refresh
 
 snapshot = refresh.published()
 reports = refresh.reports(snapshot)
+score_snapshot = snapshot if "qwen_card" in snapshot["data"] else refresh.bundled()
 board = rankings.leaderboard(
     "terminal", "Terminal-Bench", "2.1",
-    evaluations=refresh.evaluations(snapshot),
+    evaluations=refresh.evaluations(score_snapshot),
     reports=reports.values(), hosts=["CoreWeave", "Fireworks"],
 )
 ```
+
+Older snapshots contain only host catalogs. In that case the example pairs
+the published offers with the Qwen scores shipped in the package. Check
+`board["source_url"]` and `board["source_date"]` for the reading used.
 
 `refresh.published` raises `CollectionError` if the snapshot fails its
 `revision` or its `checksum`. Pass `revision=` to require particular data,

@@ -34,8 +34,12 @@ concurrency:
 jobs:
   collect:
     name: Collect and check
-    # A private board deployment has no public snapshot branch to maintain.
-    if: github.event.repository.visibility != 'private' || vars.WSW_PRIVATE_BOARD_RUNNER == ''
+    # On a private deployment, a schedule on the wrong branch would skip both
+    # jobs. Run the hosted branch check in that case. It fails before checkout.
+    if: >-
+      github.event.repository.visibility != 'private' ||
+      vars.WSW_PRIVATE_BOARD_RUNNER == '' ||
+      (github.event_name == 'schedule' && github.ref != 'refs/heads/Dev')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:

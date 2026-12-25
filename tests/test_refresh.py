@@ -1770,6 +1770,22 @@ class DailyRefreshTests(unittest.TestCase):
             ),
         ]
 
+    def test_published_snapshot_example_uses_the_card_when_it_is_available(self):
+        readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+        section = readme.split("\n### Read the published snapshot\n", 1)[1]
+        example = section.split("```python\n", 1)[1].split("```", 1)[0]
+        hosts = refresh.run(now=_FIRST_RUN, replay=pages())["snapshot"]
+        daily = refresh.daily(hosts, now=_NEXT_RUN, replay=self.readings())
+        combined = daily["snapshot"]
+        for snapshot, expected in [(hosts, refresh.bundled()), (combined, combined)]:
+            with self.subTest(sources=list(snapshot["data"])):
+                body = json.dumps(refresh.publication(snapshot))
+                scope = {}
+                with patch.object(refresh, "read", return_value=body):
+                    exec(example, scope)  # noqa: S102 - test the checked-in example
+                card = expected["data"]["qwen_card"]["editions"][0]
+                self.assertEqual(scope["board"]["source_url"], card["source_url"])
+
     def test_upgrade_checks_the_shipped_reading_and_preserves_both_revisions(self):
         old = refresh.run(now=_FIRST_RUN, replay=pages())["snapshot"]
         previous = refresh.publication(old)
@@ -1997,6 +2013,18 @@ class PrivateBoardTests(unittest.TestCase):
         self.assertIn("refresh.private_board(", job)
         self.assertNotIn("upload-artifact", job)
         self.assertNotIn("git push", job)
+
+    def test_a_private_schedule_on_the_wrong_branch_reaches_the_hosted_check(self):
+        workflow = Path(__file__).parents[1] / ".github" / "workflows" / "refresh.yml"
+        collect = workflow.read_text(encoding="utf-8").split("\n  collect:\n")[1]
+        condition, steps = collect.split("runs-on: ubuntu-24.04", 1)
+        self.assertIn(
+            "(github.event_name == 'schedule' && github.ref != 'refs/heads/Dev')",
+            condition,
+        )
+        before_checkout = steps.split("uses: actions/checkout@", 1)[0]
+        self.assertIn('if [ "$GITHUB_REF" != "refs/heads/Dev" ]', before_checkout)
+        self.assertIn("exit 1", before_checkout)
 
 
 class ScoreRefreshTests(unittest.TestCase):
@@ -2486,6 +2514,28 @@ class ScoreRefreshTests(unittest.TestCase):
                 self.assertEqual(result["snapshot"]["data"], accepted["data"])
                 (alert,) = result["report"]["alerts"]
                 self.assertEqual(alert["confirmed_at"], DAY[0])
+
+    def test_approving_an_unidentified_model_cannot_excuse_a_broken_board(self):
+        accepted = self.first()
+        missing = {**aa.ANVIL, "model": None, "model_label": None}
+        valid = aa.board([aa.FORGE, missing])
+        (item,) = self.run_scores(accepted, 1, valid)["report"]["review"]
+        self.assertEqual(item["reason"], "unidentified_model")
+        mixed = deepcopy(missing)
+        mixed["evaluations"][1]["name"] = "Terminal-Bench 4.2"
+        no_harness = deepcopy(missing)
+        del no_harness["evaluations"][1]["agent_version"]
+        incomplete = {**missing, "evaluations": missing["evaluations"][:2]}
+        for row in (mixed, incomplete, no_harness):
+            broken = aa.board([row, aa.FORGE])
+            for reads in [(broken,), (valid, broken)]:
+                with self.subTest(components=row["evaluations"], read=len(reads)):
+                    result = self.run_scores(accepted, 2, *reads, approved=item["id"])
+                    self.assertEqual(self.outcome(result)["status"], "failed")
+                    self.assertEqual(self.outcome(result)["removed"], [])
+                    self.assertEqual(result["snapshot"]["data"], accepted["data"])
+                    (alert,) = result["report"]["alerts"]
+                    self.assertEqual(alert["confirmed_at"], DAY[0])
 
     def test_confirmation_checks_the_approved_rows_even_if_they_move(self):
         twin = {**aa.FORGE, "id": "twin"}
