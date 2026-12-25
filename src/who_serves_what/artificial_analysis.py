@@ -213,7 +213,7 @@ def collect(*, api_key):
     index = _comparison(
         "index", "coding", _INDEX, version, unit="points", basis="derived", **dated
     )
-    components, unassigned, weighted = {}, {}, set()
+    components, unassigned, index_components = {}, {}, {}
     review, seen, labels, stated = [], set(), {}, []
     for page, rows in enumerate(pages, 1):
         for position, row in enumerate(rows):
@@ -233,16 +233,16 @@ def collect(*, api_key):
                 "details": _details(row),
             }
             where = f"/data/{position}"
-            inputs, families, slugs = [], set(), set()
+            inputs, families, by_slug = [], set(), {}
             for item, evaluation in enumerate(_field(row, "evaluations", list)):
                 name = _field(evaluation, "name", str)
                 match = _EDITION.fullmatch(name)
                 family, number = match.groups() if match else (name, None)
                 slug = _field(evaluation, "slug", str)
-                if family in families or slug in slugs:
+                if family in families or slug in by_slug:
                     raise CollectionError("Duplicate benchmark on one board row")
                 families.add(family)
-                slugs.add(slug)
+                by_slug[slug] = name
                 score = _score(evaluation, "score")
                 stated.append(score)
                 pointer = f"{where}/evaluations/{item}/score"
@@ -290,6 +290,13 @@ def collect(*, api_key):
                 or (version == "2.1" and len(inputs) < 3)
             ):
                 raise CollectionError("Incomplete components in the coding agent board")
+            # The same index must compare the same editions on every page.
+            # Match names to identifiers even when the scores are still pending.
+            if index_components and by_slug != index_components:
+                raise CollectionError(
+                    "Inconsistent components in the coding agent board"
+                )
+            index_components = by_slug
             score = _score(row, "coding_agent_index")
             stated.append(score)
             index["results"].append(
@@ -304,7 +311,6 @@ def collect(*, api_key):
                 }
             )
             if score is not None:
-                weighted.update(given["benchmark"] for given in inputs)
                 scores = [given["score"] for given in inputs]
                 if not _consistent(score, scores):
                     # The components are part of what a maintainer accepts.
@@ -337,11 +343,10 @@ def collect(*, api_key):
         for (model, agent), rows in sorted(labels.items())
         if len(rows) > 1
     )
-    index["credit"] = (
-        "Equal weight for "
-        + (", ".join(sorted(weighted)) or "each component benchmark")
-        + "."
+    weighted = (
+        ", ".join(sorted(index_components.values())) or "each component benchmark"
     )
+    index["credit"] = f"Equal weight for {weighted}."
     index["settings"] = f"{edition}, complete agents with their own tools."
     index["formula"] = _FORMULA
     return {

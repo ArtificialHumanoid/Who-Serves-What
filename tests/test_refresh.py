@@ -1956,6 +1956,20 @@ class PrivateBoardTests(unittest.TestCase):
             self.update(aa.board([aa.FORGE, aa.ANVIL]), day=1)
         self.assertEqual(refresh.load(self.root), accepted)
 
+    def test_a_mixed_index_cannot_start_or_replace_a_private_snapshot(self):
+        other = deepcopy(aa.ANVIL)
+        other["evaluations"][1]["name"] = "Terminal-Bench 4.2"
+        mixed = aa.board([aa.FORGE, other])
+        with self.assertRaises(CollectionError):
+            self.update(mixed, first_publication=True)
+        self.assertFalse(self.root.exists())
+        self.update(aa.board([aa.FORGE, aa.ANVIL]), first_publication=True)
+        accepted = refresh.load(self.root)
+        report = self.update(mixed, day=1)
+        (alert,) = report["alerts"]
+        self.assertEqual((alert["status"], alert["confirmed_at"]), ("failed", DAY[0]))
+        self.assertEqual(refresh.load(self.root)["data"], accepted["data"])
+
     def test_the_readback_checks_the_whole_copy_even_when_the_scores_are_unchanged(
         self,
     ):
@@ -2454,6 +2468,40 @@ class ScoreRefreshTests(unittest.TestCase):
                 self.assertEqual(list(result["snapshot"]["data"]), ["coreweave"])
                 json.dumps(result, ensure_ascii=False).encode()
 
+    def test_a_second_read_cannot_introduce_an_unreviewed_identity_change(self):
+        accepted = self.first()
+        first = aa.board([aa.FORGE])
+        for reason, extra in [
+            ("unidentified_model", {**aa.ANVIL, "model": None, "model_label": None}),
+            ("ambiguous_labels", {**aa.FORGE, "id": "twin"}),
+            ("identity_changed", {**aa.ANVIL, "id": "replacement"}),
+        ]:
+            with self.subTest(reason=reason):
+                again = aa.board([aa.FORGE, extra])
+                result = self.run_scores(accepted, 1, first, again)
+                outcome = self.outcome(result)
+                self.assertEqual(outcome["status"], "failed")
+                self.assertIn(reason, outcome["error"])
+                self.assertEqual(outcome["removed"], [])
+                self.assertEqual(result["snapshot"]["data"], accepted["data"])
+                (alert,) = result["report"]["alerts"]
+                self.assertEqual(alert["confirmed_at"], DAY[0])
+
+    def test_confirmation_checks_the_approved_rows_even_if_they_move(self):
+        twin = {**aa.FORGE, "id": "twin"}
+        first = aa.board([aa.FORGE, twin])
+        (item,) = self.run_scores(None, 0, first)["report"]["review"]
+        # An unrelated new row can wait, but a third copy changes the approval.
+        extra = aa.board([twin, aa.ANVIL, aa.FORGE])
+        result = self.run_scores(None, 1, first, extra, approved=item["id"])
+        self.assertEqual(self.outcome(result)["status"], "updated")
+        source = result["snapshot"]["data"]["artificial_analysis"]
+        self.assertEqual(set(keys(source["records"])), {"a1", "twin"})
+        third = aa.board([twin, {**twin, "id": "third"}, aa.FORGE])
+        result = self.run_scores(None, 1, first, third, approved=item["id"])
+        self.assertEqual(self.outcome(result)["status"], "failed")
+        self.assertEqual(result["snapshot"]["data"], {})
+
     def test_a_withdrawn_row_differs_from_a_retired_edition(self):
         accepted = self.first()
         result = self.run_scores(accepted, 1, aa.board([aa.FORGE]))
@@ -2469,18 +2517,26 @@ class ScoreRefreshTests(unittest.TestCase):
 
     def test_a_new_harness_or_benchmark_identifier_requires_review(self):
         accepted = self.first()
-        for field, value in [("agent_version", "1.5.0"), ("slug", "a-new-grader")]:
+        for field, value, affected in [
+            ("agent_version", "1.5.0", ["b2"]),
+            ("slug", "a-new-grader", ["a1", "b2"]),
+        ]:
             with self.subTest(field=field):
-                changed = deepcopy(aa.ANVIL)
-                changed["evaluations"][0][field] = value
-                after = aa.board([aa.FORGE, changed])
+                after = deepcopy(aa.board([aa.FORGE, aa.ANVIL]))
+                for row in after["data"]:
+                    if row["id"] in affected:
+                        row["evaluations"][0][field] = value
                 held = self.run_scores(accepted, 1, after)
                 self.assertEqual(self.outcome(held)["status"], "held")
                 self.assertEqual(held["snapshot"]["data"], accepted["data"])
-                (item,) = held["report"]["review"]
-                self.assertEqual(item["reason"], "configuration_changed")
-                self.assertEqual(item["to"][field], value)
-                approved = self.run_scores(accepted, 2, after, approved=item["id"])
+                review = held["report"]["review"]
+                self.assertEqual(keys(review), affected)
+                for item in review:
+                    self.assertEqual(item["reason"], "configuration_changed")
+                    self.assertEqual(item["to"][field], value)
+                approved = self.run_scores(
+                    accepted, 2, after, approved=[item["id"] for item in review]
+                )
                 self.assertEqual(self.outcome(approved)["status"], "updated")
                 self.assertEqual(self.outcome(approved)["review"], [])
 

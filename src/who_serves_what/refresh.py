@@ -775,7 +775,7 @@ def _reworded(previous, staged, meta):
     )
 
 
-def _confirm(staged, first, again):
+def _confirm(staged, first, again, rechecked):
     """Require a separate read to show the same changes."""
     dates = {tuple(e["key"]): e.get("source_date") for e in again.meta["editions"]}
     for edition in first.meta["editions"]:
@@ -796,6 +796,12 @@ def _confirm(staged, first, again):
             lines and lines != _still_named(record, first)
         ):
             raise CollectionError(f"A second read still names {record['key']}")
+    # A new row can cast doubt on a withdrawal or a label even when every
+    # score from the first read still matches. Only the first read was approved.
+    approved = {item["id"] for item in staged.review}
+    for item in rechecked.review:
+        if item["id"] not in approved:
+            raise CollectionError(f"A second read raised {item['reason']}")
 
 
 def _past(record, ended, when):
@@ -1053,6 +1059,7 @@ def run(
     outcomes, bodies, pending, granted = {}, {}, [], []
     for name, options in chosen.items():
         state = health.get(name, {})
+        previous = data.get(name)
         waiting, kept = list(state.get("review", ())), set(state.get("approved", ()))
         log, confirmed, staged = [], 0, None
         outcome = {kind: [] for kind in _CHANGES}
@@ -1060,7 +1067,7 @@ def run(
         try:
             first = _collect(name, options, saved, log)
             confirmed = len(log)
-            staged = _stage(name, data.get(name), first)
+            staged = _stage(name, previous, first)
             outcome.update(_changes(staged))
             # An approval stays in force while the same item is raised.
             raised = {item["id"] for item in staged.review}
@@ -1071,12 +1078,13 @@ def run(
             if outcome["review"]:
                 status = "held"
             elif any(outcome[kind] for kind in _CHANGES) or (
-                name in data and _reworded(data[name], staged, first.meta)
+                previous is not None and _reworded(previous, staged, first.meta)
             ):
                 if recheck_after and saved is None:
                     time.sleep(recheck_after)
-                _confirm(staged, first, _collect(name, options, saved, log))
-                data[name] = _accept(data.get(name), staged, first.meta, now)
+                again = _collect(name, options, saved, log)
+                _confirm(staged, first, again, _stage(name, previous, again))
+                data[name] = _accept(previous, staged, first.meta, now)
                 status = "updated"
             else:
                 status = "current"

@@ -1226,8 +1226,9 @@ board = rankings.leaderboard(
 ```
 
 Each score keeps the decimal text AA sent, with the page and the JSON
-pointer it came from.
-The index is marked `derived` and keeps its formula and inputs.
+pointer it came from. The index is marked `derived` and keeps its formula
+and inputs. The collector rejects a board that mixes component editions
+or gives the same benchmark different identifiers across rows.
 
 AA’s [Data Platform Terms](https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf)
 restrict redistribution and use in benchmarking products. The public workflow
@@ -1236,7 +1237,9 @@ status and lists the reason under `withheld`. Credit Artificial Analysis
 wherever you show its scores.
 
 For authorized internal use, `refresh.private_board` checks the index and
-its components together. Give it a private directory with a single writer.
+its components together. If the second read raises a new review item,
+the refresh reports a failure and keeps the last accepted scores and dates.
+Give it a private directory with a single writer.
 
 ```python
 import os

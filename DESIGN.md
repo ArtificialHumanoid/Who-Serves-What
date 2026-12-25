@@ -1235,11 +1235,14 @@ Both hashes detect damage and stale copies. Neither is a signature.
    does an empty result where records existed.
 4. Hold the source if anything is
    [left to a maintainer](#changes-left-to-a-maintainer).
-5. Collect again after `recheck_after` seconds. The second read has to
-   confirm every staged value, including unchanged rows, the absences,
-   and each published table’s date. The workflow waits 60 seconds.
-6. Accept the staged changes. A row that only the second read shows waits
-   for the next run.
+5. Collect again after `recheck_after` seconds. The workflow waits 60 seconds.
+   Compare both readings with the same accepted snapshot. The second read
+   must confirm every value, including unchanged rows, each absence, and
+   each published table’s date. A new or changed review item fails the check.
+   For example, if a missing agent’s ID returns without a model name, the
+   withdrawal is unconfirmed and its scores stay in place.
+6. Accept the changes from the first read. An unrelated row that appears
+   only on the second read waits for the next run.
 
 If this package now describes a comparison differently, or gives a record
 another basis or formula, the run stores the new words after a second read. It
@@ -1758,9 +1761,13 @@ It rejects a board whose scores all lie at or below 1, and it sends an
 index that disagrees with its components to review.
 
 Page size, total pages, tier, and edition must stay fixed. Only the last
-page can be short. Repeated JSON fields, duplicate benchmark families or
-identifiers, incomplete component lists, and counts that disagree with
-measured results fail the source. So does a board without measurements.
+page can be short. Each row in the index must pair the same benchmark
+identifiers with the same names and editions, in any order, even across
+pages and for pending scores. A board mixing Terminal-Bench 4.1 and 4.2
+therefore fails even if every row has three components and the right mean.
+Repeated JSON fields, duplicate benchmark families or identifiers within
+a row, incomplete component lists, and counts that disagree with measured
+results fail the source. So does a board without measurements.
 A null for a pending measurement keeps the agent unranked on that
 benchmark. A null that replaces a score waits for review.
 
