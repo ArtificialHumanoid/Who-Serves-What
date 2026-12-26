@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from http.client import HTTPException
 from itertools import cycle
+from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
@@ -146,7 +147,7 @@ def _replay(address, saved):
     return text, None, retrieved_at
 
 
-def _fetch(url, address, api_key, key_header):
+def _fetch(url, address, api_key, key_header, http_errors):
     """Return the text at a URL, or the reason it cannot be read."""
     request = Request(url, headers={"User-Agent": "Who-Serves-What"})
     if api_key:
@@ -154,22 +155,27 @@ def _fetch(url, address, api_key, key_header):
         request.add_unredirected_header(
             key_header, f"Bearer {api_key}" if bearer else api_key
         )
+    unavailable = f"Could not read {address}"
     try:
         with _OPENER.open(request, timeout=20) as response:
             if response.status != 200:
                 return None, "Expected a complete HTTP response"
             return response.read().decode("utf-8"), None
+    except HTTPError as error:
+        # Keep only the collector's own explanation. The server can echo a key.
+        error.close()
+        return None, http_errors.get(error.code, unavailable)
     except (OSError, HTTPException, ValueError):
         # A transport exception can contain headers or an opaque pagination token.
-        return None, f"Could not read {address}"
+        return None, unavailable
 
 
-def read(url, *, api_key=None, key_header="Authorization"):
+def read(url, *, api_key=None, key_header="Authorization", http_errors=None):
     """Read one address as text. A key travels only to the requested host."""
     address = url.partition("?")[0]
     saved = _SAVED.get()
     if saved is None:
-        text, error = _fetch(url, address, api_key, key_header)
+        text, error = _fetch(url, address, api_key, key_header, http_errors or {})
         retrieved_at = utc_now()
     else:
         text, error, retrieved_at = _replay(address, saved)

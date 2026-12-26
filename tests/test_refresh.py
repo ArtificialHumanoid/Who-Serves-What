@@ -14,7 +14,7 @@ from importlib import import_module
 from pathlib import Path
 from types import MappingProxyType
 from unittest.mock import patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 import test_artificial_analysis as aa
 import test_coreweave as cw
@@ -1948,6 +1948,75 @@ class PrivateBoardTests(unittest.TestCase):
         self.assertTrue(failed["alerts"][0]["stale"])
         self.assertEqual(failed["alerts"][0]["confirmed_at"], DAY[2])
         self.assertEqual(refresh.load(self.root)["data"], latest["data"])
+
+    def test_preview_distinguishes_access_errors_without_saving_server_text(self):
+        for code, clue in (
+            (400, "query parameters"),
+            (401, "API key"),
+            (403, "plan"),
+            (429, "rate limit"),
+            (500, "server error"),
+        ):
+            failure = HTTPError(
+                aa.API + "?private-url",
+                code,
+                "private-reason",
+                {},
+                io.BytesIO(b"private-body"),
+            )
+            with (
+                self.subTest(code=code),
+                patch.object(_sources._OPENER, "open", side_effect=failure) as request,
+            ):
+                report = refresh.private_board(
+                    self.root, api_key="test-key", dry_run=True
+                )
+                request.assert_called_once()
+                (alert,) = report["alerts"]
+                self.assertIn(f"HTTP {code}", alert["error"])
+                self.assertIn(clue, alert["error"])
+                self.assertIn(alert["error"], refresh.summary(report))
+                self.assertNotIn("private-", json.dumps(report))
+                self.assertNotIn("test-key", json.dumps(report))
+                self.assertFalse(self.root.exists())
+                self.assertTrue(failure.closed)
+
+    def test_http_errors_without_an_explanation_keep_the_generic_message(self):
+        for url, code in ((aa.API, 502), (cw.GUIDE, 403)):
+            failure = HTTPError(url, code, "test-key", {}, io.BytesIO())
+            with (
+                self.subTest(code=code),
+                patch.object(_sources._OPENER, "open", side_effect=failure),
+            ):
+                with self.assertRaises(CollectionError) as caught:
+                    if url == aa.API:
+                        who_serves_what.artificial_analysis.collect(api_key="test-key")
+                    else:
+                        _sources.read(url)
+                self.assertEqual(str(caught.exception), f"Could not read {url}")
+
+    def test_access_denied_on_first_save_and_after_a_successful_read(self):
+        def denial():
+            return HTTPError(aa.API, 403, "test-key", {}, io.BytesIO(b"test-key"))
+
+        with (
+            patch.object(_sources._OPENER, "open", side_effect=denial()),
+            self.assertRaisesRegex(CollectionError, "HTTP 403"),
+        ):
+            refresh.private_board(self.root, api_key="test-key", first_publication=True)
+        self.assertFalse(self.root.exists())
+
+        self.update(aa.board([aa.FORGE]), first_publication=True)
+        before = refresh.load(self.root)
+        with patch.object(_sources._OPENER, "open", side_effect=denial()):
+            report = refresh.private_board(self.root, api_key="test-key", now=DAY[1])
+        after = refresh.load(self.root)
+        self.assertEqual(before["data"], after["data"])
+        self.assertEqual(report["alerts"][0]["confirmed_at"], DAY[0])
+        (capture,) = refresh.captured(self.root)
+        self.assertIn("HTTP 403", capture["error"])
+        self.assertNotIn("test-key", json.dumps(capture))
+        self.assertEqual(refresh.publication(after), refresh.publication(before))
 
     def test_a_bad_first_read_or_another_sources_directory_cannot_start_the_board(self):
         with self.assertRaises(CollectionError):

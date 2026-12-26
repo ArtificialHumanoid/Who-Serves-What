@@ -298,7 +298,7 @@ jobs:
           import re
           from pathlib import Path
 
-          from who_serves_what import refresh
+          from who_serves_what import artificial_analysis, refresh
 
           state = Path.home() / ".local/state/who-serves-what" / os.environ["GITHUB_REPOSITORY_ID"]
           report = refresh.private_board(
@@ -316,5 +316,9 @@ jobs:
           for item in report["review"]:
               print(item["id"], item["reason"])
           if report["alerts"]:
+              if outcome["error"] in artificial_analysis._HTTP_ERRORS.values():
+                  raise SystemExit(outcome["error"])
+              if os.environ["DRY_RUN"] == "true":
+                  raise SystemExit("The private preview needs review. No report was saved.")
               raise SystemExit("The private board needs review. See the report on the runner.")
           PY

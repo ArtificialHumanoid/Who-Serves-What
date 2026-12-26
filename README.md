@@ -1258,6 +1258,12 @@ preview = refresh.private_board(folder, api_key=key, dry_run=True)
 print(refresh.summary(preview))
 ```
 
+The preview calls the API and writes no files. For a `401`, check the
+key. For a `403`, check the plan of the organization that owns the key.
+AA also distinguishes invalid query parameters (`400`), a rate limit
+(`429`), and a server error (`500`). These errors use fixed messages
+to keep the server’s response out of the report.
+
 Use `first_publication=True` in place of `dry_run=True` once to start a new
 history. Omit both flags on later runs. Check the returned report’s `alerts`
 and read the accepted comparisons with

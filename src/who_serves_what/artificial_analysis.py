@@ -20,6 +20,13 @@ _FORMULA = "Mean of the component scores on the same row."
 _DECIMAL = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,30})?")
 _EDITION = re.compile(r"(?P<family>.*\S) v?(?P<version>[0-9]+(?:\.[0-9]+)*)")
 _MAX_PAGES = 50
+_HTTP_ERRORS = {
+    400: "AA rejected the query parameters (HTTP 400)",
+    401: "AA rejected the API key (HTTP 401)",
+    403: "AA denied access (HTTP 403). Check the organization's plan for coding agents.",
+    429: "AA rate limit reached (HTTP 429)",
+    500: "AA server error (HTTP 500)",
+}
 
 # Maintainers assign each benchmark family to a task and state what earns credit.
 # A new edition of a known family needs no entry here.
@@ -94,6 +101,7 @@ def _pages(api_key):
             _API + "?" + urlencode({"page": number}),
             api_key=api_key,
             key_header="x-api-key",
+            http_errors=_HTTP_ERRORS,
         )
         try:
             body = json.loads(

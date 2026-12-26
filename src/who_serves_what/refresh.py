@@ -961,6 +961,9 @@ def private_board(
     )
     if not dry_run:
         if previous is None and not result["snapshot"]["data"]:
+            error = result["report"]["sources"]["artificial_analysis"]["error"]
+            if error in artificial_analysis._HTTP_ERRORS.values():
+                raise CollectionError(error)
             raise CollectionError("Check a dry run before starting the private board")
         save(result, directory)
         if load(directory) != result["snapshot"]:
