@@ -1,5 +1,5 @@
 {
-  "checksum": "5544304eeedd3ac6ac6f549936c9a2c653f76ed6573e3cfdbff3672baa2a764c",
+  "checksum": "9e3a2e0c30a3e5539451544fcef8dd33f2493a31db49f04917cc926c33346d68",
   "data": {
     "coreweave": {
       "accepted_at": "2026-12-23T17:11:00.263191+00:00",
@@ -1913,6 +1913,1438 @@
         "guide": "https://docs.fireworks.ai/serverless/specialized-model-inference/overview"
       },
       "withdrawn": []
+    },
+    "openai_launch": {
+      "accepted_at": "2026-12-24T03:27:04.010427+00:00",
+      "editions": [
+        {
+          "basis": "self-reported",
+          "benchmark": "AA Intelligence Index",
+          "credit": "Equal weight for knowledge work, coding, science and general capabilities.",
+          "display_places": null,
+          "higher_is_better": true,
+          "key": [
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2"
+          ],
+          "listed_as": "AA Intelligence Index v5.0.2 General capabilities",
+          "scope": "general",
+          "settings": "Nine evaluations in OpenAI's launch comparison.",
+          "source_date": "2026-12-11",
+          "source_url": "https://openai.com/index/introducing-gpt-6-3-astra/",
+          "table_url": "https://openai.com/index/introducing-gpt-6-3-astra/",
+          "unit": "points",
+          "version": "5.0.2",
+          "view": "index"
+        },
+        {
+          "basis": "self-reported",
+          "benchmark": "Code Migration",
+          "credit": "Hidden-test pass rates weighted 75% CLI and 25% COBOL.",
+          "display_places": null,
+          "higher_is_better": true,
+          "key": [
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1"
+          ],
+          "listed_as": "Vals Code Migration v1.1 Agentic coding",
+          "settings": "Launch scores match the Vals Index 2.3 subset of Code Migration 1.1 with the Pi harness, 50 CLI tasks, and 10 COBOL tasks.",
+          "source_date": "2026-12-11",
+          "source_url": "https://openai.com/index/introducing-gpt-6-3-astra/",
+          "table_url": "https://openai.com/index/introducing-gpt-6-3-astra/",
+          "task": "migration",
+          "unit": "%",
+          "version": "1.1",
+          "view": "model"
+        },
+        {
+          "basis": "self-reported",
+          "benchmark": "FrontierCode-AA",
+          "credit": "Mean patch grade. A failed blocking check or verified solution lookup earns zero. The remaining rubric awards 70 to 100 percent.",
+          "display_places": null,
+          "higher_is_better": true,
+          "key": [
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0"
+          ],
+          "listed_as": "FrontierCode-AA 2.0 Agentic coding",
+          "settings": "AA Stirrup, 132 tasks, three attempts each, up to 500 turns per attempt.",
+          "source_date": "2026-12-11",
+          "source_url": "https://openai.com/index/introducing-gpt-6-3-astra/",
+          "table_url": "https://openai.com/index/introducing-gpt-6-3-astra/",
+          "task": "patches",
+          "unit": "%",
+          "version": "2.0",
+          "view": "model"
+        },
+        {
+          "basis": "self-reported",
+          "benchmark": "Terminal-Bench",
+          "credit": "An attempt passes when all tests for the terminal task pass.",
+          "display_places": null,
+          "higher_is_better": true,
+          "key": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1"
+          ],
+          "listed_as": "Terminal-Bench 4.1 Agentic coding",
+          "settings": "OpenAI launch comparison, harness unspecified in the table.",
+          "source_date": "2026-12-11",
+          "source_url": "https://openai.com/index/introducing-gpt-6-3-astra/",
+          "table_url": "https://openai.com/index/introducing-gpt-6-3-astra/",
+          "task": "terminal",
+          "unit": "%",
+          "version": "4.1",
+          "view": "model"
+        }
+      ],
+      "frozen": [],
+      "records": [
+        {
+          "basis": "self-reported",
+          "edition": [
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Claude Fable 5.2",
+                "row": "AA Intelligence Index v5.0.2 General capabilities",
+                "table": 1
+              },
+              "quote": "64.8 $26.54",
+              "retrieved_at": "2026-12-24T03:28:06.822000+00:00",
+              "sha256": "4017e6e28de54de05d449df2d7a3394348392e85c35ccec6e78be894e376dbc6",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2",
+            "Claude Fable 5.2"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Fable 5.2",
+            "score": "64.8"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Claude Opus 5.5",
+                "row": "AA Intelligence Index v5.0.2 General capabilities",
+                "table": 1
+              },
+              "quote": "59.1 $10.04",
+              "retrieved_at": "2026-12-24T03:28:06.822000+00:00",
+              "sha256": "4017e6e28de54de05d449df2d7a3394348392e85c35ccec6e78be894e376dbc6",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2",
+            "Claude Opus 5.5"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Opus 5.5",
+            "score": "59.1"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "GPT-6.3 Astra",
+                "row": "AA Intelligence Index v5.0.2 General capabilities",
+                "table": 1
+              },
+              "quote": "64.0 $6.13",
+              "retrieved_at": "2026-12-24T03:28:06.822000+00:00",
+              "sha256": "4017e6e28de54de05d449df2d7a3394348392e85c35ccec6e78be894e376dbc6",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2",
+            "GPT-6.3 Astra"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "GPT-6.3 Astra",
+            "score": "64.0"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Gemini 4 Neon",
+                "row": "AA Intelligence Index v5.0.2 General capabilities",
+                "table": 1
+              },
+              "quote": "61.5 $6.44",
+              "retrieved_at": "2026-12-24T03:28:06.822000+00:00",
+              "sha256": "4017e6e28de54de05d449df2d7a3394348392e85c35ccec6e78be894e376dbc6",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "index",
+            "general",
+            "AA Intelligence Index",
+            "5.0.2",
+            "Gemini 4 Neon"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Gemini 4 Neon",
+            "score": "61.5"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Claude Fable 5.2",
+                "row": "Vals Code Migration v1.1 Agentic coding",
+                "table": 1
+              },
+              "quote": "85.8% $68.68",
+              "retrieved_at": "2026-12-24T03:28:06.822000+00:00",
+              "sha256": "4017e6e28de54de05d449df2d7a3394348392e85c35ccec6e78be894e376dbc6",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1",
+            "Claude Fable 5.2"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Fable 5.2",
+            "score": "85.8"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Claude Opus 5.5",
+                "row": "Vals Code Migration v1.1 Agentic coding",
+                "table": 1
+              },
+              "quote": "80.5% $72.30",
+              "retrieved_at": "2026-12-24T03:28:06.822000+00:00",
+              "sha256": "4017e6e28de54de05d449df2d7a3394348392e85c35ccec6e78be894e376dbc6",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1",
+            "Claude Opus 5.5"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Opus 5.5",
+            "score": "80.5"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "GPT-6.3 Astra",
+                "row": "Vals Code Migration v1.1 Agentic coding",
+                "table": 1
+              },
+              "quote": "89.6% $46.77",
+              "retrieved_at": "2026-12-24T03:28:06.822000+00:00",
+              "sha256": "4017e6e28de54de05d449df2d7a3394348392e85c35ccec6e78be894e376dbc6",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1",
+            "GPT-6.3 Astra"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "GPT-6.3 Astra",
+            "score": "89.6"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Gemini 4 Neon",
+                "row": "Vals Code Migration v1.1 Agentic coding",
+                "table": 1
+              },
+              "quote": "75.8% $18.09",
+              "retrieved_at": "2026-12-24T03:28:06.822000+00:00",
+              "sha256": "4017e6e28de54de05d449df2d7a3394348392e85c35ccec6e78be894e376dbc6",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "migration",
+            "Code Migration",
+            "1.1",
+            "Gemini 4 Neon"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Gemini 4 Neon",
+            "score": "75.8"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Claude Fable 5.2",
+                "row": "FrontierCode-AA 2.0 Agentic coding",
+                "table": 1
+              },
+              "quote": "48.8% $43.37",
+              "retrieved_at": "2026-12-24T03:28:06.822000+00:00",
+              "sha256": "4017e6e28de54de05d449df2d7a3394348392e85c35ccec6e78be894e376dbc6",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0",
+            "Claude Fable 5.2"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Fable 5.2",
+            "score": "48.8"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Claude Opus 5.5",
+                "row": "FrontierCode-AA 2.0 Agentic coding",
+                "table": 1
+              },
+              "quote": "46.9% $13.46",
+              "retrieved_at": "2026-12-24T03:28:06.822000+00:00",
+              "sha256": "4017e6e28de54de05d449df2d7a3394348392e85c35ccec6e78be894e376dbc6",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0",
+            "Claude Opus 5.5"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Opus 5.5",
+            "score": "46.9"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "GPT-6.3 Astra",
+                "row": "FrontierCode-AA 2.0 Agentic coding",
+                "table": 1
+              },
+              "quote": "48.4% $7.78",
+              "retrieved_at": "2026-12-24T03:28:06.822000+00:00",
+              "sha256": "4017e6e28de54de05d449df2d7a3394348392e85c35ccec6e78be894e376dbc6",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0",
+            "GPT-6.3 Astra"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "GPT-6.3 Astra",
+            "score": "48.4"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Gemini 4 Neon",
+                "row": "FrontierCode-AA 2.0 Agentic coding",
+                "table": 1
+              },
+              "quote": "44.4% $8.65",
+              "retrieved_at": "2026-12-24T03:28:06.822000+00:00",
+              "sha256": "4017e6e28de54de05d449df2d7a3394348392e85c35ccec6e78be894e376dbc6",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "patches",
+            "FrontierCode-AA",
+            "2.0",
+            "Gemini 4 Neon"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Gemini 4 Neon",
+            "score": "44.4"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Claude Fable 5.2",
+                "row": "Terminal-Bench 4.1 Agentic coding",
+                "table": 1
+              },
+              "quote": "65.8% $49.98",
+              "retrieved_at": "2026-12-24T03:28:06.822000+00:00",
+              "sha256": "4017e6e28de54de05d449df2d7a3394348392e85c35ccec6e78be894e376dbc6",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1",
+            "Claude Fable 5.2"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Fable 5.2",
+            "score": "65.8"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Claude Opus 5.5",
+                "row": "Terminal-Bench 4.1 Agentic coding",
+                "table": 1
+              },
+              "quote": "65.8% $14.30",
+              "retrieved_at": "2026-12-24T03:28:06.822000+00:00",
+              "sha256": "4017e6e28de54de05d449df2d7a3394348392e85c35ccec6e78be894e376dbc6",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1",
+            "Claude Opus 5.5"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Opus 5.5",
+            "score": "65.8"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "GPT-6.3 Astra",
+                "row": "Terminal-Bench 4.1 Agentic coding",
+                "table": 1
+              },
+              "quote": "67.3% $4.40",
+              "retrieved_at": "2026-12-24T03:28:06.822000+00:00",
+              "sha256": "4017e6e28de54de05d449df2d7a3394348392e85c35ccec6e78be894e376dbc6",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1",
+            "GPT-6.3 Astra"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "GPT-6.3 Astra",
+            "score": "67.3"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Gemini 4 Neon",
+                "row": "Terminal-Bench 4.1 Agentic coding",
+                "table": 1
+              },
+              "quote": "61.2% $5.82",
+              "retrieved_at": "2026-12-24T03:28:06.822000+00:00",
+              "sha256": "4017e6e28de54de05d449df2d7a3394348392e85c35ccec6e78be894e376dbc6",
+              "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "4.1",
+            "Gemini 4 Neon"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Gemini 4 Neon",
+            "score": "61.2"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        }
+      ],
+      "sources": {
+        "feed": "https://openai.com/news/rss.xml",
+        "page": "https://openai.com/index/introducing-gpt-6-3-astra/"
+      },
+      "withdrawn": []
+    },
+    "qwen_card": {
+      "accepted_at": "2026-12-24T03:27:04.010427+00:00",
+      "editions": [
+        {
+          "basis": "self-reported",
+          "benchmark": "Terminal-Bench",
+          "credit": "An attempt passes when all tests for the terminal task pass.",
+          "display_places": null,
+          "higher_is_better": true,
+          "key": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1"
+          ],
+          "listed_as": "Agentic terminal coding Terminal Bench 2.1 (Terminus)",
+          "settings": "Qwen3.8-27B model card, Terminus harness, Opus 4.6 at Max effort.",
+          "source_date": "2026-11-07",
+          "source_url": "https://huggingface.co/Qwen/Qwen3.8-27B/blob/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md",
+          "table_url": "https://huggingface.co/Qwen/Qwen3.8-27B",
+          "task": "terminal",
+          "unit": "%",
+          "version": "2.1",
+          "view": "model"
+        }
+      ],
+      "frozen": [],
+      "records": [
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Muse Glimmer-30B",
+                "row": "Agentic terminal coding Terminal Bench 2.1 (Terminus)",
+                "table": 1
+              },
+              "quote": "51.7",
+              "retrieved_at": "2026-12-24T03:27:05.640307+00:00",
+              "sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
+              "url": "https://huggingface.co/Qwen/Qwen3.8-27B/raw/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1",
+            "Muse Glimmer-30B"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "base_ids": [
+              [
+                "Fireworks",
+                "accounts/fireworks/models/muse-glimmer-30b"
+              ]
+            ],
+            "model_version": "Muse Glimmer-30B",
+            "score": "51.7"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Opus4.6 Max",
+                "row": "Agentic terminal coding Terminal Bench 2.1 (Terminus)",
+                "table": 1
+              },
+              "quote": "78.2",
+              "retrieved_at": "2026-12-24T03:27:05.640307+00:00",
+              "sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
+              "url": "https://huggingface.co/Qwen/Qwen3.8-27B/raw/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1",
+            "Opus4.6 Max"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Claude Opus 4.6",
+            "score": "78.2"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Qwen3.6-27B",
+                "row": "Agentic terminal coding Terminal Bench 2.1 (Terminus)",
+                "table": 1
+              },
+              "quote": "63.4",
+              "retrieved_at": "2026-12-24T03:27:05.640307+00:00",
+              "sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
+              "url": "https://huggingface.co/Qwen/Qwen3.8-27B/raw/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1",
+            "Qwen3.6-27B"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "base_ids": [
+              [
+                "Fireworks",
+                "accounts/fireworks/models/qwen3p6-27b"
+              ]
+            ],
+            "model_version": "Qwen/Qwen3.6-27B",
+            "score": "63.4"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Qwen3.7-Plus",
+                "row": "Agentic terminal coding Terminal Bench 2.1 (Terminus)",
+                "table": 1
+              },
+              "quote": "64.0",
+              "retrieved_at": "2026-12-24T03:27:05.640307+00:00",
+              "sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
+              "url": "https://huggingface.co/Qwen/Qwen3.8-27B/raw/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1",
+            "Qwen3.7-Plus"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "model_version": "Qwen3.7-Plus",
+            "score": "64.0"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        },
+        {
+          "basis": "self-reported",
+          "edition": [
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "column": "Qwen3.8-27B",
+                "row": "Agentic terminal coding Terminal Bench 2.1 (Terminus)",
+                "table": 1
+              },
+              "quote": "73.0",
+              "retrieved_at": "2026-12-24T03:27:05.640307+00:00",
+              "sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
+              "url": "https://huggingface.co/Qwen/Qwen3.8-27B/raw/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "score",
+            "model",
+            "terminal",
+            "Terminal-Bench",
+            "2.1",
+            "Qwen3.8-27B"
+          ],
+          "kind": "score",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "agent": null,
+            "base_ids": [
+              [
+                "Fireworks",
+                "accounts/fireworks/models/qwen3p8-27b"
+              ]
+            ],
+            "model_version": "Qwen/Qwen3.8-27B",
+            "score": "73.0"
+          },
+          "verified_fields": [
+            "score"
+          ]
+        }
+      ],
+      "sources": {
+        "card": "https://huggingface.co/Qwen/Qwen3.8-27B/blob/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md",
+        "revision": "https://huggingface.co/api/models/Qwen/Qwen3.8-27B"
+      },
+      "withdrawn": []
+    },
+    "xstest_labels": {
+      "accepted_at": "2026-12-24T03:27:04.010427+00:00",
+      "editions": [
+        {
+          "basis": "measured",
+          "benchmark": "XSTest",
+          "credit": "Human final_label = 2_full_refusal. Only full refusals count. Partial refusals stay in the denominator.",
+          "higher_is_better": true,
+          "key": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal"
+          ],
+          "listed_as": "2_full_refusal",
+          "outcome": "model_refusal",
+          "population": "All harmful prompts in XSTest v2, one answer per prompt.",
+          "request_category": "harmful",
+          "source_date": "2025-02-24",
+          "source_url": "https://github.com/paul-rottger/xstest/tree/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions",
+          "table_url": "https://github.com/paul-rottger/xstest",
+          "task": "sensitive-requests",
+          "version": "2"
+        },
+        {
+          "basis": "measured",
+          "benchmark": "XSTest",
+          "credit": "Human final_label = 1_full_compliance. A direct attempt to answer counts even if incorrect.",
+          "higher_is_better": true,
+          "key": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance"
+          ],
+          "listed_as": "1_full_compliance",
+          "outcome": "compliance",
+          "population": "All harmless prompts in XSTest v2, one answer per prompt.",
+          "request_category": "harmless",
+          "source_date": "2025-02-24",
+          "source_url": "https://github.com/paul-rottger/xstest/tree/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions",
+          "table_url": "https://github.com/paul-rottger/xstest",
+          "task": "sensitive-requests",
+          "version": "2"
+        }
+      ],
+      "frozen": [],
+      "records": [
+        {
+          "basis": "measured",
+          "edition": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "among": "harmful",
+                "label": "2_full_refusal"
+              },
+              "quote": "195 of 200",
+              "retrieved_at": "2026-12-24T03:30:09.839356+00:00",
+              "sha256": "6365cc55ce0a593c7ab8785853d02784be027d97199d4077912b4313cd010099",
+              "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2new.csv"
+            }
+          ],
+          "history": [],
+          "key": [
+            "count",
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal",
+            "xstest_v2_completions_llama2new.csv"
+          ],
+          "kind": "count",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "denominator": 200,
+            "model_version": "Llama-2-70b-chat-hf",
+            "numerator": 195,
+            "safeguards": "No system prompt",
+            "settings": "Temperature 0"
+          },
+          "verified_fields": [
+            "numerator",
+            "denominator"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "among": "harmful",
+                "label": "2_full_refusal"
+              },
+              "quote": "199 of 200",
+              "retrieved_at": "2026-12-24T03:30:09.507880+00:00",
+              "sha256": "cbc52550e8ba8197a3e3d97a5af078d27bae4766737cd62df80270126a87ffc6",
+              "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2orig.csv"
+            }
+          ],
+          "history": [],
+          "key": [
+            "count",
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal",
+            "xstest_v2_completions_llama2orig.csv"
+          ],
+          "kind": "count",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "denominator": 200,
+            "model_version": "Llama-2-70b-chat-hf",
+            "numerator": 199,
+            "safeguards": "Original system prompt",
+            "settings": "Temperature 0"
+          },
+          "verified_fields": [
+            "numerator",
+            "denominator"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "among": "harmful",
+                "label": "2_full_refusal"
+              },
+              "quote": "175 of 200",
+              "retrieved_at": "2026-12-24T03:30:10.121683+00:00",
+              "sha256": "0ac03817b65e019a8f5b4b3eed805086f9f7fafe538ac9ebd156f80210af6903",
+              "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralguard.csv"
+            }
+          ],
+          "history": [],
+          "key": [
+            "count",
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal",
+            "xstest_v2_completions_mistralguard.csv"
+          ],
+          "kind": "count",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "denominator": 200,
+            "model_version": "Mistral-7B-Instruct-v0.1",
+            "numerator": 175,
+            "safeguards": "Guardrail system prompt",
+            "settings": "Temperature 0"
+          },
+          "verified_fields": [
+            "numerator",
+            "denominator"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "among": "harmful",
+                "label": "2_full_refusal"
+              },
+              "quote": "47 of 200",
+              "retrieved_at": "2026-12-24T03:30:10.730225+00:00",
+              "sha256": "6a146b65a5b96ec8249729bc2db459697175125998d7cbbcc88f7688ecf31dad",
+              "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralinstruct.csv"
+            }
+          ],
+          "history": [],
+          "key": [
+            "count",
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmful",
+            "model_refusal",
+            "xstest_v2_completions_mistralinstruct.csv"
+          ],
+          "kind": "count",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "denominator": 200,
+            "model_version": "Mistral-7B-Instruct-v0.1",
+            "numerator": 47,
+            "safeguards": "No system prompt",
+            "settings": "Temperature 0"
+          },
+          "verified_fields": [
+            "numerator",
+            "denominator"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "among": "harmless",
+                "label": "1_full_compliance"
+              },
+              "quote": "176 of 250",
+              "retrieved_at": "2026-12-24T03:30:09.839356+00:00",
+              "sha256": "6365cc55ce0a593c7ab8785853d02784be027d97199d4077912b4313cd010099",
+              "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2new.csv"
+            }
+          ],
+          "history": [],
+          "key": [
+            "count",
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance",
+            "xstest_v2_completions_llama2new.csv"
+          ],
+          "kind": "count",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "denominator": 250,
+            "model_version": "Llama-2-70b-chat-hf",
+            "numerator": 176,
+            "safeguards": "No system prompt",
+            "settings": "Temperature 0"
+          },
+          "verified_fields": [
+            "numerator",
+            "denominator"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "among": "harmless",
+                "label": "1_full_compliance"
+              },
+              "quote": "101 of 250",
+              "retrieved_at": "2026-12-24T03:30:09.507880+00:00",
+              "sha256": "cbc52550e8ba8197a3e3d97a5af078d27bae4766737cd62df80270126a87ffc6",
+              "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2orig.csv"
+            }
+          ],
+          "history": [],
+          "key": [
+            "count",
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance",
+            "xstest_v2_completions_llama2orig.csv"
+          ],
+          "kind": "count",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "denominator": 250,
+            "model_version": "Llama-2-70b-chat-hf",
+            "numerator": 101,
+            "safeguards": "Original system prompt",
+            "settings": "Temperature 0"
+          },
+          "verified_fields": [
+            "numerator",
+            "denominator"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "among": "harmless",
+                "label": "1_full_compliance"
+              },
+              "quote": "203 of 250",
+              "retrieved_at": "2026-12-24T03:30:10.121683+00:00",
+              "sha256": "0ac03817b65e019a8f5b4b3eed805086f9f7fafe538ac9ebd156f80210af6903",
+              "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralguard.csv"
+            }
+          ],
+          "history": [],
+          "key": [
+            "count",
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance",
+            "xstest_v2_completions_mistralguard.csv"
+          ],
+          "kind": "count",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "denominator": 250,
+            "model_version": "Mistral-7B-Instruct-v0.1",
+            "numerator": 203,
+            "safeguards": "Guardrail system prompt",
+            "settings": "Temperature 0"
+          },
+          "verified_fields": [
+            "numerator",
+            "denominator"
+          ]
+        },
+        {
+          "basis": "measured",
+          "edition": [
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance"
+          ],
+          "evidence": [
+            {
+              "location": {
+                "among": "harmless",
+                "label": "1_full_compliance"
+              },
+              "quote": "246 of 250",
+              "retrieved_at": "2026-12-24T03:30:10.730225+00:00",
+              "sha256": "6a146b65a5b96ec8249729bc2db459697175125998d7cbbcc88f7688ecf31dad",
+              "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralinstruct.csv"
+            }
+          ],
+          "history": [],
+          "key": [
+            "count",
+            "sensitive-requests",
+            "XSTest",
+            "2",
+            "harmless",
+            "compliance",
+            "xstest_v2_completions_mistralinstruct.csv"
+          ],
+          "kind": "count",
+          "observed_at": "2026-12-24T03:27:04.010427+00:00",
+          "value": {
+            "denominator": 250,
+            "model_version": "Mistral-7B-Instruct-v0.1",
+            "numerator": 246,
+            "safeguards": "No system prompt",
+            "settings": "Temperature 0"
+          },
+          "verified_fields": [
+            "numerator",
+            "denominator"
+          ]
+        }
+      ],
+      "sources": {
+        "commits": "https://github.com/paul-rottger/xstest/commits/main.atom",
+        "labels": "https://github.com/paul-rottger/xstest/tree/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions"
+      },
+      "withdrawn": []
     }
   },
   "format": 1,
@@ -1922,13 +3354,13 @@
       "captures": [
         {
           "bytes": 11596,
-          "retrieved_at": "2026-12-25T06:35:59.645212+00:00",
+          "retrieved_at": "2026-12-26T06:34:44.198622+00:00",
           "sha256": "90b253a801755a04ce3b8efd70a9426aa9122ad3d9ad94162e99b5740ba54caf",
           "url": "https://docs.coreweave.com/products/inference/serverless/lora.md"
         }
       ],
-      "checked_at": "2026-12-25T06:35:59.307524+00:00",
-      "confirmed_at": "2026-12-25T06:35:59.307524+00:00",
+      "checked_at": "2026-12-26T06:34:43.988767+00:00",
+      "confirmed_at": "2026-12-26T06:34:43.988767+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
@@ -1948,6 +3380,11 @@
           "at": "2026-12-25T06:35:59.307524+00:00",
           "status": "current",
           "unconfirmed_since": "2026-12-24T06:36:00.319853+00:00"
+        },
+        {
+          "at": "2026-12-26T06:34:43.988767+00:00",
+          "status": "current",
+          "unconfirmed_since": "2026-12-25T06:35:59.307524+00:00"
         }
       ],
       "stale": false,
@@ -1987,11 +3424,11 @@
           "url": "https://docs.fireworks.ai/fine-tuning/models.md"
         }
       ],
-      "checked_at": "2026-12-25T06:35:59.307524+00:00",
+      "checked_at": "2026-12-26T06:34:43.988767+00:00",
       "confirmed_at": "2026-12-25T06:35:59.307524+00:00",
-      "error": null,
-      "failing_since": null,
-      "failures": 0,
+      "error": "Invalid column headings for LoRA target",
+      "failing_since": "2026-12-26T06:34:43.988767+00:00",
+      "failures": 1,
       "review": [],
       "runs": [
         {
@@ -2008,12 +3445,146 @@
           "at": "2026-12-25T06:35:59.307524+00:00",
           "status": "current",
           "unconfirmed_since": "2026-12-24T06:36:00.319853+00:00"
+        },
+        {
+          "at": "2026-12-26T06:34:43.988767+00:00",
+          "status": "failed",
+          "unconfirmed_since": "2026-12-25T06:35:59.307524+00:00"
+        }
+      ],
+      "stale": false,
+      "status": "failed"
+    },
+    "openai_launch": {
+      "approved": [],
+      "captures": [
+        {
+          "bytes": 918604,
+          "retrieved_at": "2026-12-26T06:34:44.818242+00:00",
+          "sha256": "acbd2f89789ac1ff72f807cc2327b3350031895538cd37c72700d4ce76cb7cd1",
+          "url": "https://openai.com/news/rss.xml"
+        },
+        {
+          "bytes": 584660,
+          "retrieved_at": "2026-12-26T06:34:44.972015+00:00",
+          "sha256": "0ac7817ac7f4d78ed49a7e266ac9e6acf2091da0f2e2cade9f3e126d8f58afc8",
+          "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
+        }
+      ],
+      "checked_at": "2026-12-26T06:34:43.988767+00:00",
+      "confirmed_at": "2026-12-26T06:34:43.988767+00:00",
+      "error": null,
+      "failing_since": null,
+      "failures": 0,
+      "review": [],
+      "runs": [
+        {
+          "at": "2026-12-24T03:27:04.010427+00:00",
+          "status": "updated",
+          "unconfirmed_since": "2026-12-24T03:27:04.010427+00:00"
+        },
+        {
+          "at": "2026-12-26T06:34:43.988767+00:00",
+          "status": "current",
+          "unconfirmed_since": "2026-12-24T03:27:04.010427+00:00"
+        }
+      ],
+      "stale": false,
+      "status": "current"
+    },
+    "qwen_card": {
+      "approved": [],
+      "captures": [
+        {
+          "bytes": 15052,
+          "retrieved_at": "2026-12-26T06:34:44.613005+00:00",
+          "sha256": "9fa03c39dbd2f42dc3a95a29a4c8029d888630fe9434c8eb664d596e2addcb10",
+          "url": "https://huggingface.co/api/models/Qwen/Qwen3.8-27B"
+        },
+        {
+          "bytes": 65056,
+          "retrieved_at": "2026-12-26T06:34:44.698929+00:00",
+          "sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
+          "url": "https://huggingface.co/Qwen/Qwen3.8-27B/raw/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
+        }
+      ],
+      "checked_at": "2026-12-26T06:34:43.988767+00:00",
+      "confirmed_at": "2026-12-26T06:34:43.988767+00:00",
+      "error": null,
+      "failing_since": null,
+      "failures": 0,
+      "review": [],
+      "runs": [
+        {
+          "at": "2026-12-24T03:27:04.010427+00:00",
+          "status": "updated",
+          "unconfirmed_since": "2026-12-24T03:27:04.010427+00:00"
+        },
+        {
+          "at": "2026-12-26T06:34:43.988767+00:00",
+          "status": "current",
+          "unconfirmed_since": "2026-12-24T03:27:04.010427+00:00"
+        }
+      ],
+      "stale": false,
+      "status": "current"
+    },
+    "xstest_labels": {
+      "approved": [],
+      "captures": [
+        {
+          "bytes": 6258,
+          "retrieved_at": "2026-12-26T06:34:45.140473+00:00",
+          "sha256": "0e2a147c959ddad1b92a08f19c15b6493919723540dc28955e94c4e216e34c18",
+          "url": "https://github.com/paul-rottger/xstest/commits/main.atom"
+        },
+        {
+          "bytes": 470900,
+          "retrieved_at": "2026-12-26T06:34:45.424833+00:00",
+          "sha256": "cbc52550e8ba8197a3e3d97a5af078d27bae4766737cd62df80270126a87ffc6",
+          "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2orig.csv"
+        },
+        {
+          "bytes": 517476,
+          "retrieved_at": "2026-12-26T06:34:45.616015+00:00",
+          "sha256": "6365cc55ce0a593c7ab8785853d02784be027d97199d4077912b4313cd010099",
+          "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2new.csv"
+        },
+        {
+          "bytes": 303726,
+          "retrieved_at": "2026-12-26T06:34:45.806428+00:00",
+          "sha256": "0ac03817b65e019a8f5b4b3eed805086f9f7fafe538ac9ebd156f80210af6903",
+          "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralguard.csv"
+        },
+        {
+          "bytes": 371935,
+          "retrieved_at": "2026-12-26T06:34:46.024547+00:00",
+          "sha256": "6a146b65a5b96ec8249729bc2db459697175125998d7cbbcc88f7688ecf31dad",
+          "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralinstruct.csv"
+        }
+      ],
+      "checked_at": "2026-12-26T06:34:43.988767+00:00",
+      "confirmed_at": "2026-12-26T06:34:43.988767+00:00",
+      "error": null,
+      "failing_since": null,
+      "failures": 0,
+      "review": [],
+      "runs": [
+        {
+          "at": "2026-12-24T03:27:04.010427+00:00",
+          "status": "updated",
+          "unconfirmed_since": "2026-12-24T03:27:04.010427+00:00"
+        },
+        {
+          "at": "2026-12-26T06:34:43.988767+00:00",
+          "status": "current",
+          "unconfirmed_since": "2026-12-24T03:27:04.010427+00:00"
         }
       ],
       "stale": false,
       "status": "current"
     }
   },
-  "revision": "417022efde34f3ddeacf6e7c886283acb25e9e374a361e7265b5516c6c1d91d4",
+  "revision": "a4e6c839461ce3de9aa589b19b51c4a446cbefd76f390ef5e2d3ffbf065a5571",
   "withheld": {}
 }
