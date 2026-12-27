@@ -719,7 +719,10 @@ compatibility unspecified.
 - **Serverless:** The [serverless import guide](https://docs.fireworks.ai/serverless/specialized-model-inference/overview)
   names each base and its limits. The
   [target compatibility table](https://docs.fireworks.ai/models/serving-compatibility#what-loads-on-smi)
-  shows which weights load.
+  shows which weights load. For the two routed-expert columns, use
+  `Routed experts, shared-outer layout` and `Routed experts, per-expert layout`
+  in `targets`. These names stay the same when Fireworks moves a column,
+  transposes the table, or splits it into [matching fragments](DESIGN.md#reading-the-fireworks-matrix).
 - **Dedicated:** Fireworks [deploys imported adapters](https://docs.fireworks.ai/fine-tuning/deploying-loras)
   in the same way as the ones it trains. Its
   [upload rules](https://docs.fireworks.ai/models/uploading-custom-models#importing-trained-models)
@@ -767,7 +770,8 @@ report = fireworks.collect(api_key=os.environ["FIREWORKS_API_KEY"])
   target information, incompatible rank limits, or a disagreement between
   sources. An API flag alone cannot establish whether the host accepts
   externally trained adapters. Account access and capacity can still affect
-  loading.
+  loading. A Fireworks base under review can still have verified `targets`,
+  for example when none of its weights can be loaded.
 
 Limits and `targets` that a collector cannot establish appear as `None` in
 Python and `null` in JSON. Check with the host before relying on an unknown
@@ -1034,7 +1038,9 @@ for record in result["snapshot"]["data"]["fireworks"]["records"]:
   an offering, the rows come from the page that lists the bases for its
   deployment type. Each entry gives the page’s address, the retrieval time,
   the SHA-256 of the page, the line, and the quoted row. `verified_fields`
-  names the values that the row states.
+  names the values that the row states. New and corrected Fireworks
+  serverless records also cite the matrix header, row, and column for
+  each target. The refresh checks the mark against both labels.
 - `basis` is `documented` or `inferred` for an offering. Fireworks’ dedicated
   bases are inferred, so [confirm them](#fireworks) before you rely on them.
 - `observed_at` is the time of the run that first accepted the current
@@ -1060,6 +1066,10 @@ Some changes wait for a maintainer:
 - A source loses more than ten records at once, or more than half of them.
 - An offer leaves the result without a table row that explains it, and its
   page still names the base.
+- A previously covered target disappears while the Fireworks serverless
+  guide still lists the base. `lost_target_coverage` identifies each lost
+  base and target pair. An explicit change to a known mark, such as
+  `supported` to `blocked`, follows the ordinary two-read check.
 - A benchmark edition is new or retired.
 - A row of AA’s board changes its name, identifier, provider, variant,
   harness version, or benchmark identifier, or loses a score.
@@ -1102,8 +1112,13 @@ the published offers with the Qwen scores shipped in the package. Check
 `revision` or its `checksum`. Pass `revision=` to require particular data,
 or `checksum=` to require one exact copy.
 `refresh.reports` returns one collector report per host for `leaderboards`
-and `providers.compare`. Each report’s `checked_at` is the last time the
-source confirmed its offerings, so compare it with today’s date.
+and `providers.compare`. A failed, held, or stale source sends its previous
+offers to `review` with reason `source_failed`, `source_held`, or
+`source_stale`. To compare the last confirmed offers, use
+`refresh.reports(snapshot, historical=True)`. In both views, `checked_at`
+gives the last confirmation date, and the Fireworks compatibility link
+points to the section verified on that date. Check the date even for a
+healthy snapshot because the schedule itself can stop.
 `refresh.evaluations` returns the published benchmark comparisons and
 `refresh.outcomes` returns the published label counts. Omit `evaluations`
 from a ranking call to use the package’s dated comparisons, which include

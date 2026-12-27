@@ -23,6 +23,9 @@
   - [Collection and attribution](#collection-and-attribution)
     - [Checking the agent scores](#checking-the-agent-scores)
 - [Host sources](#host-sources)
+  - [Changes to host tables](#changes-to-host-tables)
+    - [Reading the Fireworks matrix](#reading-the-fireworks-matrix)
+    - [Deciding whether to accept a reading](#deciding-whether-to-accept-a-reading)
 - [Provider terms](#provider-terms)
 - [Automated refreshes](#automated-refreshes)
   - [Records and evidence](#records-and-evidence)
@@ -1101,6 +1104,121 @@ whether a host accepts an uploaded adapter.
 | [Fireworks serverless](src/who_serves_what/fireworks.py) | The [serverless guide][fs] and [compatibility table][ft] cover supported bases, ranks, and target weights. | The optional [List Models API][fa] checks `supportsServerlessLora` for a base. It cannot establish every upload constraint. |
 | Fireworks dedicated | The [deployment guide][fd] and [import rules][fi] cover uploaded adapters. The collector infers candidate bases from the [training table][fm]. | The optional [List Models API][fa] checks `supportsLora`. Confirmation from Fireworks or a successful import and deployment would establish support for the exact base and adapter. |
 
+### Changes to host tables
+
+Fireworks can rearrange the same facts without changing which adapters
+qualify. In its Specialized Model Inference (SMI) table, one fact is the
+status of **one target on one exact base ID for serverless inference**.
+The [guide][fs] identifies the base and sets its limits. The [matrix][ft]
+supplies the status. The [model API][fa] checks a base’s LoRA flag but
+cannot supply a missing target status.
+
+An earlier reader assumed that the first column identified the rows.
+Transposing the table broke collection. A less visible problem survived
+that fix. In the [two-model example](tests/test_fireworks.py), putting both
+names in bold turned both offers into `targets_unconfirmed` records. Two
+reads agreed on the mistake, and the dedicated offers hid the loss in the
+host’s total. This is why the refresh also checks coverage by target.
+
+#### Reading the Fireworks matrix
+
+1. **Find the section.** The [Fireworks reader](src/who_serves_what/_smi.py)
+   recognizes “What loads on SMI” at any depth. A guide link labeled
+   “What loads on SMI” or “SMI compatibility” can identify a renamed
+   section. Resolve relative links against the guide. All such links and
+   the original heading, if present, must agree on one section of the
+   compatibility page. Ignore links in code, images, and unrelated links
+   such as “SMI FAQ”.
+
+   A link alone cannot establish which adapters the table covers. Check
+   the section title and every enclosing heading against reviewed titles.
+   Compare the page introduction and each enclosing section’s introductory
+   prose with their reviewed text, folding whitespace and skipping site
+   search metadata. Tables and sibling sections have their own scope.
+   Even a small wording change can limit the table to adapters trained
+   on Fireworks, so unfamiliar wording requires review.
+2. **Read the tables.** The [shared Markdown reader](src/who_serves_what/_sources.py)
+   keeps each original line and its number. It requires a rectangular grid,
+   a complete separator, and nonempty data cells. The Fireworks reader
+   checks the section’s prose against a digest of the reviewed legend after
+   folding whitespace. Older captures can lack a legend. Once confirmed,
+   its removal fails the refresh. A new condition or meaning requires
+   review of the reader, even when every mark stays put.
+3. **Resolve labels.** Remove emphasis around a whole label. Ignore case
+   and repeated spaces in field and target names. Keep the exact spelling,
+   case, qualifiers, and version of each model. Bind each name to one guide
+   ID. Keep the two routed-expert layouts distinct under their established
+   names. Duplicate names and colliding aliases fail the read.
+4. **Identify both axes.** Try the identifying column in each position
+   with either models or targets down the rows. Require one interpretation.
+   With an explicit heading, ignore bases absent from the guide. A blank
+   heading requires every model to match. Split tables under the same
+   heading must share one complete axis and partition the other without
+   overlap. This check uses labels, so two fragments can differ in
+   orientation and order.
+
+#### Deciding whether to accept a reading
+
+When [staging changes](#accepting-a-change), compare the **set of model
+and target pairs** with the last accepted set for the same deployment.
+Counting all of a host’s offers together can hide the loss of every
+serverless offer among the dedicated ones.
+
+| Observation | Decision |
+| --- | --- |
+| Only the layout changes | Confirm the source. Keep the data revision, original evidence, and observation dates. |
+| A known symbol changes, for example from supported to ignored | Recheck the cell and require the second fetch to agree. Recompute [eligibility](#eligibility) for that target. |
+| A guide ID has never had a matching matrix entry | Report `targets_unconfirmed` for that base. Never infer support from a nearby model. |
+| A new pair has a guide ID, a known target, and a recognized mark | Verify the evidence and confirm the addition on a second fetch. |
+| A previously covered pair disappears while the guide still lists the ID | Hold the source and identify the lost pairs. A missing cell cannot establish a withdrawal. |
+| An ID leaves the guide | Apply the existing [withdrawal checks](#accepting-a-change), including the second fetch. |
+| Scope, labels, legend, or values cannot be interpreted uniquely | Fail that source, retain its last confirmed data and dates, and [alert the maintainer](#failures-and-stale-sources). |
+
+For each new or corrected fact, the [refresh](src/who_serves_what/refresh.py)
+keeps the guide row that binds the name to the ID, the matrix header and
+row, the identifying and value columns, and the rule version with the
+[capture details](#records-and-evidence). Lines count from one and columns
+from zero. The check reconstructs the expected guide rows and target sets
+from the captures. It looks up each cited intersection directly and checks
+the model, target, and mark. An identical mark in the next column or a copy
+of the guide row in another section cannot verify the claim.
+
+The second read compares facts even when the cells move. The run report
+records the observed layout, and `health` keeps the last confirmed one.
+Both current and historical reports link to the section verified on the
+last confirmation date, even if the section moved without changing any
+offer. Older records keep their original evidence until the value changes.
+A [hold](#changes-left-to-a-maintainer) for lost coverage names the exact
+pairs and binds approval to the previous Fireworks data. An approval cannot
+authorize a new meaning for a mark. Both holds and failures keep the
+previous confirmation date.
+
+**Diagnosing a change.** The run summary identifies the SMI reader version
+and previous confirmation. When the reader can interpret the tables, the
+summary names the section and shows changes in the labels and identifying
+columns. Missing pairs appear under `lost_target_coverage`.
+
+Where captures are available, [replay](README.md#replay-a-saved-run) the
+last good and first failing responses through both collector revisions.
+Hold the starting snapshot, clock, options, and environment fixed. Compare
+facts and errors across revisions on the same bytes to isolate a code
+change, then across captures with the same code to isolate a source
+change. Both can contribute.
+The public workflow keeps hashes and selected quotes. A changed hash
+alone cannot identify which edit mattered. Reproduce the difference in
+a small fixture before accepting another spelling or layout.
+
+**Acceptance test.** The [collector tests](tests/test_fireworks.py)
+permute two models and four targets independently, try the model column
+in all five positions, then transpose and try the target column in all
+three. The reader at `9c9605c` accepted 96 of the `2! × 4! × (5 + 3) = 384`
+layouts. The current test checks all 384 and another 384 with a blank
+identifying heading. All eight facts and the eligibility decisions from
+`providers.compare` must agree throughout. The [refresh tests](tests/test_refresh.py)
+also exercise split tables, changes of meaning, and missing or misplaced
+evidence. On December 27, 2026, both readers returned the same offers
+from one set of Fireworks captures. A fresh reading verified 42 cells.
+
 ## Provider terms
 
 [`terms.compare`](src/who_serves_what/terms.py) answers the question in
@@ -1305,17 +1423,15 @@ another basis or formula, the run stores the new words after a second read. It
 ends as `updated` and lists no row. The new address of a source counts only for
 a [published table](#published-tables).
 
-For an offer, step 2 shares with the collector only the splitting of a page
-into lines and the leaving out of code samples. It splits each quoted row into
-cells and looks for the base ID and every checked value in one row, which
-catches a value taken from another base’s row or from another page. It cannot
-tell which column a value came from, or which table of the page a row belongs
-to. Both rest on the collector and its tests. A review item has no checked
-field. Its evidence is each row with its base ID in a cell, and a base that
-only an API lists has none. Review items are published like offers, to tell
-readers that an offer is unsettled. They do not hold their source or raise an
-alert. The `review` list of a report is separate and names what waits for a
-maintainer.
+For an offer, step 2 looks for the base ID and every field listed in
+`verified_fields` together in a quoted row. This check alone cannot tell
+which column or table a value came from. The [SMI check](#reading-the-fireworks-matrix)
+also verifies the guide binding and every target’s position and status.
+
+A host’s `review` record describes an unsettled offer. It cites rows that
+name the base ID, if available, and retains any confirmed SMI target
+statuses, even when all are blocked. The refresh report’s own `review`
+list is separate. It names changes that wait for a maintainer.
 
 For a cell of a web page or a count of labels, step 2 uses the collector’s own
 parser. It confirms that the recorded page gives the quote at that place, and
@@ -1336,20 +1452,19 @@ and neither does a display name alone. Each host’s guide uses one base in its
 examples, so the loss of that base waits unless the examples change with the
 table.
 
-An offer whose targets or API flag no longer settle it is withdrawn, and a
-review item takes its place. If a host moves a row to another page, the offer
-is recorded as withdrawn.
+An explicit change in support or an API disagreement can replace an offer
+with a review record. Loss of evidence for a known SMI target while the
+guide still lists the ID [holds the source](#changes-left-to-a-maintainer).
 
-A collector reads its table from one named section, which includes the
-sub-headings. If a host divides the table with one, or adds another table to
-the section, the collector finds two tables where it expects one, and the
-source fails. A base that is listed only in another section or on another
-page is not reported.
+Each host table comes from a named section, including its subheadings.
+Only the [SMI matrix](#reading-the-fireworks-matrix) can combine multiple
+tables. A new split elsewhere in a section fails the source. A base listed
+only in another section or on another page is outside the reading.
 
 | Source | Checked against the quoted row or number | Left to the collector’s tests |
 | --- | --- | --- |
 | CoreWeave serverless | Base ID, maximum rank | Upload requirements, which the guide states in prose |
-| Fireworks serverless | Base ID, display name, adapters loaded at once | Rank limits, which combine the table with the import rule. Targets, which come from a second table |
+| Fireworks serverless | Base ID, display name, adapters loaded at once, and each SMI target’s status | Rank limits, which combine the table with the import rule |
 | Fireworks dedicated | Base ID, display name | Rank limits, which the import rules state in prose |
 | AA scores | Page, row ID, model and agent, component name, edition, identifier, harness version, score, and index inputs on that row | How model and agent names are parsed and which task each component measures |
 | Published tables | Each score with its row and column, each count with its file, label, total, and category, and each input of the captured index | The task and version assigned to a row, the agent setup in the dated capture, and the date |
@@ -1368,6 +1483,7 @@ them.
 | `configuration_changed` | A result keeps its ID but changes its harness version, benchmark identifier, provider, or the configuration whose scores it shares |
 | `missing_score` | AA lists a null in place of a measured score or index |
 | `still_named` | An offer leaves the result, the collector read no table row for its base, and the page still names the base |
+| `lost_target_coverage` | A known SMI target disappears for a base still listed in the Fireworks guide |
 | `mass_withdrawal` | More than ten of a source’s records, or more than half of them, disappear in one run |
 | `derived_mismatch` | AA’s index differs from the mean of its components by more than rounding allows |
 | `unassigned_benchmark` | The collector has no task for a component benchmark |
@@ -1389,14 +1505,11 @@ lists what it proposes.
   read. Scores of a new edition keep arriving, and an approval tied to
   them would lapse before a maintainer could give it.
 
-A host’s base ID is what a caller sends to it, so the ID alone identifies
-an offer. A renamed ID is one removal and one addition, and a new display
-name is a correction. The exception is a serverless offer on Fireworks, whose
-targets are found by that name in a second table. A name that changes on only
-one of the two pages withdraws the offer, and a review item takes its place
-until the pages agree. None of these changes waits by itself. The old ID of a
-renamed base counts as a loss, so the limits on losses and `still_named` apply
-to it.
+Within one deployment, the host’s base ID identifies the offer. A renamed
+ID is one removal and one addition, subject to `still_named` and
+`mass_withdrawal`. A new display name is a correction. If only one of
+Fireworks’ two pages renames a base and its targets can no longer be
+matched, `lost_target_coverage` holds the source.
 
 The snapshot keeps an approval in `health` while its item is still raised,
 so an item that stands from day to day is approved once. The approval
@@ -1431,6 +1544,13 @@ the time its failures began, and the number of consecutive unconfirmed runs. A
 source goes `stale` when no run has confirmed it for `stale_after`, which
 defaults to two days. `alerts` names every source that failed, is held, or is
 stale.
+
+`refresh.reports(snapshot)` moves a failed, held, or stale host’s last
+offers into `review`. They cannot qualify for current comparisons or
+filtered leaderboards. Use `refresh.reports(snapshot, historical=True)`
+to reconstruct the offers at the last confirmation. The snapshot records
+staleness as of its last run. Check the dates when the schedule itself
+may have stopped.
 
 Any other error is a defect in this package. It ends the run before a
 snapshot is returned, so nothing is accepted. `refresh.run` also refuses a
@@ -1908,13 +2028,12 @@ for newer versions of their benchmarks.
   no live key or written permission to distribute this board.
 - An alert is a failed workflow run. No issue or message is opened, and
   nothing outside GitHub notices a schedule that stopped.
-- The host evidence check does not establish which table of a page a
-  quoted row belongs to. The dated capture of AA’s board still relies on
+- Outside the SMI check, host evidence does not establish which table
+  contains a quoted row. The dated capture of AA’s board still relies on
   the collector to identify the agent beside a score.
-- Rank rules, Fireworks’ targets, CoreWeave’s upload requirements, and the
-  sentences by which a host accepts adapters trained elsewhere have no quote
-  and are not compared with the captured page. When only such a rule changes,
-  both revisions of an offer quote the same row.
+- Rank rules, CoreWeave’s upload requirements, and the sentences by which
+  a host accepts adapters trained elsewhere have no quote. When only such
+  a rule changes, both revisions of an offer can quote the same row.
 - A base that a host lists only in another section, or on another page, than
   the one its collector reads is not reported.
 - A row that leaves AA’s board is withdrawn without review, and the collector

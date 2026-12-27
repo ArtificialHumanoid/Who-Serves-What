@@ -4,12 +4,13 @@ import io
 import json
 import unittest
 from datetime import datetime, timezone
+from itertools import permutations, product
 from unittest.mock import patch
 from urllib.error import URLError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 
-from who_serves_what import _sources, fireworks
+from who_serves_what import _sources, fireworks, providers
 
 GUIDE = "https://docs.fireworks.ai/serverless/specialized-model-inference/overview"
 MATRIX = "https://docs.fireworks.ai/models/serving-compatibility"
@@ -45,11 +46,10 @@ MATRIX_TEXT = """
 | Experts | ✅ |
 
 ### What loads on SMI
-| LoRA target | Beta | Alpha |
-| - | - | - |
-| Attention | ✅ | ✅ |
-| Indexer | — | Ignored |
-| Experts | ✅ | ❌ |
+| Base model | Attention | Attention indexer | Routed experts (shared-outer) | Routed experts (per-expert) |
+| - | - | - | - | - |
+| Beta | ✅ | — | ✅ | ❌ |
+| Alpha | ✅ | Ignored | ❌ | ❌ |
 
 ## Other methods
 | Extra | Column |
@@ -85,6 +85,37 @@ Every base model you can train.
 
 ## Next steps
 """
+
+
+SMI = "### What loads on SMI\n"
+MODELS = ("Alpha", "Beta")
+TARGETS = (
+    "Attention",
+    "Attention indexer",
+    "Routed experts (shared-outer)",
+    "Routed experts (per-expert)",
+)
+MARKS = {"Alpha": ("✅", "Ignored", "❌", "❌"), "Beta": ("✅", "—", "✅", "❌")}
+
+
+def grid(models=MODELS, targets=TARGETS, *, transpose=False, index=0, blank=False):
+    """Lay out the same intersections in any row and column order."""
+    labels, fields = (targets, models) if transpose else (models, targets)
+    heading = "LoRA target" if transpose else "Base model"
+
+    def row(label, cells):
+        cells = list(cells)
+        cells.insert(index, label)
+        return "| " + " | ".join(cells) + " |\n"
+
+    text = row("" if blank else heading, fields) + row("-", ["-"] * len(fields))
+    for label in labels:
+        cells = []
+        for field in fields:
+            name, target = (field, label) if transpose else (label, field)
+            cells.append(MARKS[name][TARGETS.index(target)])
+        text += row(label, cells)
+    return text
 
 
 def model(name, serverless=True, lora=True, **overrides):
@@ -176,14 +207,272 @@ class FireworksTests(unittest.TestCase):
                 "max_loaded_adapters": 3,
                 "targets": {
                     "Attention": "supported",
-                    "Indexer": "ignored",
-                    "Experts": "blocked",
+                    "Attention indexer": "ignored",
+                    "Routed experts, shared-outer layout": "blocked",
+                    "Routed experts, per-expert layout": "blocked",
                 },
             },
         )
         self.assertEqual(beta["max_rank"], 64)
         self.assertEqual(beta["max_loaded_adapters"], 2)
-        self.assertEqual(beta["targets"]["Indexer"], "unspecified")
+        self.assertEqual(beta["targets"]["Attention indexer"], "unspecified")
+        self.assertEqual(
+            beta["targets"]["Routed experts, shared-outer layout"], "supported"
+        )
+
+    def test_every_axis_position_and_permutation_preserves_adapter_decisions(self):
+        def decisions(report):
+            return [
+                providers.compare(
+                    offer["base_id"],
+                    reports={"Fireworks": report},
+                    deployment="serverless",
+                    adapter_version="Example/Adapter@v1",
+                    rank=8,
+                    targets=(target,),
+                    workload=providers.Workload(10, 10, settings="Synthetic"),
+                )["eligible"]
+                for offer in report["offerings"][:2]
+                for target in sorted(offer["targets"])
+            ]
+
+        expected = fireworks.collect()
+        routes = decisions(expected)
+        for transpose, width in ((False, len(TARGETS) + 1), (True, len(MODELS) + 1)):
+            for models, targets, index, blank in product(
+                permutations(MODELS), permutations(TARGETS), range(width), (False, True)
+            ):
+                text = grid(
+                    models, targets, transpose=transpose, index=index, blank=blank
+                )
+                self.docs[MATRIX] = SMI + text
+                actual = fireworks.collect()
+                self.assertEqual(actual["offerings"], expected["offerings"], text)
+                self.assertEqual(decisions(actual), routes, text)
+
+    def test_only_a_unique_smi_section_can_establish_scope(self):
+        link = f"[What loads on SMI]({MATRIX}.md#smi-compatibility)"
+        self.docs[GUIDE] += "\n" + link + "\n" + link
+        renamed = "#### SMI compatibility\n" + grid()
+        sample = "```md\n" + SMI + grid() + "```\n"
+        self.docs[MATRIX] = sample + renamed + "### Live merge\n" + grid()
+        report = fireworks.collect()
+        self.assertEqual(bases(report), ["alpha", "beta"])
+        self.assertEqual(
+            report["sources"]["compatibility"], MATRIX + "#smi-compatibility"
+        )
+        for text in (
+            sample,
+            renamed * 2,
+            SMI + grid(),
+            renamed + SMI + grid(),
+            "## Dedicated deployments\n" + renamed,
+            "#### SMI compatibility\n## Another method\n" + grid(),
+        ):
+            with self.subTest(text=text), self.assertRaises(fireworks.CollectionError):
+                self.docs[MATRIX] = text
+                fireworks.collect()
+        self.docs[MATRIX] = renamed
+        for replaced in (
+            link.replace("docs.", "other."),
+            link + link.replace("compatibility)", "limits)"),
+        ):
+            self.docs[GUIDE] = GUIDE_TEXT + replaced
+            with (
+                self.subTest(link=replaced),
+                self.assertRaises(fireworks.CollectionError),
+            ):
+                fireworks.collect()
+
+    def test_a_link_cannot_approve_a_condition_on_the_table_or_its_parents(self):
+        parent = "## LoRA adapters with multi-LoRA and SMI\n"
+        self.docs[MATRIX] = (
+            "# Serving compatibility for custom models and LoRA adapters\n"
+            + parent
+            + SMI
+            + grid()
+        )
+        self.assertEqual(bases(fireworks.collect()), ["alpha", "beta"])
+        for title, path in (
+            ("SMI for adapters trained on Fireworks only", ""),
+            ("Adapters that do not load on SMI", ""),
+            ("SMI examples", ""),
+            ("What loads on SMI", "## Only adapters trained on Fireworks\n"),
+            ("What loads on SMI", "# Examples\n" + parent),
+        ):
+            anchor = title.lower().replace(" ", "-")
+            self.docs[GUIDE] = (
+                GUIDE_TEXT + f"\n[What loads on SMI]({MATRIX}.md#{anchor})"
+            )
+            self.docs[MATRIX] = f"{path}### {title}\n" + grid()
+            with (
+                self.subTest(title=title, path=path),
+                self.assertRaises(fireworks.CollectionError),
+            ):
+                fireworks.collect()
+
+    def test_qualifications_in_the_introduction_apply_only_to_their_section(self):
+        parent = "## LoRA adapters with multi-LoRA and SMI\n"
+        condition = "Only adapters trained on Fireworks can use the following table.\n"
+        for preface in (
+            condition,
+            condition + parent,
+            condition + "### Live merge\n",
+            parent + condition,
+            parent + condition + "### Notes\n",
+        ):
+            with (
+                self.subTest(preface=preface),
+                self.assertRaises(fireworks.CollectionError),
+            ):
+                self.docs[MATRIX] = preface + SMI + grid()
+                fireworks.collect()
+
+        # Prose under a sibling and changes in a separate table do not qualify SMI.
+        self.docs[MATRIX] = (
+            parent + grid() + "\n### Live merge\n" + condition + SMI + grid()
+        )
+        self.assertEqual(bases(fireworks.collect()), ["alpha", "beta"])
+
+    def test_site_metadata_does_not_hide_a_new_page_wide_condition(self):
+        metadata = "---\nagent:\n  endpoint: /search\n---\n"
+        self.docs[MATRIX] = metadata + MATRIX_TEXT
+        self.assertEqual(bases(fireworks.collect()), ["alpha", "beta"])
+        self.docs[MATRIX] = (
+            metadata + "For locally trained adapters only.\n" + MATRIX_TEXT
+        )
+        with self.assertRaises(fireworks.CollectionError):
+            fireworks.collect()
+
+    def test_only_compatibility_links_can_identify_a_moved_section(self):
+        unrelated = (
+            f"\n[SMI FAQ]({MATRIX}#smi-faq)\n[Examples]({MATRIX}.md#smi-examples)\n"
+        )
+        self.docs[GUIDE] = GUIDE_TEXT + unrelated
+        self.docs[MATRIX] = SMI + grid() + "\n### SMI FAQ\n### SMI examples\n" + grid()
+        self.assertEqual(bases(fireworks.collect()), ["alpha", "beta"])
+        for title in ("SMI examples", "SMI compatibility"):
+            self.docs[GUIDE] = (
+                GUIDE_TEXT + f"\n[Examples]({MATRIX}#{title.lower().replace(' ', '-')})"
+            )
+            self.docs[MATRIX] = f"### {title}\n" + grid()
+            with (
+                self.subTest(title=title),
+                self.assertRaises(fireworks.CollectionError),
+            ):
+                fireworks.collect()
+
+    def test_guide_examples_and_images_cannot_redirect_a_compatibility_link(self):
+        example = f"[What loads on SMI]({MATRIX}#smi-examples)"
+        self.docs[GUIDE] = GUIDE_TEXT + (
+            f"\n```md\n{example}\n```\nUse `{example}`.\n!{example}\n"
+            f"\n[What loads on SMI `FAQ`]({MATRIX}#smi-faq)\n"
+            '[SMI compatibility](/models/serving-compatibility#smi-compatibility "details")\n'
+        )
+        self.docs[MATRIX] = "### SMI compatibility\n" + grid()
+        self.assertEqual(bases(fireworks.collect()), ["alpha", "beta"])
+
+    def test_relative_and_absolute_links_agree_or_fail_together(self):
+        moved = "### Adapter support\n" + grid()
+        absolute = f"[What loads on SMI]({MATRIX}.md#adapter-support)"
+        for page in (
+            MATRIX,
+            "/models/serving-compatibility.md",
+            "../../models/serving-compatibility",
+        ):
+            with self.subTest(page=page):
+                link = f"[**What loads on SMI**]({page}#adapter-support)"
+                self.docs[GUIDE] = GUIDE_TEXT + "\n" + link
+                self.docs[MATRIX] = moved
+                result = fireworks.collect()
+                self.assertEqual(
+                    result["sources"]["compatibility"], MATRIX + "#adapter-support"
+                )
+                self.docs[GUIDE] += "\n" + absolute
+                self.assertEqual(fireworks.collect()["offerings"], result["offerings"])
+                self.docs[GUIDE] = GUIDE_TEXT + "\n" + link
+                self.docs[MATRIX] = SMI + grid().replace("Ignored", "✅") + "\n" + moved
+                with self.assertRaises(fireworks.CollectionError):
+                    fireworks.collect()
+
+    def test_an_explicit_compatibility_link_must_point_to_the_known_page(self):
+        self.docs[MATRIX] = SMI + grid()
+        for destination in (
+            MATRIX,
+            "//other.example/models/serving-compatibility#what-loads-on-smi",
+            "/another-page#what-loads-on-smi",
+            "https://[invalid/models/serving-compatibility#what-loads-on-smi",
+        ):
+            self.docs[GUIDE] = GUIDE_TEXT + f"\n[What loads on SMI]({destination})"
+            with (
+                self.subTest(destination=destination),
+                self.assertRaises(fireworks.CollectionError),
+            ):
+                fireworks.collect()
+
+    def test_only_unambiguous_fragments_with_a_shared_axis_combine(self):
+        expected = fireworks.collect()["offerings"]
+        for pieces in (
+            [grid(models=[m], index=3) for m in MODELS],
+            [grid(targets=TARGETS[:2]), grid(targets=TARGETS[2:], transpose=True)],
+        ):
+            self.docs[MATRIX] = SMI + "\n".join(pieces)
+            self.assertEqual(fireworks.collect()["offerings"], expected)
+        for text in (
+            grid() + "\n" + grid(),
+            grid(targets=TARGETS[:2]) + "\n" + grid(targets=TARGETS[1:]),
+            grid(models=["Alpha"], targets=TARGETS[:1]) + "\n" + grid(models=["Beta"]),
+            grid(models=["Alpha"]) + "\n#### Dedicated\n" + grid(models=["Beta"]),
+            grid() + "\nOnly for adapters trained on Fireworks.",
+            grid() + "\n❌ means ignored.",
+            grid().replace("Attention indexer", "Attention (beta)"),
+            grid().replace("Attention indexer", "**ATTENTION**"),
+            grid().replace("Alpha", "__Beta__"),
+            grid().replace("Base model", "LoRA target"),
+            grid(blank=True).replace("Beta", "beta"),
+            grid(blank=True).replace("Attention indexer", ""),
+            grid().replace("- | - |", "x | - |"),
+            grid().replace("| ✅ |", "|  |"),
+            grid().replace("| ✅ |", "| ✅* |"),
+            grid()
+            .replace("Attention indexer", "Dense MLP layers")
+            .replace("Attention", "Shared expert")
+            .replace("—", "Not applicable"),
+            grid().replace(
+                "Routed experts (per-expert)", "Routed experts, shared-outer layout"
+            ),
+        ):
+            self.docs[MATRIX] = SMI + text
+            with self.subTest(text=text), self.assertRaises(fireworks.CollectionError):
+                fireworks.collect()
+
+    def test_labels_keep_model_qualifiers_and_reject_guide_collisions(self):
+        expected = fireworks.collect()["offerings"]
+        self.docs[GUIDE] = GUIDE_TEXT.replace("| Alpha |", "| **Alpha** |")
+        self.docs[MATRIX] = SMI.replace("###", "#####") + grid(index=2).replace(
+            "Beta", "_Beta_"
+        ).replace("Base model", "**MODEL name**").replace(
+            "Attention indexer", "_ATTENTION   indexer_"
+        )
+        self.assertEqual(fireworks.collect()["offerings"], expected)
+        for other in ("beta", "Beta (preview)", "Beta 2", "Beta*"):
+            self.docs[MATRIX] = SMI + grid().replace("Beta", other)
+            self.assertEqual(bases(fireworks.collect()), ["alpha"])
+        self.docs[GUIDE] = GUIDE_TEXT.replace("| Alpha |", "| *Beta* |")
+        self.docs[MATRIX] = MATRIX_TEXT
+        with self.assertRaises(fireworks.CollectionError):
+            fireworks.collect()
+
+    def test_a_blank_axis_cannot_choose_between_identical_vocabularies(self):
+        self.docs[GUIDE] = GUIDE_TEXT.replace("Alpha", "Attention").replace(
+            "Beta", "Shared expert"
+        )
+        self.docs[MATRIX] = SMI + (
+            "| | Attention | Shared expert |\n| - | - | - |\n"
+            "| Shared expert | ❌ | ✅ |\n| Attention | ✅ | ❌ |"
+        )
+        with self.assertRaises(fireworks.CollectionError):
+            fireworks.collect()
 
     def test_dedicated_offerings_need_a_base_that_takes_lora(self):
         result = fireworks.collect()
@@ -219,7 +508,7 @@ class FireworksTests(unittest.TestCase):
         self.assertEqual(bases(result), ["gamma"])
         self.assertEqual(bases(result, "dedicated"), ["gamma"])
 
-    def test_missing_target_column_or_incompatible_rank_requires_review(self):
+    def test_missing_target_row_or_incompatible_rank_requires_review(self):
         for guide, matrix, reason in [
             (
                 GUIDE_TEXT,
@@ -263,8 +552,14 @@ class FireworksTests(unittest.TestCase):
         for bad in [
             "",
             MATRIX_TEXT.replace("❌", "?"),
+            MATRIX_TEXT.replace("Base model", "Deployment"),
             MATRIX_TEXT.replace("Beta", "Alpha"),
-            MATRIX_TEXT.replace("Experts", "Attention"),
+            MATRIX_TEXT.replace("Attention indexer", "Attention"),
+            MATRIX_TEXT.replace(
+                "Attention indexer", "Routed experts, shared-outer layout"
+            ),
+            MATRIX_TEXT.replace("| — |", "|"),
+            "### What loads on SMI\n| Base model |\n| - |\n| Alpha |",
         ]:
             with self.subTest(matrix=bad), self.assertRaises(fireworks.CollectionError):
                 self.docs[MATRIX] = bad

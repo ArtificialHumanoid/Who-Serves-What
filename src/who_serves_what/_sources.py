@@ -2,7 +2,7 @@
 
 import hashlib
 import re
-from collections import defaultdict
+from collections import defaultdict, namedtuple
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
@@ -196,6 +196,11 @@ def section(text, title):
     instead of returning the part above the sub-heading. Code samples are
     left empty.
     """
+    return "\n".join(section_lines(text, title)[1])
+
+
+def section_lines(text, title):
+    """Keep the number of the first line below the heading for quotations."""
     lines = outside_code(text)
     starts = [i for i, line in enumerate(lines) if line.strip() == title]
     if len(starts) != 1:
@@ -206,38 +211,54 @@ def section(text, title):
     end = next(
         (i for i in range(start, len(lines)) if ends.match(lines[i])), len(lines)
     )
-    return "\n".join(lines[start:end])
+    return start + 1, lines[start:end]
 
 
-def table(section, required):
+Grid = namedtuple("Grid", "start lines header rows")
+
+
+def grid(lines, label, start=1):
+    """Keep original lines and their first line number alongside a rectangular grid."""
+    raw = lines
+    lines = [line.strip() for line in raw]
+    if not all(line.startswith("|") and line.endswith("|") for line in lines):
+        raise CollectionError(f"Incomplete {label} table row")
+    rows = [[cell.strip() for cell in line[1:-1].split("|")] for line in lines]
+    if len(rows) < 3:
+        raise CollectionError(f"Missing or empty {label} table")
+    header, rule, *data = rows
+    if len(rule) != len(header) or not all(re.fullmatch(r":?-+:?", x) for x in rule):
+        raise CollectionError(f"Invalid column headings for {label}")
+    if any(len(row) != len(header) or not all(row) for row in data):
+        raise CollectionError(f"Invalid or duplicate {label} row")
+    return Grid(start, raw, header, data)
+
+
+def table(section, required, *, field=None):
     """Read a single Markdown table and index rows by its first column."""
     blocks = [block for block in re.split(r"\n[ \t]*\n", section) if "|" in block]
     if len(blocks) != 1:
         raise CollectionError(f"Expected one {required[0]} table")
-    lines = [line.strip() for line in page_lines(blocks[0].strip())]
-    if not all(line.startswith("|") and line.endswith("|") for line in lines):
-        raise CollectionError(f"Incomplete {required[0]} table row")
-    rows = [[cell.strip() for cell in line[1:-1].split("|")] for line in lines]
-    if len(rows) < 3:
-        raise CollectionError("Missing or empty table")
-    header, rule, *data = rows
+    block = grid(page_lines(blocks[0].strip()), required[0])
+    header = block.header
+    if field:
+        names = {field(name): name for name in required}
+        header = [names.get(field(h), field(h)) for h in header]
     if (
         header[0] != required[0]
         or not set(required).issubset(header)
         or len(set(header)) != len(header)
         or not all(header)
-        or len(rule) != len(header)
-        or not all(re.fullmatch(r":?-+:?", x) for x in rule)
     ):
         raise CollectionError(f"Invalid column headings for {required[0]}")
     indexed = {}
     captures = _CAPTURES.get()
-    for line, row in zip(lines[2:], data):
-        if len(row) != len(header) or not all(row) or row[0] in indexed:
+    for line, row in zip(block.lines[2:], block.rows):
+        if row[0] in indexed:
             raise CollectionError(f"Invalid or duplicate {required[0]} row")
         indexed[row[0]] = dict(zip(header[1:], row[1:]))
         if captures is not None:
-            captures.rows[line] = dict(zip(header, row))
+            captures.rows[line.strip()] = dict(zip(header, row))
     return indexed
 
 
