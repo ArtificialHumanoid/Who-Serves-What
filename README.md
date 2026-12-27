@@ -6,6 +6,8 @@ Who-Serves-What ranks models on a benchmark you choose and checks CoreWeave
 and Fireworks for supported bases, LoRA rank limits, and upload requirements.
 You can also [compare compatible hosts](#compare-hosts-for-a-workload)
 by cost, time to first token, and output speed for your workload.
+For inference or benchmark data, [find free and paid plans](#find-free-and-paid-plans)
+that include the features you need.
 For hosted models, [check access requirements](#check-model-access)
 by provider, product, model version, and tier. You can also
 [look up provider terms](#check-provider-terms) for the intended use.
@@ -348,6 +350,55 @@ saved = json.loads(json.dumps(board))
 study = rates.Evaluation.from_board(saved)
 assert rates.leaderboards(evaluations=[study]) == [board]
 ```
+
+## Find free and paid plans
+
+Which providers offer a model or benchmark through a free API? What
+would a paid plan add? `plans.catalog()` groups matching plans by provider.
+The [bundled readings](DESIGN.md#free-and-paid-plans) cover selected
+Artificial Analysis (AA) endpoints and Google’s Gemini 3.1 Flash-Lite.
+The lookup runs offline and requires no API key.
+
+```python
+from who_serves_what import plans
+
+model = "gemini-3.1-flash-lite"
+text = ("text_input", "text_output")
+both = plans.catalog(model_version=model, features=text)
+assert [p["name"] for p in both["providers"]["Google"]] == ["Free", "Paid"]
+
+cached = plans.catalog(model_version=model, features=(*text, "context_caching"))
+assert [p["name"] for p in cached["providers"]["Google"]] == ["Paid"]
+
+headlines = "/api/v2/language/models/free"
+free = plans.catalog(endpoint=headlines, access="free", requests=100)
+(plan,) = free["providers"]["Artificial Analysis"]
+print(plan["eligibility"], plan["reset"], plan["evidence"])
+
+over = plans.catalog(endpoint=headlines, access="free", requests=101)
+assert not over["providers"]
+assert over["excluded"][0]["reason"] == "limit_exceeded"
+assert not plans.catalog(endpoint="/api/v2/language/agents/coding",
+                         access="free")["providers"]
+```
+
+- Choose `access="free"` or `access="paid"`, or omit it for both.
+  `provider`, `product`, `model_version`, and `endpoint` are optional exact
+  matches. One offer must include all requested `features`. Inspect each
+  plan’s `offers` to see the available names.
+- `requests` is the total for a plan’s quota window, including prior use.
+  Omit it to compare plans without checking volume. AA counts each page
+  as a request. Google’s limits vary by project. A volume check with an
+  unknown limit goes to `review`, along with missing or conflicting evidence.
+- `excluded` explains expired offers, trials, promotional credits, and
+  limits that rule out the request. A subscription counts as paid even when
+  the next request has no extra charge. The catalog never changes plans
+  or initiates a purchase.
+
+Use `as_of="2026-12-27"` to reproduce the examples as checked on that
+date. Pass your own [dated plans](DESIGN.md#free-and-paid-plans) in
+`plans=` to replace the bundle. The cost of reading AA’s prices is
+separate from [what an inference provider charges](#compare-hosts-for-a-workload).
 
 ## Check model access
 
@@ -1164,7 +1215,7 @@ for source in refresh.inventory(refresh.published()):
 ```
 
 - `refreshed` is `daily` or `on_demand` for collectors and `by_hand` for
-  OpenAI access policies and the provider terms.
+  OpenAI access policies, provider plans, and provider terms.
   `reason` says why a source is not daily. A source that your version of the
   package does not know is `unknown` and has no counts.
 - `runs` counts up to 30 recorded runs and says how many confirmed the source,
@@ -1175,6 +1226,7 @@ for source in refresh.inventory(refresh.published()):
   from its publisher. For a manual policy source, `confirmed_at` gives
   the latest check date in the package. `covers["access_rules"]` lists
   the rule count, model count, and supporting references for each date.
+  `covers["plans"]` lists the plan count and references for each date.
   `covers["terms"]` gives the document URL, dates, and clause count
   for each reading of provider terms.
 

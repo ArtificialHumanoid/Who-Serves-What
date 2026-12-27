@@ -18,6 +18,7 @@ from . import (
     artificial_analysis,
     coreweave,
     fireworks,
+    plans,
     published_tables,
     rates,
     terms,
@@ -352,6 +353,10 @@ _ACCESS_SOURCES = {
         "OpenAI's Daybreak guide for the Responses API",
         access._API,
     ),
+}
+_PLAN_SOURCES = {
+    "artificial_analysis_plans": ("Artificial Analysis Data API plans", plans._AA),
+    "gemini_plans": ("Google's Gemini API plans for 3.1 Flash-Lite", plans._GEMINI),
 }
 
 
@@ -1475,33 +1480,54 @@ def _coverage(name, part):
     }
 
 
-def _access_source(name):
-    """Count each rule under its primary source, keeping the other references."""
-    title, url = _ACCESS_SOURCES[name]
+def _policy_source(name):
+    """Count each rule or plan under its primary source, keeping the references."""
+    if name in _PLAN_SOURCES:
+        title, url = _PLAN_SOURCES[name]
+        records = plans.PUBLISHED
+        kind = "plans"
+        reason = "A maintainer checks which features and limits apply to each plan."
+        omitted = "Other products and the caller's current usage and quota."
+        steps = [
+            "Check eligibility, billing, features, and limits on the provider's pages.",
+            "Add a complete dated reading and tests for changes, keeping earlier plans.",
+        ]
+    else:
+        title, url = _ACCESS_SOURCES[name]
+        records = access.PUBLISHED
+        kind = "access_rules"
+        reason = "A maintainer interprets the requirements for each sign-in path."
+        omitted = "Account entitlements and measured refusal rates."
+        steps = [
+            "Check the page and its references against each model, tier, and path.",
+            "Add dated rules and tests for changes, keeping the earlier readings.",
+        ]
     by_date = {}
-    for rule in access.PUBLISHED:
-        if rule.source_url == url:
-            by_date.setdefault(rule.checked_on, []).append(rule)
-    checks = [
-        {
-            "checked_on": day,
-            "rules": len(rules),
-            "models": len({r.model_version for r in rules}),
-            "references": sorted({ref for r in rules for ref in r.references}),
-        }
-        for day, rules in sorted(by_date.items())
-    ]
+    for record in records:
+        if record.source_url == url:
+            by_date.setdefault(record.checked_on, []).append(record)
+    checks = []
+    for day, rows in sorted(by_date.items()):
+        counts = (
+            {"plans": len(rows)}
+            if kind == "plans"
+            else {"rules": len(rows), "models": len({r.model_version for r in rows})}
+        )
+        checks.append(
+            {
+                "checked_on": day,
+                **counts,
+                "references": sorted({ref for r in rows for ref in r.references}),
+            }
+        )
     return {
         "source": name,
         "title": title,
         "url": url,
         "refreshed": "by_hand",
-        "reason": "A maintainer interprets the requirements for each sign-in path.",
-        "leaves_out": "Account entitlements and measured refusal rates.",
-        "manual_steps": [
-            "Check the page and its references against each model, tier, and path.",
-            "Add dated rules and tests for changes, keeping the earlier readings.",
-        ],
+        "reason": reason,
+        "leaves_out": omitted,
+        "manual_steps": steps,
         "confirmed_at": checks[-1]["checked_on"],
         "status": None,
         "accepted_at": None,
@@ -1511,7 +1537,7 @@ def _access_source(name):
             "offerings": {},
             "unsettled": 0,
             "comparisons": [],
-            "access_rules": checks,
+            kind: checks,
         },
         "waiting": [],
     }
@@ -1568,7 +1594,7 @@ def inventory(snapshot=None):
     # Parameters
     - `snapshot`: the state of the sources that a run collects, from `run`,
       `load`, or `published`. The published tables that it lacks are listed as
-      this package ships them. Access rules and provider terms always come
+      this package ships them. Access rules, plans, and provider terms always come
       from the package.
       Any other source that it lacks has `None` for its dates and counts.
 
@@ -1595,20 +1621,27 @@ def inventory(snapshot=None):
       of each item that a maintainer has yet to decide on.
       For an access policy, `confirmed_at` gives the last manual check date.
       `covers["access_rules"]` gives the rule and model counts and references
-      for each check date. For provider terms, `covers["terms"]` lists dates,
-      URLs, and clause counts by check. Neither has a collector run history.
+      for each check date. `covers["plans"]` gives plan counts and references.
+      For provider terms, `covers["terms"]` lists dates, URLs, and clause counts
+      by check. These manual readings have no collector run history.
     """
     snapshot = {"data": {}, "health": {}} if snapshot is None else snapshot
     found = []
     policies = terms._by_source(terms.PUBLISHED)
     for name in dict.fromkeys(
-        (*_SOURCES, *_ACCESS_SOURCES, *policies, *sorted(snapshot["health"]))
+        (
+            *_SOURCES,
+            *_ACCESS_SOURCES,
+            *policies,
+            *_PLAN_SOURCES,
+            *sorted(snapshot["health"]),
+        )
     ):
         if name in policies:
             found.append(_terms_source(name, policies[name]))
             continue
-        if name in _ACCESS_SOURCES:
-            found.append(_access_source(name))
+        if name in _ACCESS_SOURCES or name in _PLAN_SOURCES:
+            found.append(_policy_source(name))
             continue
         known = name in _SOURCES
         held = snapshot if name in snapshot["health"] else published_tables._SHIPPED
@@ -1699,9 +1732,13 @@ def _source_row(entry):
                 _counted(len(counts["comparisons"]), "comparison"),
                 _counted(results, "result"),
             ]
-        if checks := counts.get("access_rules"):
-            rules = _counted(sum(row["rules"] for row in checks), "access rule")
-            covers.append(f"{rules} in {_counted(len(checks), 'snapshot')}")
+        for kind, field, noun in (
+            ("access_rules", "rules", "access rule"),
+            ("plans", "plans", "plan"),
+        ):
+            if checks := counts.get(kind):
+                count = _counted(sum(row[field] for row in checks), noun)
+                covers.append(f"{count} in {_counted(len(checks), 'snapshot')}")
         if checks := counts.get("terms"):
             clauses = _counted(sum(row["clauses"] for row in checks), "clause")
             covers.append(f"{clauses} in {_counted(len(checks), 'snapshot')}")

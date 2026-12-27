@@ -2729,6 +2729,8 @@ class InventoryTests(unittest.TestCase):
                 "fireworks_terms": "by_hand",
                 "coreweave_terms": "by_hand",
                 "coreweave_aup": "by_hand",
+                "artificial_analysis_plans": "by_hand",
+                "gemini_plans": "by_hand",
             },
         )
         for name, entry in named.items():
