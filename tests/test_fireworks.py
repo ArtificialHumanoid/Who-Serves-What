@@ -45,11 +45,10 @@ MATRIX_TEXT = """
 | Experts | ✅ |
 
 ### What loads on SMI
-| LoRA target | Beta | Alpha |
-| - | - | - |
-| Attention | ✅ | ✅ |
-| Indexer | — | Ignored |
-| Experts | ✅ | ❌ |
+| Base model | Attention | Attention indexer | Routed experts (shared-outer) | Routed experts (per-expert) |
+| - | - | - | - | - |
+| Beta | ✅ | — | ✅ | ❌ |
+| Alpha | ✅ | Ignored | ❌ | ❌ |
 
 ## Other methods
 | Extra | Column |
@@ -176,14 +175,18 @@ class FireworksTests(unittest.TestCase):
                 "max_loaded_adapters": 3,
                 "targets": {
                     "Attention": "supported",
-                    "Indexer": "ignored",
-                    "Experts": "blocked",
+                    "Attention indexer": "ignored",
+                    "Routed experts, shared-outer layout": "blocked",
+                    "Routed experts, per-expert layout": "blocked",
                 },
             },
         )
         self.assertEqual(beta["max_rank"], 64)
         self.assertEqual(beta["max_loaded_adapters"], 2)
-        self.assertEqual(beta["targets"]["Indexer"], "unspecified")
+        self.assertEqual(beta["targets"]["Attention indexer"], "unspecified")
+        self.assertEqual(
+            beta["targets"]["Routed experts, shared-outer layout"], "supported"
+        )
 
     def test_dedicated_offerings_need_a_base_that_takes_lora(self):
         result = fireworks.collect()
@@ -219,7 +222,7 @@ class FireworksTests(unittest.TestCase):
         self.assertEqual(bases(result), ["gamma"])
         self.assertEqual(bases(result, "dedicated"), ["gamma"])
 
-    def test_missing_target_column_or_incompatible_rank_requires_review(self):
+    def test_missing_target_row_or_incompatible_rank_requires_review(self):
         for guide, matrix, reason in [
             (
                 GUIDE_TEXT,
@@ -263,8 +266,14 @@ class FireworksTests(unittest.TestCase):
         for bad in [
             "",
             MATRIX_TEXT.replace("❌", "?"),
+            MATRIX_TEXT.replace("Base model", "Deployment"),
             MATRIX_TEXT.replace("Beta", "Alpha"),
-            MATRIX_TEXT.replace("Experts", "Attention"),
+            MATRIX_TEXT.replace("Attention indexer", "Attention"),
+            MATRIX_TEXT.replace(
+                "Attention indexer", "Routed experts, shared-outer layout"
+            ),
+            MATRIX_TEXT.replace("| — |", "|"),
+            "### What loads on SMI\n| Base model |\n| - |\n| Alpha |",
         ]:
             with self.subTest(matrix=bad), self.assertRaises(fireworks.CollectionError):
                 self.docs[MATRIX] = bad

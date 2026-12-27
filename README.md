@@ -719,7 +719,10 @@ compatibility unspecified.
 - **Serverless:** The [serverless import guide](https://docs.fireworks.ai/serverless/specialized-model-inference/overview)
   names each base and its limits. The
   [target compatibility table](https://docs.fireworks.ai/models/serving-compatibility#what-loads-on-smi)
-  shows which weights load.
+  shows which weights load. For the two routed-expert columns, use
+  `Routed experts, shared-outer layout` and `Routed experts, per-expert layout`
+  in `targets`. These names stay the same when you replay a saved table
+  that lists targets down the rows.
 - **Dedicated:** Fireworks [deploys imported adapters](https://docs.fireworks.ai/fine-tuning/deploying-loras)
   in the same way as the ones it trains. Its
   [upload rules](https://docs.fireworks.ai/models/uploading-custom-models#importing-trained-models)

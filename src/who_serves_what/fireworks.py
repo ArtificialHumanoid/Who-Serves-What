@@ -28,6 +28,11 @@ _TARGETS = {
     "Ignored": "ignored",
     "—": "unspecified",
 }
+# Adapter comparisons use the exact target names in published offers.
+_TARGET_NAMES = {
+    "Routed experts (shared-outer)": "Routed experts, shared-outer layout",
+    "Routed experts (per-expert)": "Routed experts, per-expert layout",
+}
 _API_FLAGS = {"serverless": "supportsServerlessLora", "dedicated": "supportsLora"}
 
 
@@ -46,6 +51,30 @@ def _with_line_feeds(text):
     return "\n".join(page_lines(text))
 
 
+def _smi_targets(matrix):
+    """Index targets by base name, including replays of the transposed table."""
+    block = section(matrix, "### What loads on SMI")
+    # The first cell names the row axis. The shared reader checks the whole table.
+    parts = block.split("|", 2)
+    heading = parts[1].strip() if len(parts) == 3 else None
+    if heading not in ("Base model", "LoRA target"):
+        raise CollectionError("Expected an SMI table by base model or LoRA target")
+    targets = {}
+    for row, cells in table(block, [heading]).items():
+        if not cells:
+            raise CollectionError("Missing target compatibility values")
+        for column, value in cells.items():
+            base, target = (row, column) if heading == "Base model" else (column, row)
+            target = _TARGET_NAMES.get(target, target)
+            restrictions = targets.setdefault(base, {})
+            if target in restrictions:
+                raise CollectionError("Duplicate LoRA target")
+            if value not in _TARGETS:
+                raise CollectionError("Unknown target compatibility value")
+            restrictions[target] = _TARGETS[value]
+    return targets
+
+
 def _serverless(guide, matrix):
     supported = section(guide, "## Supported models and limits")
     if not re.search(
@@ -62,16 +91,10 @@ def _serverless(guide, matrix):
         supported,
         ["Base model", "Model ID", "Max LoRA rank", "Max adapters loaded at a time"],
     )
-    targets = table(section(matrix, "### What loads on SMI"), ["LoRA target"])
+    targets = _smi_targets(matrix)
     seen = set()
     for name, row in bases.items():
         base = table_model_id(row["Model ID"], _BASE_ID, seen)
-        restrictions = {}
-        for target, cells in targets.items():
-            if name in cells:
-                if cells[name] not in _TARGETS:
-                    raise CollectionError("Unknown target compatibility value")
-                restrictions[target] = _TARGETS[cells[name]]
         yield {
             "host": "Fireworks",
             "deployment": "serverless",
@@ -81,7 +104,7 @@ def _serverless(guide, matrix):
             "min_rank": lower,
             "max_rank": min(upper, positive(row["Max LoRA rank"])),
             "max_loaded_adapters": positive(row["Max adapters loaded at a time"]),
-            "targets": restrictions,
+            "targets": targets.get(name, {}),
         }
 
 

@@ -297,6 +297,30 @@ class HostRefreshTests(unittest.TestCase):
             refresh.reports(settled["snapshot"])["Fireworks"]["review"], []
         )
 
+    def test_transposing_the_fireworks_table_preserves_offers_and_clears_failure(self):
+        # Saved responses list the targets down the rows and use the longer names.
+        old = """
+### What loads on SMI
+| LoRA target | Alpha | Beta |
+| - | - | - |
+| Attention | ✅ | ✅ |
+| Attention indexer | Ignored | — |
+| Routed experts, shared-outer layout | ❌ | ✅ |
+| Routed experts, per-expert layout | ❌ | ❌ |
+"""
+        before = self.run_hosts(saved=pages({fw.MATRIX: old}))["snapshot"]
+        self.assertEqual(before["health"]["fireworks"]["status"], "current")
+        broken = fw.MATRIX_TEXT.replace("Base model", "Deployment")
+        failed = self.run_hosts(before, 1, pages({fw.MATRIX: broken}))
+        self.assertEqual(statuses(failed)["fireworks"], "failed")
+        self.assertEqual(failed["snapshot"]["data"], before["data"])
+
+        recovered = self.run_hosts(failed["snapshot"], 2)
+        self.assertEqual(statuses(recovered)["fireworks"], "current")
+        self.assertEqual(recovered["snapshot"]["data"], before["data"])
+        self.assertEqual(recovered["report"]["alerts"], [])
+        self.assertEqual(recovered["snapshot"]["health"]["fireworks"]["failures"], 0)
+
     def test_an_unchanged_rerun_or_reordered_table_keeps_scores_and_dates(self):
         accepted = self.first()
         before = deepcopy(accepted)
@@ -596,7 +620,11 @@ class HostRefreshTests(unittest.TestCase):
         for changed in [
             {fw.MATRIX: fw.MATRIX_TEXT.replace("| Beta |", "| [Beta](/beta) |")},
             {fw.GUIDE: fw.GUIDE_TEXT.replace(row, row.replace("Beta", "Beta 2"))},
-            {fw.MATRIX: fw.MATRIX_TEXT.replace("| ✅ |", "| ❌ |")},
+            {
+                fw.MATRIX: fw.MATRIX_TEXT.replace(
+                    "| Beta | ✅ | — | ✅ |", "| Beta | ❌ | — | ❌ |"
+                )
+            },
         ]:
             with self.subTest(changed=changed):
                 result = self.run_hosts(accepted, 1, pages(changed))
