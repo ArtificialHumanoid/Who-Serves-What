@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import (
     _benchmarks,
+    _smi,
     access,
     artificial_analysis,
     coreweave,
@@ -173,7 +174,20 @@ def _offer_records(report, captures, *, host, pages, fields, inferred=()):
                 "verified_fields": [],
             }
         )
-    return records, {"sources": report["sources"], "editions": []}, [], lines
+    meta = {"sources": report["sources"], "editions": []}
+    if "smi" in report:
+        smi = report["smi"]
+        meta["smi"] = smi["layout"]
+        matrix = next(c for c in captures if c["url"] == _smi.MATRIX + ".md")
+        raw = page_lines(matrix["text"])
+        for record in records:
+            value = record["value"]
+            if value["deployment"] == "serverless":
+                for place in smi["locations"].get(value["base_id"], ()):
+                    record["evidence"].append(
+                        _evidence(matrix, place, _line(raw, place))
+                    )
+    return records, meta, [], lines
 
 
 def _result_records(report, cite):
@@ -279,7 +293,7 @@ _SOURCES = {
             "has no key, so it does not ask the List Models API.",
             "manual_steps": [_REVIEW, _ADAPT],
         },
-        fireworks.collect,
+        fireworks._collect,
         partial(
             _offer_records,
             host="Fireworks",
@@ -521,6 +535,54 @@ def _identifies(record, entry, documents, labels):
     return True
 
 
+def _check_smi(records, captures):
+    """Verify each mark against its header, row, and exact guide binding."""
+    pages = {c["url"]: c for c in captures}
+    guide = pages[fireworks._GUIDE + ".md"]
+    matrix = pages[_smi.MATRIX + ".md"]
+    bindings, blocks = _smi.expected(guide["text"], matrix["text"])
+    for record in records:
+        value = record["value"]
+        if (
+            value["deployment"] != "serverless"
+            or value.get("reason") == "import_unverified"
+        ):
+            continue
+        if value["base_id"] not in bindings:
+            raise CollectionError(f"Missing SMI guide binding for {record['key']}")
+        name, line, targets = bindings.pop(value["base_id"])
+        expected = dict(value.get("targets", {}))
+        if targets != expected.keys() or value.get("base_name", name) != name:
+            raise CollectionError(f"Inconsistent SMI labels for {record['key']}")
+        bound = False
+        for entry in record["evidence"]:
+            place = entry["location"]
+            if "target" not in place:
+                if (
+                    entry["url"] == guide["url"]
+                    and entry["sha256"] == guide["sha256"]
+                    and place["line"] == line
+                ):
+                    bound = True
+                continue
+            block = blocks.get(place["header_line"])
+            target = place["target"]
+            if (
+                block is None
+                or target not in expected
+                or entry["url"] != matrix["url"]
+                or entry["sha256"] != matrix["sha256"]
+                or not _smi.verifies(block, place, name, expected.pop(target))
+            ):
+                raise CollectionError(
+                    f"Invalid SMI evidence for {record['key']} and {target}"
+                )
+        if expected or not bound:
+            raise CollectionError(f"Incomplete SMI evidence for {record['key']}")
+    if bindings:
+        raise CollectionError(f"Missing SMI records for {sorted(bindings)}")
+
+
 def _check(records, captures, editions):
     """Re-read every quoted location and each field it has to state."""
     bodies = {
@@ -537,6 +599,11 @@ def _check(records, captures, editions):
                 record, entry, documents, labels
             ):
                 raise CollectionError(f"No captured evidence for {record['key']}")
+            if "target" in place:
+                # A matrix cell cannot establish the limits stated in the guide.
+                continue
+            if entry["url"] == fireworks._GUIDE + ".md":
+                stated = stated | {_smi.label(cell) for cell in stated}
             quoted.append(stated)
         fields, value = record["verified_fields"], record["value"]
         values = {
@@ -594,6 +661,8 @@ def _collect(name, options, saved, log):
                 raise CollectionError(f"Duplicate identity {record['key']}")
             found[key] = record
         _check(records, pages, meta["editions"])
+        if name == "fireworks":
+            _check_smi(records, pages)
     except RecursionError:
         # How deep a parser goes depends on the interpreter and its stack.
         raise CollectionError("The source sent a document nested too deeply") from None
@@ -639,6 +708,25 @@ def _stage(name, previous, read):
     before = {_edition(r) for r in old.values()} - {None}
     after = {_edition(r) for r in current.values()} - {None}
     changes = []
+    if name == "fireworks":
+        # A named base can remain in review even when all its marks are
+        # blocked. Only disappearance from the guide is a normal withdrawal.
+        def serverless(records):
+            return {
+                key[3]: set(record["value"].get("targets", {}))
+                for key, record in records.items()
+                if key[2] == "serverless"
+                and record["value"].get("reason") != "import_unverified"
+            }
+
+        earlier, later = serverless(old), serverless(current)
+        lost = [
+            [base, target]
+            for base in sorted(earlier.keys() & later.keys())
+            for target in sorted(earlier[base] - later[base])
+        ]
+        if lost:
+            changes.append({"reason": "lost_target_coverage", "pairs": lost})
     if before:
         # A new or retired edition changes what the scores measure.
         changes += [
@@ -746,6 +834,9 @@ def _stage(name, previous, read):
             )
 
     def identified(item, base):
+        if item["reason"] == "lost_target_coverage":
+            # Parallel readings with the same date can disagree on support.
+            base = digest(_canonical(previous))
         mark = digest(json.dumps([name, base, item], sort_keys=True))[:16]
         return {"id": mark, "source": name, **item}
 
@@ -1069,8 +1160,18 @@ def run(
         log, confirmed, staged = [], 0, None
         outcome = {kind: [] for kind in _CHANGES}
         outcome.update(unchanged=0, review=[], approved=[], error=None)
+        if name == "fireworks":
+            outcome.update(smi_rule=_smi.RULE, last_confirmed=state.get("confirmed_at"))
         try:
             first = _collect(name, options, saved, log)
+            if "smi" in first.meta:
+                layout = first.meta["smi"]
+                outcome["smi"] = layout
+                prior = state.get("smi")
+                if prior and prior != layout:
+                    outcome["previous_smi"] = prior
+                if prior and prior["legend"] and not layout["legend"]:
+                    raise CollectionError("The confirmed SMI legend is missing")
             confirmed = len(log)
             staged = _stage(name, previous, first)
             outcome.update(_changes(staged))
@@ -1088,6 +1189,12 @@ def run(
                 if recheck_after and saved is None:
                     time.sleep(recheck_after)
                 again = _collect(name, options, saved, log)
+                if first.meta.get("smi", {}).get("legend") != again.meta.get(
+                    "smi", {}
+                ).get("legend"):
+                    raise CollectionError(
+                        "A second read did not confirm the SMI legend"
+                    )
                 _confirm(staged, first, again, _stage(name, previous, again))
                 data[name] = _accept(previous, staged, first.meta, now)
                 status = "updated"
@@ -1131,6 +1238,9 @@ def run(
                 },
             ][-_RUNS_RECORDED:],
         }
+        confirmed_layout = outcome.get("smi") if current_state else state.get("smi")
+        if confirmed_layout:
+            health[name]["smi"] = confirmed_layout
         pending += outcome["review"]
         granted += outcome["approved"]
         outcomes[name] = {
@@ -1338,9 +1448,12 @@ def captured(directory):
     return found
 
 
-def reports(snapshot):
+def reports(snapshot, *, historical=False):
     """
     Rebuild each host's collector report from a snapshot.
+
+    A failed, held, or stale source sends its last offers to review. Set
+    `historical=True` to compare the offers as of their last confirmation.
 
     # Returns
     - A mapping from host name to a report for `providers.compare`. Pass its
@@ -1349,20 +1462,36 @@ def reports(snapshot):
     """
     found = {}
     for name, source in snapshot["data"].items():
+        state = snapshot["health"][name]
+        status = state["status"]
+        if status == "current" and state["stale"]:
+            status = "stale"
         for record in source["records"]:
             if record["kind"] not in ("offering", "review"):
                 continue
             report = found.setdefault(
                 record["key"][1],
                 {
-                    "checked_at": snapshot["health"][name]["confirmed_at"],
+                    "checked_at": state["confirmed_at"],
                     "sources": source["sources"],
                     "offerings": [],
                     "review": [],
                 },
             )
-            group = "offerings" if record["kind"] == "offering" else "review"
-            report[group].append(record["value"])
+            if record["kind"] == "review":
+                report["review"].append(record["value"])
+            elif historical or status == "current":
+                report["offerings"].append(record["value"])
+            else:
+                report["review"].append(
+                    dict(record["value"], reason=f"source_{status}")
+                )
+        if "smi" in state and not historical:
+            # The section may move without changing any accepted record.
+            found["Fireworks"]["sources"] = {
+                **source["sources"],
+                "compatibility": _smi.MATRIX + "#" + state["smi"]["anchor"],
+            }
     return deepcopy(found)
 
 
@@ -1754,6 +1883,34 @@ def _source_row(entry):
     return "| " + " | ".join(cells) + " |"
 
 
+def _smi_changes(outcome):
+    """Summarize structural changes without printing a whole pair of matrices."""
+    layout = outcome.get("smi", {})
+    section = layout.get("section", ["What loads on SMI"])
+    lines = [
+        (
+            f"- SMI reader {_code(outcome['smi_rule'])} under {_shown(section)}. "
+            f"Previously confirmed {outcome['last_confirmed'] or 'never'}."
+        )
+    ]
+    if "previous_smi" in outcome:
+
+        def describe(tables):
+            axes = [f"{t['axis']} column {t['index'] + 1}" for t in tables]
+            labels = {item for t in tables for item in t["header"] + t["labels"]}
+            return ", ".join(axes), labels
+
+        before, old = describe(outcome["previous_smi"]["tables"])
+        after, new = describe(layout["tables"])
+        if before != after:
+            lines.append(f"- SMI tables {before} → {after}")
+        if old != new:
+            lines.append(
+                f"- SMI labels {_shown(sorted(old - new))} → {_shown(sorted(new - old))}"
+            )
+    return lines
+
+
 def summary(report):
     """
     Describe a run in Markdown, by source, for a job summary or an alert.
@@ -1791,6 +1948,10 @@ def summary(report):
         lines.append(f"| {name} | {status} | " + " | ".join(map(str, counts)) + " |")
         if outcome["error"]:
             details.append(f"- {name} failed: {_code(outcome['error'])}")
+        if "smi_rule" in outcome and (
+            "previous_smi" in outcome or held or outcome["error"]
+        ):
+            details.extend(_smi_changes(outcome))
         said, rows = (_PROPOSED, proposed) if held else (_ACCEPTED, details)
         rows += [
             f"- {name} {said['added']} {_named(row['key'])}" for row in outcome["added"]

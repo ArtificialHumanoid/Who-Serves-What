@@ -24,6 +24,7 @@ import test_published_tables as tables
 import who_serves_what
 from who_serves_what import (
     CollectionError,
+    _smi,
     _sources,
     access,
     coreweave,
@@ -613,6 +614,268 @@ class HostRefreshTests(unittest.TestCase):
                 )
                 self.assertEqual(result["snapshot"]["data"], accepted["data"])
 
+    def test_a_split_matrix_can_move_without_revising_the_facts(self):
+        accepted = self.first()
+        matrix = fw.SMI + fw.grid(targets=fw.TARGETS[:2], index=2)
+        matrix += "\n" + fw.grid(targets=fw.TARGETS[2:], transpose=True, blank=True)
+        guide = fw.GUIDE_TEXT.replace("| Alpha |", "| **Alpha** |").replace(
+            "Max LoRA rank", "**Max  LoRA RANK**"
+        )
+        saved = pages({fw.GUIDE: guide, fw.MATRIX: matrix.replace("Beta", "*Beta*")})
+        run = self.run_hosts(accepted, 1, saved)
+        self.assertEqual(statuses(run)["fireworks"], "current")
+        self.assertEqual(run["snapshot"]["data"], accepted["data"])
+        state = run["snapshot"]["health"]["fireworks"]
+        self.assertEqual(state["confirmed_at"], DAY[1])
+        self.assertEqual(len(state["smi"]["tables"]), 2)
+        self.assertEqual(run["report"]["sources"]["fireworks"]["smi"], state["smi"])
+        self.assertIn("SMI", refresh.summary(run["report"]))
+        self.assertIn("Beta", refresh.summary(run["report"]))
+
+    def test_a_guide_link_can_move_the_section_without_changing_the_offers(self):
+        accepted = self.first()
+        guide = (
+            fw.GUIDE_TEXT + f"\n[What loads on SMI]({fw.MATRIX}.md#adapter-support)\n"
+        )
+        matrix = fw.MATRIX_TEXT.replace("What loads on SMI", "Adapter support")
+        run = self.run_hosts(accepted, 1, pages({fw.GUIDE: guide, fw.MATRIX: matrix}))
+        self.assertEqual(statuses(run)["fireworks"], "current")
+        self.assertFalse(run["report"]["changed"])
+        self.assertIn("Adapter support", refresh.summary(run["report"]))
+        reports = refresh.reports(run["snapshot"])
+        self.assertEqual(
+            reports["Fireworks"]["sources"]["compatibility"],
+            fw.MATRIX + "#adapter-support",
+        )
+        self.assertEqual(run["snapshot"]["data"], accepted["data"])
+
+    def test_a_reviewed_legend_can_wrap_but_cannot_disappear_or_change(self):
+        base = fw.SMI + fw.grid()
+        legend = "Ignored means that these weights are skipped."
+        original = base + "\n" + legend
+        with patch.object(_smi, "_LEGEND", _sources.digest(legend)):
+            accepted = self.run_hosts(saved=pages({fw.MATRIX: original}))["snapshot"]
+            wrapped = original.replace("these weights", "these\n weights")
+            run = self.run_hosts(accepted, 1, pages({fw.MATRIX: wrapped}))
+            self.assertEqual(statuses(run)["fireworks"], "current")
+            for changed in (base, original.replace("skipped", "loaded")):
+                failed = self.run_hosts(accepted, 1, pages({fw.MATRIX: changed}))
+                self.assertEqual(statuses(failed)["fireworks"], "failed")
+                self.assertIn("legend", refresh.summary(failed["report"]))
+                self.assertEqual(failed["snapshot"]["data"], accepted["data"])
+                self.assertEqual(
+                    failed["snapshot"]["health"]["fireworks"]["confirmed_at"], DAY[0]
+                )
+            first = original.replace("Ignored |", "✅ |")
+            saved = pages(
+                {fw.MATRIX: first}, [(fw.MATRIX, base.replace("Ignored |", "✅ |"))]
+            )
+            run = self.run_hosts(accepted, 1, saved)
+            self.assertEqual(statuses(run)["fireworks"], "failed")
+            self.assertIn("second read", run["report"]["sources"]["fireworks"]["error"])
+
+    def test_a_corrected_cell_needs_agreement_on_the_fact_and_keeps_its_position(self):
+        accepted = self.first()
+        before = fw.SMI + fw.grid(index=2)
+        after = before.replace("Ignored", "✅")
+        transposed = fw.SMI + fw.grid(transpose=True, blank=True).replace(
+            "Ignored", "✅"
+        )
+        for second, status in [(before, "failed"), (transposed, "updated")]:
+            saved = pages({fw.MATRIX: after}, [(fw.MATRIX, second)])
+            run = self.run_hosts(accepted, 1, saved)
+            self.assertEqual(statuses(run)["fireworks"], status)
+            if status == "failed":
+                self.assertEqual(run["snapshot"]["data"], accepted["data"])
+        (change,) = run["report"]["sources"]["fireworks"]["corrected"]
+        record = change["current"]
+        self.assertEqual(record["value"]["targets"]["Attention indexer"], "supported")
+        (cell,) = [
+            e
+            for e in record["evidence"]
+            if e["location"].get("target") == "Attention indexer"
+        ]
+        self.assertEqual(cell["url"], fw.MATRIX + ".md")
+        self.assertEqual(cell["sha256"], _sources.digest(after))
+        loc = cell["location"]
+        self.assertEqual(
+            (loc["header_line"], loc["line"], loc["index"], loc["column"]), (2, 4, 2, 1)
+        )
+        self.assertEqual(loc["header"], after.splitlines()[1])
+        self.assertEqual(cell["quote"], after.splitlines()[3])
+        self.assertTrue(loc["rule"])
+
+    def test_a_neighboring_equal_mark_or_missing_citation_does_not_verify_a_target(
+        self,
+    ):
+        source = refresh._SOURCES["fireworks"]
+
+        def changed(report, captures):
+            found, *rest = source.records(report, captures)
+            beta = next(
+                r for r in found if r["key"][2:] == ["serverless", fw.BASE + "beta"]
+            )
+            evidence = beta["evidence"]
+            cell = next(
+                e for e in evidence if e["location"].get("target") == "Attention"
+            )
+            if change == "omit":
+                evidence.pop()
+            elif change == "omit pair":
+                place = evidence.pop()["location"]
+                del beta["value"]["targets"][place["target"]]
+            elif change == "wrong guide table":
+                evidence.pop(0)
+            elif change == "omit model":
+                found.remove(beta)
+            elif change == "extra review":
+                item = {
+                    "base_id": fw.BASE + "other",
+                    "deployment": "serverless",
+                    "reason": "targets_unconfirmed",
+                }
+                found.append(
+                    {
+                        "key": [
+                            "review",
+                            "Fireworks",
+                            "serverless",
+                            item["base_id"],
+                            item["reason"],
+                        ],
+                        "kind": "review",
+                        "value": item,
+                        "evidence": [],
+                        "verified_fields": [],
+                    }
+                )
+            elif change == "status":
+                beta["value"]["targets"]["Attention"] = "blocked"
+            elif change == "url":
+                cell["url"] = fw.GUIDE + ".md"
+            else:
+                # Beta supports both Attention and shared-outer experts.
+                cell["location"].update(change)
+            return found, *rest
+
+        for change in (
+            "omit",
+            "omit pair",
+            "wrong guide table",
+            "omit model",
+            "extra review",
+            "status",
+            "url",
+            {"column": 3},
+            {"column": -1},
+            {"header_line": 3},
+            {"index": 4},
+            {"rule": "different"},
+        ):
+            with (
+                self.subTest(change=change),
+                patch.dict(
+                    refresh._SOURCES, fireworks=source._replace(records=changed)
+                ),
+            ):
+                # Another table can quote the same row word for word.
+                guide = fw.GUIDE_TEXT + f"| Beta | `{fw.BASE}beta` | 128 | 2 |\n"
+                run = self.run_hosts(saved=pages({fw.GUIDE: guide}))
+                self.assertEqual(statuses(run)["fireworks"], "failed")
+                self.assertNotIn("fireworks", run["snapshot"]["data"])
+
+    def test_the_approval_names_the_missing_pairs_and_the_accepted_reading(self):
+        accepted = self.first()
+        shorter = fw.SMI + fw.grid(targets=fw.TARGETS[1:])
+        changed = pages({fw.MATRIX: shorter})
+        held = self.run_hosts(accepted, 1, changed)
+        self.assertEqual(statuses(held)["fireworks"], "held")
+        self.assertEqual(held["snapshot"]["data"], accepted["data"])
+        (item,) = held["report"]["review"]
+        self.assertEqual(item["reason"], "lost_target_coverage")
+        self.assertEqual(
+            item["pairs"], [[fw.BASE + m, "Attention"] for m in ("alpha", "beta")]
+        )
+        self.assertIn("Attention", refresh.summary(held["report"]))
+        mark = item["id"]
+        approved = self.run_hosts(held["snapshot"], 2, changed, approved=mark)
+        self.assertEqual(statuses(approved)["fireworks"], "updated")
+        restored = self.run_hosts(approved["snapshot"], 3)["snapshot"]
+        other = pages({fw.MATRIX: fw.SMI + fw.grid(targets=fw.TARGETS[:-1])})
+        # Two independent readings can have the same date and lose the same
+        # pairs, even though one base had different support for those targets.
+        different = fw.MATRIX_TEXT.replace("Beta | ✅", "Beta | ❌")
+        same_time = self.run_hosts(saved=pages({fw.MATRIX: different}))["snapshot"]
+        for snapshot, saved in (
+            (restored, changed),
+            (accepted, other),
+            (same_time, changed),
+        ):
+            repeated = self.run_hosts(snapshot, 4, saved, approved=mark)
+            self.assertEqual(statuses(repeated)["fireworks"], "held")
+            self.assertEqual(repeated["report"]["unmatched"], [mark])
+        for second in (
+            shorter.replace("❌", "?"),
+            shorter + "\n✅ only on dedicated GPUs.",
+            fw.MATRIX_TEXT,
+        ):
+            saved = pages({fw.MATRIX: shorter}, [(fw.MATRIX, second)])
+            failed = self.run_hosts(accepted, 2, saved, approved=mark)
+            self.assertEqual(statuses(failed)["fireworks"], "failed")
+            self.assertEqual(failed["snapshot"]["data"], accepted["data"])
+
+    def test_review_keeps_known_blocked_targets_in_the_next_coverage_check(self):
+        blocked = fw.MATRIX_TEXT.replace("✅", "❌")
+        first = self.run_hosts(saved=pages({fw.MATRIX: blocked}))["snapshot"]
+        self.assertEqual(len(refresh.reports(first)["Fireworks"]["review"]), 2)
+        shorter = fw.SMI + fw.grid(targets=fw.TARGETS[:-1]).replace("✅", "❌")
+        run = self.run_hosts(first, 1, pages({fw.MATRIX: shorter}))
+        self.assertEqual(statuses(run)["fireworks"], "held")
+        (item,) = run["report"]["review"]
+        self.assertEqual(item["reason"], "lost_target_coverage")
+        self.assertEqual(len(item["pairs"]), 2)
+        self.assertEqual(run["snapshot"]["data"], first["data"])
+
+    def test_an_unconfirmed_host_needs_review_except_in_a_historical_comparison(self):
+        accepted = self.first()
+        historical = refresh.reports(accepted)["Fireworks"]
+        for reason, run in (
+            (
+                "source_held",
+                self.run_hosts(
+                    accepted, 1, pages({fw.MATRIX: fw.SMI + fw.grid(models=["Alpha"])})
+                ),
+            ),
+            (
+                "source_failed",
+                self.run_hosts(
+                    accepted,
+                    1,
+                    pages({fw.MATRIX: fw.MATRIX_TEXT.replace("Ignored", "?")}),
+                ),
+            ),
+            ("source_stale", self.run_hosts(accepted, 3, sources="coreweave")),
+        ):
+            snapshot = run["snapshot"]
+            current = refresh.reports(snapshot)
+            self.assertEqual(current["Fireworks"]["offerings"], [])
+            self.assertEqual(current["Fireworks"]["checked_at"], DAY[0])
+            self.assertEqual(
+                refresh.reports(snapshot, historical=True)["Fireworks"], historical
+            )
+            self.assertEqual(len(current["CoreWeave"]["offerings"]), 2)
+            decision = providers.compare(
+                fw.BASE + "alpha",
+                reports=current,
+                deployment="serverless",
+                adapter_version="Lab/Adapter@v1",
+                rank=8,
+                targets=("Attention",),
+                workload=providers.Workload(10, 10, settings="Synthetic"),
+            )
+            self.assertEqual(decision["eligible"], [])
+            self.assertEqual([r["reason"] for r in decision["review"]], [reason])
+
     def test_an_offer_that_becomes_unsettled_is_no_longer_offered(self):
         accepted = self.first()
         beta = fw.BASE + "beta"
@@ -628,8 +891,15 @@ class HostRefreshTests(unittest.TestCase):
         ]:
             with self.subTest(changed=changed):
                 result = self.run_hosts(accepted, 1, pages(changed))
-                # The guide still lists the base. Its review record explains why
-                # the offer is gone, so the removal needs no approval.
+                # Only an explicit loss of support explains the removal.
+                if "❌ | — | ❌" not in changed.get(fw.MATRIX, ""):
+                    self.assertEqual(statuses(result)["fireworks"], "held")
+                    (item,) = result["report"]["review"]
+                    self.assertEqual(item["reason"], "lost_target_coverage")
+                    self.assertEqual([m for m, _ in item["pairs"]], [beta] * 4)
+                    result = self.run_hosts(
+                        accepted, 1, pages(changed), approved=item["id"]
+                    )
                 self.assertEqual(statuses(result)["fireworks"], "updated")
                 (gone,) = result["snapshot"]["data"]["fireworks"]["withdrawn"]
                 self.assertEqual(
@@ -638,14 +908,9 @@ class HostRefreshTests(unittest.TestCase):
                 )
                 rebuilt = refresh.reports(result["snapshot"])["Fireworks"]
                 self.assertNotIn(("serverless", beta), map(route, rebuilt["offerings"]))
-                self.assertIn(
-                    {
-                        "base_id": beta,
-                        "deployment": "serverless",
-                        "reason": "targets_unconfirmed",
-                    },
-                    rebuilt["review"],
-                )
+                (unconfirmed,) = rebuilt["review"]
+                self.assertEqual(route(unconfirmed), ("serverless", beta))
+                self.assertEqual(unconfirmed["reason"], "targets_unconfirmed")
 
     def test_a_base_with_another_id_is_one_removal_and_one_addition(self):
         renamed = cw.GUIDE_TEXT.replace("test-org/Next_2B", "test-org/Next-2B")
@@ -1332,7 +1597,8 @@ class HostRefreshTests(unittest.TestCase):
                 for row in refresh.summary(result["report"]).splitlines()
                 if "example.org" in row
             ],
-            [
+            [f'- SMI labels `["Alpha"]` → ``[{json.dumps(name)}]``']
+            + [
                 f"- fireworks corrected `Fireworks · {deployment} · {fw.BASE}alpha`: "
                 f'base_name `"Alpha"` → {quoted}'
                 for deployment in ("dedicated", "serverless")

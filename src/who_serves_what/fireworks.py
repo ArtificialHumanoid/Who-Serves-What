@@ -4,6 +4,7 @@ import json
 import re
 from urllib.parse import urlencode
 
+from . import _smi
 from ._sources import (
     CollectionError,
     page_lines,
@@ -16,23 +17,11 @@ from ._sources import (
 )
 
 _GUIDE = "https://docs.fireworks.ai/serverless/specialized-model-inference/overview"
-_MATRIX = "https://docs.fireworks.ai/models/serving-compatibility"
 _IMPORT = "https://docs.fireworks.ai/models/uploading-custom-models"
 _DEPLOYMENT = "https://docs.fireworks.ai/fine-tuning/deploying-loras"
 _TRAINING = "https://docs.fireworks.ai/fine-tuning/models"
 _API = "https://api.fireworks.ai/v1/accounts/fireworks/models"
 _BASE_ID = re.compile(r"accounts/fireworks/models/[a-z0-9][a-z0-9._-]*")
-_TARGETS = {
-    "✅": "supported",
-    "❌": "blocked",
-    "Ignored": "ignored",
-    "—": "unspecified",
-}
-# Adapter comparisons use the exact target names in published offers.
-_TARGET_NAMES = {
-    "Routed experts (shared-outer)": "Routed experts, shared-outer layout",
-    "Routed experts (per-expert)": "Routed experts, per-expert layout",
-}
 _API_FLAGS = {"serverless": "supportsServerlessLora", "dedicated": "supportsLora"}
 
 
@@ -51,32 +40,8 @@ def _with_line_feeds(text):
     return "\n".join(page_lines(text))
 
 
-def _smi_targets(matrix):
-    """Index targets by base name, including replays of the transposed table."""
-    block = section(matrix, "### What loads on SMI")
-    # The first cell names the row axis. The shared reader checks the whole table.
-    parts = block.split("|", 2)
-    heading = parts[1].strip() if len(parts) == 3 else None
-    if heading not in ("Base model", "LoRA target"):
-        raise CollectionError("Expected an SMI table by base model or LoRA target")
-    targets = {}
-    for row, cells in table(block, [heading]).items():
-        if not cells:
-            raise CollectionError("Missing target compatibility values")
-        for column, value in cells.items():
-            base, target = (row, column) if heading == "Base model" else (column, row)
-            target = _TARGET_NAMES.get(target, target)
-            restrictions = targets.setdefault(base, {})
-            if target in restrictions:
-                raise CollectionError("Duplicate LoRA target")
-            if value not in _TARGETS:
-                raise CollectionError("Unknown target compatibility value")
-            restrictions[target] = _TARGETS[value]
-    return targets
-
-
 def _serverless(guide, matrix):
-    supported = section(guide, "## Supported models and limits")
+    supported = section(guide, _smi.SUPPORTED)
     if not re.search(
         r"^You can load any compatible adapter, whether you trained it on Fireworks or elsewhere",
         supported,
@@ -90,22 +55,30 @@ def _serverless(guide, matrix):
     bases = table(
         supported,
         ["Base model", "Model ID", "Max LoRA rank", "Max adapters loaded at a time"],
+        field=_smi.field,
     )
-    targets = _smi_targets(matrix)
-    seen = set()
-    for name, row in bases.items():
-        base = table_model_id(row["Model ID"], _BASE_ID, seen)
-        yield {
-            "host": "Fireworks",
-            "deployment": "serverless",
-            "base_id": base,
-            "base_name": name,
-            "adapter_support": "external",
-            "min_rank": lower,
-            "max_rank": min(upper, positive(row["Max LoRA rank"])),
-            "max_loaded_adapters": positive(row["Max adapters loaded at a time"]),
-            "targets": targets.get(name, {}),
-        }
+    ids, rows, seen = {}, [], set()
+    for raw, row in bases.items():
+        name = _smi.label(raw)
+        if name in ids:
+            raise CollectionError(f"Duplicate SMI guide name {name!r}")
+        ids[name] = base = table_model_id(row["Model ID"], _BASE_ID, seen)
+        rows.append(
+            {
+                "host": "Fireworks",
+                "deployment": "serverless",
+                "base_id": base,
+                "base_name": name,
+                "adapter_support": "external",
+                "min_rank": lower,
+                "max_rank": min(upper, positive(row["Max LoRA rank"])),
+                "max_loaded_adapters": positive(row["Max adapters loaded at a time"]),
+            }
+        )
+    targets, smi = _smi.read(guide, matrix, ids)
+    for row in rows:
+        row["targets"] = targets.get(row["base_id"], {})
+    return rows, smi
 
 
 def _dedicated(imports, deployment, training):
@@ -229,16 +202,24 @@ def collect(*, api_key=None):
     # Raises
     - `CollectionError` if a requested source fails or its format changes.
     """
+    result = _collect(api_key=api_key)
+    del result["smi"]
+    return result
+
+
+def _collect(*, api_key=None):
+    """Keep matrix locations until the refresh has paired them with captures."""
     _usable(api_key)
+    serverless, smi = _serverless(read(_GUIDE + ".md"), read(_smi.MATRIX + ".md"))
     rows = [
-        *_serverless(read(_GUIDE + ".md"), read(_MATRIX + ".md")),
+        *serverless,
         *_dedicated(
             read(_IMPORT + ".md"), read(_DEPLOYMENT + ".md"), read(_TRAINING + ".md")
         ),
     ]
     sources = {
         "guide": _GUIDE,
-        "compatibility": _MATRIX + "#what-loads-on-smi",
+        "compatibility": _smi.MATRIX + "#" + smi["layout"]["anchor"],
         "dedicated_import": _IMPORT + "#importing-trained-models",
         "dedicated_deployment": _DEPLOYMENT,
         "dedicated_bases": _TRAINING + "#model-ids",
@@ -261,7 +242,11 @@ def collect(*, api_key=None):
         else:
             offerings.append(row)
             continue
-        review.append({"base_id": base, "deployment": deployment, "reason": reason})
+        item = {"base_id": base, "deployment": deployment, "reason": reason}
+        if targets:
+            # A blocked route still has known facts to check on later runs.
+            item.update(base_name=row["base_name"], targets=targets)
+        review.append(item)
 
     # A shared host alone doesn't establish the rules for importing adapters.
     documented = {row["base_id"] for row in rows if row["deployment"] == "serverless"}
@@ -274,4 +259,4 @@ def collect(*, api_key=None):
                     "reason": "import_unverified",
                 }
             )
-    return report(sources, offerings, review)
+    return {**report(sources, offerings, review), "smi": smi}
