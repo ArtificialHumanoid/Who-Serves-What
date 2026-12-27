@@ -300,6 +300,51 @@ class HistoryTests(unittest.TestCase):
             delta = coverage.changes(report(interrupted), report(returned))
             self.assertEqual(len(delta["added"]), count)
 
+    def test_one_feed_withdraws_a_route_while_another_cannot_confirm_absence(self):
+        us, other = surface("us"), surface("global")
+        initial = read([us, other])
+        empty = replace(us, retrieved_at=DAY, observed_on=None, listings=())
+        failed = replace(other, retrieved_at=DAY, listings=(), error="offline")
+        for failure in (True, False):
+            with self.subTest(failure=failure):
+                checks = [empty, failed] if failure else [empty]
+                partial = read(checks, initial, stale_after=timedelta(days=1))
+                interrupted = report(partial)
+                delta = coverage.changes(report(initial), interrupted)
+                self.assertFalse(delta["lost"])
+                self.assertEqual(
+                    [s["surface"] for s in delta["surfaces"]["lost"]], ["us"]
+                )
+                self.assertEqual(counts(by_source(partial)), (0, 0, 4))
+
+                # An intervening refresh must not forget the pending withdrawal.
+                later = read(
+                    [], json.loads(json.dumps(partial)), stale_after=timedelta(days=1)
+                )
+                restored = replace(other, retrieved_at=NEXT, observed_on=None)
+                gone = read([restored], later)
+                loss = coverage.changes(report(later), report(gone))
+                self.assertEqual(
+                    [r["target"]["offer"]["geography"] for r in loss["lost"]], ["US"]
+                )
+                self.assertFalse(loss["surfaces"]["lost"])
+
+                returned = replace(us, retrieved_at=NEXT, observed_on=None)
+                back = read([restored, returned], later)
+                recovery = coverage.changes(report(later), report(back))
+                self.assertFalse(recovery["added"] or recovery["lost"])
+                self.assertEqual(
+                    [s["surface"] for s in recovery["surfaces"]["added"]], ["us"]
+                )
+
+                # Once a loss is confirmed, a subsequent return is a real gain.
+                relisted = replace(returned, retrieved_at="2026-12-30T00:00:00Z")
+                again = read([relisted], gone)
+                added = coverage.changes(report(gone), report(again))["added"]
+                self.assertEqual(
+                    [r["target"] for r in added], [loss["lost"][0]["target"]]
+                )
+
     def test_inventory_retains_the_latest_source_and_counts_failed_attempts(self):
         us = surface("us")
         failure = replace(

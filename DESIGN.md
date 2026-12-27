@@ -2179,8 +2179,17 @@ snapshot to replay it. The public copy omits these catalogs.
 separates reference additions and removals from changes in the shared
 targets, both per surface and across the aggregator. A change from
 verified to failed appears as a change in evidence. After an outage the
-next successful check compares against the last confirmation. Only a
-confirmed absence can establish a loss. A first check that failed or
+next successful check compares against the last confirmation.
+
+For example, if the US feed drops a route while the global feed is stale
+or unavailable, the report shows a loss on the US feed immediately.
+The snapshot keeps the route’s identity in `pending_losses` without
+counting its old price toward current coverage. The aggregator records
+a loss once all its feeds for that model confirm absence. If a feed
+lists the route again before then, the report shows no addition for
+the aggregator.
+
+This comparison requires a baseline. A first check that failed or
 produced only a possible match leaves `last_identified` unknown.
 
 ### Eligibility
