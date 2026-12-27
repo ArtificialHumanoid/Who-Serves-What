@@ -23,6 +23,9 @@
   - [Collection and attribution](#collection-and-attribution)
     - [Checking the agent scores](#checking-the-agent-scores)
 - [Host sources](#host-sources)
+  - [Changes to host tables](#changes-to-host-tables)
+    - [Reading the Fireworks matrix](#reading-the-fireworks-matrix)
+    - [Deciding whether to accept a reading](#deciding-whether-to-accept-a-reading)
 - [Provider terms](#provider-terms)
 - [Automated refreshes](#automated-refreshes)
   - [Records and evidence](#records-and-evidence)
@@ -1101,6 +1104,156 @@ whether a host accepts an uploaded adapter.
 | [Fireworks serverless](src/who_serves_what/fireworks.py) | The [serverless guide][fs] and [compatibility table][ft] cover supported bases, ranks, and target weights. | The optional [List Models API][fa] checks `supportsServerlessLora` for a base. It cannot establish every upload constraint. |
 | Fireworks dedicated | The [deployment guide][fd] and [import rules][fi] cover uploaded adapters. The collector infers candidate bases from the [training table][fm]. | The optional [List Models API][fa] checks `supportsLora`. Confirmation from Fireworks or a successful import and deployment would establish support for the exact base and adapter. |
 
+### Changes to host tables
+
+This proposal would let a host change the way it presents the same facts
+without changing which adapters qualify. Start with Fireworks’ Specialized
+Model Inference (SMI) table. A fact here is the status of **one target on
+one exact base ID for serverless inference**. The [guide][fs] identifies
+the base and sets its limits. The [matrix][ft] supplies the status. The
+[model API][fa] can check the base’s LoRA flag but cannot supply a missing
+target status.
+
+The [current reader](src/who_serves_what/fireworks.py) handles the two
+orientations Fireworks has used. Moving the identifying column away from
+the first position still fails the refresh. Other changes can pass
+unnoticed. In an offline replay of the [two-model example](tests/test_fireworks.py),
+putting both matrix names in bold replaced both serverless offers with
+`targets_unconfirmed` records. The refresh reported `updated` with no
+alert. A second read repeated the same mistake.
+
+#### Reading the Fireworks matrix
+
+1. **Establish scope.** On the known compatibility page, find the SMI
+   section by its reviewed heading or the guide’s link to that section.
+   Allow a different heading depth. Require a unique match and agreement
+   when both clues are present. Exclude fenced examples and tables for live
+   merge, training, or dedicated deployments. A familiar model name alone
+   cannot identify the serving method.
+2. **Read the grid.** Have the [shared Markdown reader](src/who_serves_what/_sources.py)
+   retain each cell’s original text, line, and column. Require a rectangular
+   table with a complete separator. Only the heading of the identifying
+   column may be blank. Keep the heading path, legend, and conditions
+   attached to the table. Check the legend and qualifications against
+   reviewed wording even when the data cells have stayed the same.
+3. **Resolve labels.** Keep aliases and symbol meanings in the Fireworks
+   collector. Strip surrounding whitespace and emphasis around an entire
+   label. Allow differences in case and spacing for field and target labels.
+   Preserve model spelling, version suffixes, qualifiers, and the distinction
+   between shared-outer and per-expert layouts. Each matrix name must match
+   exactly one guide ID. Reject collisions after normalization. Similarity
+   can suggest an alias for review but cannot establish a match.
+4. **Read each intersection.** Try both orientations. The model names
+   must match the guide on one axis and the target labels must match the
+   vocabulary on the other. Require the heading, if present, to agree.
+   If Fireworks splits a table, accept fragments under the same
+   SMI scope and legend only when they share one complete axis and partition
+   the other without overlap. Check the combined coverage before publishing.
+
+This reference function takes one grid after the scope and label checks.
+For example, a reviewed alias such as `Model name` would become `Base model`.
+The three dictionaries map model names to guide IDs, target labels to the
+names used in comparisons, and symbols to their meanings. Coordinates
+start at zero, counting the header and omitting the separator.
+
+```python
+def target_cells(header, rows, base_ids, targets, meanings):
+    rows = list(rows)
+    if len(header) < 2 or not rows or any(len(row) != len(header) for row in rows):
+        raise ValueError("Empty or incomplete matrix")
+    choices = []
+    for axis, names, fields in (
+        ("Base model", base_ids, targets),
+        ("LoRA target", targets, base_ids),
+    ):
+        for i, label in enumerate(header):
+            if label not in ("", axis) or any(row[i] not in names for row in rows):
+                continue
+            if all(j == i or field in fields for j, field in enumerate(header)):
+                choices.append((i, axis))
+    if len(choices) != 1:
+        raise ValueError("Expected one way to identify the models and targets")
+
+    index, axis = choices[0]
+    by_model = axis == "Base model"
+    facts = {}
+    for r, row in enumerate(rows, start=1):
+        for c, label in enumerate(header):
+            if c == index:
+                continue
+            name, target = (row[index], label) if by_model else (label, row[index])
+            key = base_ids[name], targets[target]
+            if key in facts:
+                raise ValueError("Duplicate model and target")
+            if row[c] not in meanings:
+                raise ValueError("Unknown support status")
+            facts[key] = meanings[row[c]], (r, c)
+    return facts
+```
+
+#### Deciding whether to accept a reading
+
+When [staging changes](#accepting-a-change), compare the **set of model
+and target pairs** with the last accepted set for the same deployment.
+Counting all of a host’s offers together can hide the loss of every
+serverless offer among the dedicated ones.
+
+| Observation | Proposed decision |
+| --- | --- |
+| Only the layout changes | Confirm the source. Keep the data revision, original evidence, and observation dates. |
+| A known symbol changes, for example from supported to ignored | Recheck the cell and require the second fetch to agree. Recompute [eligibility](#eligibility) for that target. |
+| A guide ID has never had a matching matrix entry | Report `targets_unconfirmed` for that base. Never infer support from a nearby model. |
+| A new pair has a guide ID, a known target, and a recognized mark | Verify the evidence and confirm the addition on a second fetch. |
+| A previously covered pair disappears while the guide still lists the ID | Hold the source and identify the lost pairs. A missing cell cannot establish a withdrawal. |
+| An ID leaves the guide | Apply the existing [withdrawal checks](#accepting-a-change), including the second fetch. |
+| Scope, labels, legend, or values cannot be interpreted uniquely | Fail that source, retain its last confirmed data and dates, and [alert the maintainer](#failures-and-stale-sources). |
+
+For each fact, keep the guide row that binds the name to the ID, the matrix
+header and row, the cell coordinates, and the rule version with the
+[capture details](#records-and-evidence). Independently locate the intersection
+in the captured page and verify both labels and the raw mark. Reading the
+same mark in a neighboring column must fail. Compare facts across fetches
+even when the coordinates move. Record a new layout in the run report and
+`health`. Only a change in the facts should revise the accepted offers.
+
+Convert invalid grids and unknown symbols to `CollectionError` in the
+collector. Report lost coverage separately in `refresh._stage` as a
+[hold](#changes-left-to-a-maintainer) tied to the accepted reading and
+the exact pairs lost. An approval for a loss cannot approve a new meaning
+for a symbol. Both failures and holds keep the previous confirmation date.
+Expose that state through `refresh.reports` so a current comparison sends
+unconfirmed routes to review. A historical comparison can still replay
+the accepted facts.
+
+**Diagnosing a change.** Show the affected section, changed labels, lost
+pairs, last confirmation, and collector revision in the run summary.
+Where captures are available, [replay](README.md#replay-a-saved-run) the
+last good and first failing responses through both collector revisions.
+Hold the starting snapshot, clock, options, and environment fixed. Compare
+facts and errors across revisions on the same bytes to isolate a code
+change, then across captures with the same code to isolate a source
+change. Both can contribute.
+The public workflow keeps hashes and selected quotes. A changed hash
+alone cannot identify which edit mattered. Reproduce the difference in
+a small fixture before accepting another spelling or layout.
+
+**Acceptance test.** Permute the two models and four targets in the
+[fixture](tests/test_fireworks.py) independently. Try the model column in
+all five positions, then transpose and try the target column in all three.
+On December 27, 2026, the collector at `9c9605c` accepted 96 of these
+`2! × 4! × (5 + 3) = 384` layouts. Given the grids, the reference function
+recovered the same eight facts in all 384 and in another 384 with the
+identifying heading blank. Passing those facts to `providers.compare` gave
+the same eligibility decisions. The function also matched all 42 cells
+in that day’s Fireworks matrix.
+
+Before switching readers, run both on the same captures in a dry run.
+Test the full refresh with a moved or split table, a similar table for
+live merge, a changed legend, one corrected mark, a lost target, and two
+aliases that collide. Verify the decisions above, the evidence, and which
+dates survive. Reuse the grid reader for other hosts only with their own
+rules for scope, labels, and units.
+
 ## Provider terms
 
 [`terms.compare`](src/who_serves_what/terms.py) answers the question in
@@ -1914,7 +2067,8 @@ for newer versions of their benchmarks.
 - Rank rules, Fireworks’ targets, CoreWeave’s upload requirements, and the
   sentences by which a host accepts adapters trained elsewhere have no quote
   and are not compared with the captured page. When only such a rule changes,
-  both revisions of an offer quote the same row.
+  both revisions of an offer quote the same row. The [host table proposal](#changes-to-host-tables)
+  describes how to check the target at its intersection with the base model.
 - A base that a host lists only in another section, or on another page, than
   the one its collector reads is not reported.
 - A row that leaves AA’s board is withdrawn without review, and the collector
