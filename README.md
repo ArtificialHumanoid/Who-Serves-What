@@ -25,6 +25,7 @@ compares the three projects.
 A [daily refresh](#read-the-published-snapshot) checks both host catalogs,
 Qwen’s model card, OpenAI’s launch table, and XSTest’s answer labels. Each
 accepted correction keeps the previous value and the evidence for both.
+You can also [refresh price catalogs](#refresh-price-catalogs) locally.
 The bundled comparisons still work offline.
 
 For example, a host can offer your exact base model and still reject your
@@ -502,6 +503,50 @@ offset to assess freshness on a later date.
 These [reviewed snapshots](DESIGN.md#aggregator-coverage) work offline.
 They establish what a catalog showed on the recorded date. Check the
 provider for direct billing, access, and current availability.
+
+### Refresh price catalogs
+
+`coverage.collect()` reads nine public JSON feeds without a key or an
+inference request. It checks the Luna and Gemini listings above. The
+provider quotes used to verify prices keep their original dates.
+Use `coverage.sources()` to see the URLs, models, and feed names.
+
+```python
+from pathlib import Path
+from who_serves_what import coverage, pricing, refresh
+
+folder = Path.home() / ".local/state/who-serves-what/catalogs"
+previous = refresh.load(folder)
+run = coverage.collect(previous)
+refresh.save(run, folder)
+
+for name, outcome in run["report"]["sources"].items():
+    print(name, outcome["status"], outcome["error"] or "")
+
+def luna(snapshot):
+    return coverage.compare(snapshot, [pricing.Request(10_000, 1_000)],
+                            references=pricing.LUNA)
+
+current = luna(run["snapshot"])
+for name, catalog in current["aggregators"].items():
+    print(name, catalog["complete"], "of", catalog["total"])
+if previous is not None:
+    print(coverage.changes(luna(previous), current))
+```
+
+Pass `sources=("openrouter_global", "openrouter_us", "openrouter_batch")`
+to check only those Luna feeds. A failed feed retains its last confirmation.
+Inspect `run["report"]["alerts"]` for failures and stale readings, including
+older checks outside the selection. Replay the saved run with the same
+selection and starting snapshot by passing `replay=refresh.captured(folder)`.
+The snapshot, responses, and report stay local.
+
+For recurring checks, `coverage.update(folder)` loads, collects, saves,
+verifies the stored copy, and returns the report. Preview with
+`dry_run=True`. If starting from an empty directory, set
+`first_publication=True` once. See the [feed mappings and optional daily
+job](DESIGN.md#collecting-price-catalogs). Artificial Analysis and Pareto
+Inference still take reviewed checks through `coverage.refresh`.
 
 ## Check model access
 
@@ -1335,7 +1380,7 @@ for source in refresh.inventory(refresh.published()):
 ```
 
 - `refreshed` is `daily` or `on_demand` for collectors and `by_hand` for
-  OpenAI access policies, provider plans, and provider terms.
+  reviewed listings, OpenAI access policies, provider plans, and provider terms.
   `reason` says why a source is not daily. A source that your version of the
   package does not know is `unknown` and has no counts.
 - `runs` counts up to 30 recorded runs and says how many confirmed the source,

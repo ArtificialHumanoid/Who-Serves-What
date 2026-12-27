@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import (
     _benchmarks,
+    _catalogs,
     _smi,
     access,
     artificial_analysis,
@@ -1046,21 +1047,29 @@ def private_board(
     - `CollectionError` if the first publication fails or the stored copy
       differs from the accepted snapshot.
     """
+
+    def collect(previous):
+        if previous is not None and set(previous["health"]) != {"artificial_analysis"}:
+            raise ValueError("Use a separate directory for the private board")
+        return run(
+            previous, sources={"artificial_analysis": {"api_key": api_key}}, **options
+        )
+
+    return _local(directory, collect, dry_run, first_publication)
+
+
+def _local(directory, collect, dry_run, first_publication):
+    """Advance one private history, checking both the starting and stored copies."""
     previous = load(directory)
-    if previous is None:
-        if not (first_publication or dry_run):
-            raise ValueError("Check the missing board before setting first_publication")
-    elif set(previous["health"]) != {"artificial_analysis"}:
-        raise ValueError("Use a separate directory for the private board")
-    result = run(
-        previous, sources={"artificial_analysis": {"api_key": api_key}}, **options
-    )
+    if previous is None and not (first_publication or dry_run):
+        raise ValueError("Check the missing history before setting first_publication")
+    result = collect(previous)
     if not dry_run:
         if previous is None and not result["snapshot"]["data"]:
-            raise CollectionError("Check a dry run before starting the private board")
+            raise CollectionError("Check a dry run before starting the private history")
         save(result, directory)
         if load(directory) != result["snapshot"]:
-            raise CollectionError("The stored board differs from the accepted snapshot")
+            raise CollectionError("The stored copy differs from the accepted snapshot")
     return result["report"]
 
 
@@ -1732,28 +1741,37 @@ def _terms_source(name, checks):
 
 
 def _catalog_source(name, state, part):
-    """Describe a hand-checked feed and its separate confirmation history."""
+    """Describe a catalog check and its separate confirmation history."""
     attempt = state["attempt"]
     latest = state["captures"][0] if part else None
+    collector = attempt.get("collector")
     return {
-        "source": name,
+        "source": collector or name,
         "title": " / ".join(
             attempt[key] for key in ("aggregator", "surface", "model_version")
         ),
         "url": attempt["source_url"],
-        "refreshed": "by_hand",
-        "reason": "A reader identifies the route and tier stated in each listing.",
+        "refreshed": "on_demand" if collector else "by_hand",
+        "reason": (
+            f"coverage.collect reads {collector} into a local coverage snapshot."
+            if collector
+            else "A reader identifies the route and tier stated in each listing."
+        ),
         "leaves_out": "Model access, availability, and performance.",
         "manual_steps": [
+            "Review changes to the feed format or the mapping of provider IDs."
+        ]
+        if collector
+        else [
             "Check the whole surface for this version and record the source revision.",
             "Record an error if any required part of the listing could not be checked.",
         ],
-        "status": state["status"],
-        "stale": state["stale"],
-        "confirmed_at": state["confirmed_at"],
+        "status": state.get("status"),
+        "stale": state.get("stale"),
+        "confirmed_at": state.get("confirmed_at"),
         "accepted_at": part and part["accepted_at"],
         "source_date": latest and latest["observed_on"],
-        "runs": _frequency(state["runs"]),
+        "runs": _frequency(state.get("runs")),
         "covers": part
         and {
             "offerings": {},
@@ -1777,8 +1795,9 @@ def inventory(snapshot=None):
       this package ships them. Access rules, plans, and provider terms always come
       from the package.
       Any other source that it lacks has `None` for its dates and counts.
-      A separate `coverage.refresh` snapshot lists just its catalog checks,
-      with their run counts and most recently confirmed listing counts.
+      Price feeds are listed on demand. A separate `coverage.collect` or
+      `coverage.refresh` snapshot lists just its catalog checks, with their
+      run counts and most recently confirmed listing counts.
 
     # Returns
     - A JSON-compatible list with one dictionary per source.
@@ -1851,6 +1870,10 @@ def inventory(snapshot=None):
                 "waiting": state.get("review", []),
             }
         )
+    for name, feed in _catalogs.sources().items():
+        if name not in snapshot["health"]:
+            attempt = {**feed, "source_url": feed["url"], "collector": name}
+            found.append(_catalog_source(name, {"attempt": attempt}, None))
     # Copied one by one, because several sources share their list of steps.
     return [deepcopy(entry) for entry in found]
 

@@ -28,6 +28,7 @@ from who_serves_what import (
     _sources,
     access,
     coreweave,
+    coverage,
     fireworks,
     providers,
     published_tables,
@@ -3100,6 +3101,15 @@ class InventoryTests(unittest.TestCase):
                 "coreweave_aup": "by_hand",
                 "artificial_analysis_plans": "by_hand",
                 "gemini_plans": "by_hand",
+                "openrouter_global": "on_demand",
+                "openrouter_us": "on_demand",
+                "openrouter_batch": "on_demand",
+                "openrouter_flash": "on_demand",
+                "sovyron": "on_demand",
+                "vercel": "on_demand",
+                "benchmark_heaven": "on_demand",
+                "hugging_face": "on_demand",
+                "martllm": "on_demand",
             },
         )
         for name, entry in named.items():
@@ -3132,14 +3142,28 @@ class InventoryTests(unittest.TestCase):
             for name in names
             if hasattr(import_module(f"who_serves_what.{name}"), "collect")
         }
-        # One module reads all of the published tables.
+        # Each of these modules exposes several independent sources.
         collectors.remove("published_tables")
+        collectors.remove("coverage")
         collected = {
             name
             for name, row in self.entries().items()
             if row["refreshed"] != "by_hand"
         }
-        self.assertEqual({*collectors, *published_tables._TABLES}, collected)
+        self.assertEqual(
+            {*collectors, *published_tables._TABLES, *coverage.sources()}, collected
+        )
+        for name, feed in coverage.sources().items():
+            self.assertEqual(self.entries()[name]["url"], feed["url"])
+
+    def test_a_foreign_source_named_like_a_local_feed_stays_unknown(self):
+        snapshot = self.after((0, cw.GUIDE_TEXT))
+        foreign = resealed(
+            snapshot,
+            data={"vercel": snapshot["data"]["coreweave"]},
+            health={"vercel": snapshot["health"]["coreweave"]},
+        )
+        self.assertEqual(self.entries(foreign)["vercel"]["refreshed"], "unknown")
 
     def test_access_sources_count_each_rule_once_on_its_check_date(self):
         named = self.entries()

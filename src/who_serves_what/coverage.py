@@ -6,10 +6,11 @@ from dataclasses import asdict
 from datetime import date, timedelta
 from fractions import Fraction
 
-from . import pricing
+from . import _catalogs, pricing
 from . import refresh as _refresh
+from ._catalogs import sources
 from ._listings import FLASH, GEMINI, LUNA, Check, Listing, Target
-from ._sources import _instant
+from ._sources import CollectionError, _instant, capturing, read, saved_responses
 from .refresh import _canonical
 
 __all__ = [
@@ -20,9 +21,14 @@ __all__ = [
     "Listing",
     "Target",
     "changes",
+    "collect",
     "compare",
     "refresh",
+    "sources",
+    "update",
 ]
+
+_WEEK = timedelta(days=7)
 
 
 def _validate(snapshot):
@@ -44,7 +50,7 @@ def _accept(previous, name, evidence, rows):
         "key": list(key),
         "kind": "catalog",
         "value": {"listings": rows, "upstream": evidence["upstream"]},
-        "basis": "reviewed",
+        "basis": "collected" if "collector" in evidence else "reviewed",
         "evidence": [evidence],
     }
     meta = {"sources": {"catalog": evidence["source_url"]}, "editions": []}
@@ -55,7 +61,7 @@ def _accept(previous, name, evidence, rows):
     return _refresh._accept(previous, staged, meta, evidence["retrieved_at"]), "updated"
 
 
-def refresh(checks, *, previous=None, now=None, stale_after=timedelta(days=7)):
+def refresh(checks, *, previous=None, now=None, stale_after=_WEEK):
     """
     Apply reviewed surface checks in retrieval order, keeping other surfaces.
 
@@ -63,6 +69,14 @@ def refresh(checks, *, previous=None, now=None, stale_after=timedelta(days=7)):
     next run. By default replay as of the latest check. Supply now to age
     the readings without contacting the catalogs.
     """
+    return _apply(((None, check) for check in checks), previous, now, stale_after)
+
+
+def _key(source):
+    return _canonical([source.aggregator, source.surface, source.model_version])
+
+
+def _apply(checks, previous, now, stale_after):
     if previous is not None:
         _validate(previous)
     if not isinstance(stale_after, timedelta) or stale_after < timedelta(0):
@@ -70,10 +84,10 @@ def refresh(checks, *, previous=None, now=None, stale_after=timedelta(days=7)):
     data = deepcopy(previous["data"]) if previous else {}
     health = deepcopy(previous["health"]) if previous else {}
     latest = _instant(previous["coverage_at"]) if previous else None
-    for check in checks:
+    for collector, check in checks:
         if not isinstance(check, Check):
             raise TypeError("Use Check instances")
-        name = _canonical([check.aggregator, check.surface, check.model_version])
+        name = _key(check)
         state = health.get(name, {})
         at = check.retrieved_at
         moment = _instant(at)
@@ -81,6 +95,8 @@ def refresh(checks, *, previous=None, now=None, stale_after=timedelta(days=7)):
             raise ValueError("Checks of a surface must advance in time")
         latest = max(latest, moment) if latest else moment
         evidence = pricing._record(check)
+        if collector:
+            evidence["collector"] = collector
         rows = evidence.pop("listings")
         status = "failed"
         if check.error is None:
@@ -124,6 +140,112 @@ def refresh(checks, *, previous=None, now=None, stale_after=timedelta(days=7)):
         "bodies": {},
         "report": {"checked_at": snapshot["coverage_at"], "alerts": sorted(alerts)},
     }
+
+
+def _identities(rows):
+    """Include model presence even when a catalog names no specific route."""
+    return ({"model"} if rows else set()) | {
+        _canonical(row["target"])
+        for row in rows
+        if row["match"] == "explicit" and row["target"]
+    }
+
+
+def _reading(feed):
+    rows = _catalogs.listings(feed, read(feed.url))
+    return {_canonical(pricing._record(row)): row for row in rows}
+
+
+def _read_feed(feed, previous, saved):
+    with capturing(saved) as log:
+        try:
+            found = _reading(feed)
+            if previous:
+                (record,) = previous["records"]
+                earlier = _identities(record["value"]["listings"])
+                current = _identities([pricing._record(row) for row in found.values()])
+                if earlier - current and found != _reading(feed):
+                    raise CollectionError(
+                        "A second check did not confirm the withdrawal"
+                    )
+            rows, error = tuple(found.values()), None
+        except CollectionError as exc:
+            rows, error = (), str(exc)
+        except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
+            rows, error = (), "Could not interpret the catalog response"
+    last = log[-1]
+    check = Check(
+        aggregator=feed.aggregator,
+        surface=feed.surface,
+        model_version=feed.model_version,
+        source_url=feed.url,
+        retrieved_at=max((r["retrieved_at"] for r in log), key=_instant),
+        location=feed.location,
+        revision=last.get("sha256"),
+        upstream=feed.upstream,
+        listings=rows,
+        error=error,
+    )
+    return check, log
+
+
+def collect(previous=None, *, sources=None, replay=None, now=None, stale_after=_WEEK):
+    """
+    Read the public price feeds and return a local coverage refresh.
+
+    Pass a coverage snapshot from an earlier run, or start with no snapshot.
+    Choose a feed name from `coverage.sources()`, several names, or all by
+    default. Supply `refresh.captured(directory)` as `replay` to replace the
+    network. As with `coverage.refresh`, `now` ages the readings.
+
+    Save the result with `refresh.save` in a separate local directory. The
+    report has receipts and outcomes by feed. A failed check keeps its last
+    confirmation, and a lost route requires a second matching response.
+    """
+    if isinstance(sources, str):
+        sources = (sources,)
+    chosen = dict.fromkeys(_catalogs.FEEDS if sources is None else sources)
+    if not chosen or chosen.keys() - _catalogs.FEEDS.keys():
+        raise ValueError("Select one or more names from coverage.sources()")
+    # A withdrawal needs two captures. Cycling one capture would confirm itself.
+    saved = None if replay is None else saved_responses(replay, repeat=False)
+    bodies, outcomes = {}, {}
+
+    def checks():
+        for name in chosen:
+            feed = _catalogs.FEEDS[name]
+            prior = previous["data"].get(_key(feed)) if previous else None
+            check, log = _read_feed(feed, prior, saved)
+            bodies.update({r["sha256"]: r["text"] for r in log if "text" in r})
+            outcomes[name] = {
+                "captures": [_refresh._receipt(r) for r in log],
+                "error": check.error,
+            }
+            yield name, check
+
+    result = _apply(checks(), previous, now, stale_after)
+    for name, outcome in outcomes.items():
+        state = result["snapshot"]["health"][_key(_catalogs.FEEDS[name])]
+        outcome.update(status=state["runs"][-1]["status"], stale=state["stale"])
+    result["report"].update(sources=outcomes, revision=result["snapshot"]["revision"])
+    result["bodies"] = bodies
+    return result
+
+
+def update(directory, *, dry_run=False, first_publication=False, **options):
+    """
+    Collect and verify a local catalog history. Return the report and its alerts.
+
+    Supply a dedicated directory with one writer, and any options of `collect`
+    except `previous`. Preview with `dry_run=True` and set `first_publication=True`
+    once to initialize a missing history. Nothing is uploaded.
+    """
+    return _refresh._local(
+        directory,
+        lambda previous: collect(previous, **options),
+        dry_run,
+        first_publication,
+    )
 
 
 def _surfaces(snapshot):
