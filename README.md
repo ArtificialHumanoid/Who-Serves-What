@@ -8,7 +8,8 @@ You can also [compare compatible hosts](#compare-hosts-for-a-workload)
 by cost, time to first token, and output speed for your workload.
 For inference or benchmark data, [find free and paid plans](#find-free-and-paid-plans)
 that include the features you need.
-For hosted models, [check access requirements](#check-model-access)
+For hosted models, [compare API prices](#compare-api-prices) and
+[check access requirements](#check-model-access)
 by provider, product, model version, and tier. You can also
 [look up provider terms](#check-provider-terms) for the intended use.
 It offers a Python alternative to
@@ -398,7 +399,49 @@ assert not plans.catalog(endpoint="/api/v2/language/agents/coding",
 Use `as_of="2026-12-27"` to reproduce the examples as checked on that
 date. Pass your own [dated plans](DESIGN.md#free-and-paid-plans) in
 `plans=` to replace the bundle. The cost of reading AA’s prices is
-separate from [what an inference provider charges](#compare-hosts-for-a-workload).
+separate from [what an inference provider charges](#compare-api-prices).
+
+## Compare API prices
+
+What would the same requests cost through each route? This offline example
+uses the [four GPT-6 Luna offers](DESIGN.md#hosted-api-pricing) checked in
+December 2026. No adapter, account, or inference call is required.
+
+```python
+from fractions import Fraction
+from who_serves_what import pricing
+
+def prices(**requirements):
+    return pricing.compare("gpt-6-luna", [pricing.Request(10_000, 1_000)],
+                           quotes=pricing.LUNA, **requirements)
+
+now = prices()["ranked"]
+assert [row["position"] for row in now] == [1, 1, 3]
+assert Fraction(*now[0]["total"]) == Fraction("0.00150")
+(us,) = prices(geography="US")["ranked"]
+assert us["offer"]["provider_id"] == "us.openai.gpt-6-luna"
+assert Fraction(*us["total"]) == Fraction("0.00165")
+later = prices(max_batch_hours=24)["ranked"][0]
+assert later["offer"]["tier"] == "Batch"
+assert Fraction(*later["total"]) == Fraction("0.00075")
+```
+
+Each `Request` gives total input and billed output. For example,
+`Request(10_000, 1_000, cache_read=3000, cache_write=2000, reasoning=400)`
+bills 5,000 uncached input tokens, 3,000 reads, 2,000 writes, and 1,000
+output tokens. The output already includes the 400 reasoning tokens.
+Pass one request per prompt so each selects its own context band.
+
+By default only synchronous offers qualify. Set `tier="Batch"` and
+`max_batch_hours=24` to require Batch. Adding `pricing.FLEX` to the quotes
+offers a separate choice at the same rates. A geographic filter requires
+an exact match. `default` offers no guarantee of US-only processing.
+
+Inspect `excluded` for unmet requirements and `unranked` for conflicting
+quotes, different currencies, or missing prices. Each ranked row gives
+the source and schedule in `quote` and a breakdown in `requests`. Recover
+exact amounts with `Fraction(*pair)` from `total` and each entry in `costs`.
+For serving your own adapter, [check compatibility and compare hosts](#compare-hosts-for-a-workload).
 
 ## Check model access
 

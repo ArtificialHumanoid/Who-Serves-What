@@ -43,6 +43,7 @@
     - [How sources are tracked](#how-sources-are-tracked)
   - [Work that remains](#work-that-remains)
 - [Provider comparisons](#provider-comparisons)
+  - [Hosted API pricing](#hosted-api-pricing)
   - [Eligibility](#eligibility)
   - [Cost and performance](#cost-and-performance)
 
@@ -2061,6 +2062,51 @@ evidence. Callers supply one dated observation per host, base ID,
 deployment, and metric. Each comparison keeps the collector's sources
 and check time separate from the source and date of each quote or
 measurement. The comparison makes no inference requests.
+
+### Hosted API pricing
+
+[Issue #16](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/16)
+asks how much an ordinary hosted workload costs. The
+[offline example](README.md#compare-api-prices) uses the four offers
+recorded on 25 December 2026. We checked the schedules again on
+27 December. The table gives USD per million text tokens up to and
+including 272,000 input tokens.
+
+| Provider and tier | ID or profile | Input | Read | Write | Output |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [OpenAI Standard][luna] | `gpt-6-luna` | 0.10 | 0.01 | 0.125 | 0.50 |
+| [Bedrock Global][luna-aws] | `global.openai.gpt-6-luna` | 0.10 | 0.01 | 0.125 | 0.50 |
+| [Bedrock US][luna-aws] | `us.openai.gpt-6-luna` | 0.11 | 0.011 | 0.1375 | 0.55 |
+| [OpenAI Batch][luna-batch] | `gpt-6-luna` | 0.05 | 0.005 | 0.0625 | 0.25 |
+
+Each [quote](src/who_serves_what/pricing.py) records its retrieval time.
+An unknown effective date stays blank. The caller selects the schedules
+that apply on the billing date. Give distinct `Offer` values for different
+providers, native IDs, channels, geographies, or tiers on a version.
+Use the gateway’s name as `channel` for a resale quote. Both OpenAI prices
+above omit any regional premium. The Bedrock US rates already include it.
+[Flex][luna-flex] can take longer or lack capacity. Its matching prices
+tell us nothing about support for a 24-hour Batch job.
+
+Supply exact `Rates` per `per_tokens` and a fixed `fee` per request.
+The default fee is zero. Use `None` for an unknown applicable charge.
+The library performs no currency conversion. It ranks exact sums with the
+same [competition ranks](#exact-arithmetic-and-reporting-precision)
+as other comparisons. Missing unused rates cost zero. A missing rate
+for any billed unit leaves the whole workload unranked.
+
+A flat quote uses `short` alone. For two bands, set `threshold` to an
+input token count and `boundary` to the band that includes it. On Luna
+the 272,001st input token doubles all input and cache rates and multiplies
+the output rate by 1.5 for the entire request. Two 150,000-token prompts
+both keep the lower rates. If `whole_request=False`, the comparison leaves
+long requests unranked. Aggregate counts alone cannot allocate cache reads
+and writes across a marginal threshold.
+
+[luna]: https://developers.openai.com/api/docs/models/gpt-6-luna
+[luna-aws]: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-luna.html
+[luna-batch]: https://developers.openai.com/api/docs/guides/batch/
+[luna-flex]: https://developers.openai.com/api/docs/guides/flex-processing
 
 ### Eligibility
 
