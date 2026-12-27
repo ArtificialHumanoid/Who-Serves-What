@@ -13,6 +13,7 @@
 - [Measured outcomes](#measured-outcomes)
   - [Ranking rounded percentages](#ranking-rounded-percentages)
   - [Counting XSTest responses](#counting-xstest-responses)
+- [Free and paid plans](#free-and-paid-plans)
 - [Model access](#model-access)
   - [Applying the rules](#applying-the-rules)
   - [Preserving comparisons](#preserving-comparisons)
@@ -380,6 +381,61 @@ partial refusal stays in its group’s denominator. For example, the original
 Llama 2 system prompt yielded 101 compliant answers out of 250 and 199 full
 refusals out of 200. These counts measure different behaviors on different
 requests.
+
+## Free and paid plans
+
+[`plans.catalog`](src/who_serves_what/plans.py) answers
+[issue #18](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/18)
+for a specific use. A provider can appear in both the free and paid
+searches. In a combined search, each provider has one list of plans.
+Each plan shows its eligibility requirements. The caller still needs to
+check [model access](#model-access) and [provider terms](#provider-terms).
+
+The [offline examples](README.md#find-free-and-paid-plans) use two sources
+checked on December 27, 2026.
+
+- [Artificial Analysis’s REST API][aa-api] gives Free, Pro, and Commercial
+  keys access to the [headline model scores](https://artificialanalysis.ai/data-api/docs/reference#getLanguageModelsFree).
+  [Individual model benchmark scores](https://artificialanalysis.ai/data-api/docs/reference#getLanguageModels)
+  and [coding agent scores](https://artificialanalysis.ai/data-api/docs/reference#getCodingAgents)
+  require Pro or Commercial access. The first request starts a 24-hour
+  window shared by keys in the same scope. The limits are 100 requests
+  for Free, 500 for Pro, and a negotiated count for Commercial. These
+  [plans](https://artificialanalysis.ai/data-api) price access to data.
+  An endpoint can report token prices without charging for the lookup.
+- [Google’s standard Gemini 3.1 Flash-Lite rates](https://aistudio.google.com/docs/pricing#gemini-3.1-flash-lite)
+  cover text input and output on both tiers. Context caching requires
+  [paid billing](https://aistudio.google.com/docs/billing).
+  [Project limits](https://aistudio.google.com/docs/rate-limits) include
+  daily requests and per-minute limits for requests and tokens. The
+  catalog leaves the project’s actual allowance unknown.
+
+Supply one `plans.Plan` per provider, product, and plan name in a complete
+reading. Each `plans.Offer` lists features available together for a model
+version, endpoint, or both. Filtering keeps only offers that individually
+meet every requirement. This prevents combining features from different
+endpoints even under one subscription.
+
+For each primary `source_url`, provider, and product, select the latest
+complete reading through `as_of` (default today in UTC). Use `checked_on`
+for the observation date and `references` for supporting URLs. Select
+the reading before filtering so that a withdrawn plan stays withdrawn.
+Keep corroborating evidence together. If sources disagree on a plan,
+return the observations in `review` before filtering on price.
+
+`billing` describes how the caller gets access. Use `free` for ongoing free
+access, `metered` or `subscription` for paid access, and `None` for an
+unknown price. A `trial` or promotional `credit` stays outside the recurring
+plans. `expires_on` is the first day without access.
+If a source calls a plan free but lists zero requests or gives a fixed
+allowance without a reset period, the catalog flags it for review.
+
+`request_limit` includes the last allowed request in the window described
+by `reset`. Above it, `at_limit="blocked"` rules the plan out and
+`at_limit="paid"` makes the excess billable. A free-only search excludes
+either overage. An unknown overage rule goes to review if it matters.
+The count checks one allowance. It cannot establish available capacity,
+the caller’s remaining balance, or the total price of a workload.
 
 ## Model access
 
@@ -1418,6 +1474,10 @@ For the three [provider terms](#provider-terms) documents, `covers["terms"]`
 lists each reading’s URL, clause count, check time, and provider dates.
 `source_date` is the latest reading’s stated revision date.
 
+For the two [plan sources](#free-and-paid-plans), `covers["plans"]`
+counts plans per check date and links to supporting references. Reading
+AA’s plan documentation requires no access to its live coding agent scores.
+
 **Frequency.** `refreshed` gives the public schedule. `refresh.daily` collects
 the sources marked `daily`. `refresh.run` defaults to the two hosts.
 Recorded runs show how often a check confirmed the source. `health` keeps the time and the
@@ -1788,7 +1848,7 @@ Ever calls it an adapter, which has nothing to do with a LoRA adapter.
 | | Benchmark Heaven | Every Eval Ever | Who-Serves-What |
 | --- | --- | --- | --- |
 | Schedule | Daily at 05:17 UTC, with a dry-run option. A price watch can start another run that reads prices only | Daily at 03:17 UTC, and on demand for one source or all, with a dry-run option. Each source is due daily or weekly | Daily at 06:23 UTC and on demand. Pull requests run the public checks without publishing. A [weekly check](#newer-benchmark-versions-and-models) publishes nothing |
-| Sources | The benchmark boards and vendor reports in its registry, DesignArena’s boards, Epoch’s capability scores, usage statistics from OpenRouter and Chutes, OpenRouter’s table of its providers’ data policies, and prices from OpenRouter and 16 provider catalogs | 28 scheduled collectors for leaderboards and other published results. It lists no provider’s offers | Two host catalogs and three tables in the public job. AA’s live board in a private deployment. The weekly check reads all four tables and Every Eval Ever’s records. A maintainer checks access policies and provider terms |
+| Sources | The benchmark boards and vendor reports in its registry, DesignArena’s boards, Epoch’s capability scores, usage statistics from OpenRouter and Chutes, OpenRouter’s table of its providers’ data policies, and prices from OpenRouter and 16 provider catalogs | 28 scheduled collectors for leaderboards and other published results. It lists no provider’s offers | Two host catalogs and three tables in the public job. AA’s live board in a private deployment. The weekly check reads all four tables and Every Eval Ever’s records. A maintainer checks access policies, plans, and provider terms |
 | Evidence | Captured response bodies, each with its address, time, and hash. Each observation adds its dates and its [location in the source][observations] | Captured responses, each with its address, size, and hash, in a private dataset. For a source already hosted at a fixed revision, only the address and the revision. A public record names its source, the retrieval time, and the run that added it | The address, time, hash, location, and quoted row, cell, number, or count in each record. Only a private run stores the pages |
 | Checking a value | A program compares every number from its main sources, such as OpenRouter and AA’s coding agent board, with the captured body. A producer model and a critic model from another family review the collector of each main source with one or two example rows, each changed score of the other boards in the registry, and each vendor claim. If the review gives no usable answer, the program’s check suffices for a main source. Prices from the provider catalogs and Epoch’s scores get neither check in the repository’s code | A validator checks the format, and that each score lies within the range given for its metric. A few collectors also check a score against the source’s own counts, outputs, or logs. No step for all sources compares a score with the captured response | Every quoted location is read again in the captured page, and a second read has to agree. No model takes part |
 | Reordered tables | Unique identities survive reordering. A missing identity fails unless a reviewed record withdraws it, and a duplicate fails unless its rows are unchanged | The order of a list does not matter when a record is compared with earlier ones. A record that stores its rank counts as new when the rank changes. Two records in one run that differ only in ID and retrieval time fail it | Unique identities survive reordering, and duplicates fail. A row that a host or AA’s board no longer lists counts as withdrawn after a second read. A published table that lacks a described row fails |
@@ -1817,10 +1877,10 @@ two simulated agents accepted eight scores and found no change on replay.
 
 | | Benchmark Heaven | Every Eval Ever | Who-Serves-What |
 | --- | --- | --- | --- |
-| What is listed | 320 registry entries, one for each measure that a publisher reports for a version of a benchmark, so a score and its cost have separate entries. The prices from OpenRouter and the 16 provider catalogs, the usage statistics from OpenRouter and Chutes, OpenRouter’s table of data policies, DesignArena’s boards, and Epoch’s capability scores have collectors and no entry | 53 collectors. A test fails if one is missing | Twelve sources, including four published tables, two access policy pages, and three documents on provider terms. Tests check for missing collectors and unlisted policy sources |
+| What is listed | 320 registry entries, one for each measure that a publisher reports for a version of a benchmark, so a score and its cost have separate entries. The prices from OpenRouter and the 16 provider catalogs, the usage statistics from OpenRouter and Chutes, OpenRouter’s table of data policies, DesignArena’s boards, and Epoch’s capability scores have collectors and no entry | 53 collectors. A test fails if one is missing | Fourteen sources, including four published tables, two access policy pages, two plan sources, and three documents on provider terms. Tests check for missing collectors and unlisted manual sources |
 | Intended frequency | One run for all sources is scheduled each day. The committed outcomes show a second full run on each day from December 17 to 21. The collection plan marks 113 entries as daily and 68 as manual snapshots, and the report on health repeats this. Each entry says whether its publisher states a schedule, which most do not, and recommends in words when to check | Each collector is declared daily or weekly, and the scheduler reads the declaration. Of the 28 scheduled ones, 22 are daily and 6 weekly. A source can be skipped while its version is unchanged | The daily run reads the sources declared daily. Others are checked on demand or by hand |
-| Actual frequency | For a benchmark source, the last good run, the start and length of a series of failures, and the number of runs. For a provider catalog, the last good day and the start of a series of failures. A source that has failed for three days or more is reported with the days since its last good data. The time between refreshes is not calculated | A report of every run with its date and outcome, and the date and status of the last run. The time between refreshes is not calculated | The time and outcome of the latest 30 runs and the longest time without a confirmation for each collector. For access policies and provider terms, the dates of manual checks |
-| Coverage | A row for each entry in every run, with the way it is collected, the outcome, the reason, and the number and dates of its observations. An entry that no run checked appears as such | The number of records produced, unchanged, and uploaded for each run, with the model and path of each unchanged or uploaded record. When a collector drops or excludes rows, also their number, that of all source rows, and examples of the reasons for the drops | Counts of offers by deployment type, results by comparison, and access rules, models, and clauses by check date, with a sentence on what is left out |
+| Actual frequency | For a benchmark source, the last good run, the start and length of a series of failures, and the number of runs. For a provider catalog, the last good day and the start of a series of failures. A source that has failed for three days or more is reported with the days since its last good data. The time between refreshes is not calculated | A report of every run with its date and outcome, and the date and status of the last run. The time between refreshes is not calculated | The time and outcome of the latest 30 runs and the longest time without a confirmation for each collector. For access policies, plans, and provider terms, the dates of manual checks |
+| Coverage | A row for each entry in every run, with the way it is collected, the outcome, the reason, and the number and dates of its observations. An entry that no run checked appears as such | The number of records produced, unchanged, and uploaded for each run, with the model and path of each unchanged or uploaded record. When a collector drops or excludes rows, also their number, that of all source rows, and examples of the reasons for the drops | Counts of offers by deployment type, results by comparison, and access rules, models, plans, and clauses by check date, with a sentence on what is left out |
 | Manual steps | 138 entries have a collector that can bring new scores. On each day from December 17 to 23, 88 to 90 of them kept their earlier scores after a failure. For 105 others, vendor reports and OpenRouter’s boards, the run compares the source with the accepted copy, and a change waits for a review. 60 are collected or reviewed by hand, 8 are readable only in a browser, and 9 are frozen or special cases. Every entry has instructions for collecting it. From AWS Bedrock, Azure, and Google Vertex AI, the run takes only the prices of models that somebody entered, so a new model is added by hand. So are details such as a provider’s country | 25 collectors are switched off, each with a reason, such as a frozen source or a file that somebody has to supply | A list of steps for each source, and a reason for each source that is not daily |
 | Where to read it | The registry and the outcomes of each published run for the benchmark sources are in the repository, with the scripts that compute the reports on health and coverage from them. For a provider catalog, the repository holds the accepted copy with its date, and no record of failures. The job’s own reports stay on its server | The schedule and the reasons are in the code. The state of each collector and the reports of its runs are in the private dataset. Workflow runs and the messages of the dataset’s commits are public | `refresh.inventory` with the published snapshot, and the summary of each run |
 
@@ -1835,8 +1895,8 @@ Eval Ever’s reports are private, but its public workflow runs show how each
 collector ended.
 
 This project’s inventory holds two host catalogs, AA’s board, four
-published tables, two access policy pages, and three documents on
-provider terms. A [weekly
+published tables, two access policy pages, two plan sources, and three
+documents on provider terms. A [weekly
 check](#newer-benchmark-versions-and-models) of Every Eval Ever’s records looks
 for newer versions of their benchmarks.
 
