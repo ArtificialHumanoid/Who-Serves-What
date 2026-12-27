@@ -1115,9 +1115,10 @@ or `checksum=` to require one exact copy.
 and `providers.compare`. A failed, held, or stale source sends its previous
 offers to `review` with reason `source_failed`, `source_held`, or
 `source_stale`. To compare the last confirmed offers, use
-`refresh.reports(snapshot, historical=True)`. Each report’s `checked_at`
-gives the last confirmation. Check that date even for a healthy snapshot
-because the schedule itself can stop.
+`refresh.reports(snapshot, historical=True)`. In both views, `checked_at`
+gives the last confirmation date, and the Fireworks compatibility link
+points to the section verified on that date. Check the date even for a
+healthy snapshot because the schedule itself can stop.
 `refresh.evaluations` returns the published benchmark comparisons and
 `refresh.outcomes` returns the published label counts. Omit `evaluations`
 from a ranking call to use the package’s dated comparisons, which include

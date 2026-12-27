@@ -1,12 +1,26 @@
 """Read and verify Fireworks' serverless adapter compatibility matrix."""
 
 import re
+from urllib.parse import unquote, urldefrag, urljoin
 
 from ._sources import CollectionError, digest, grid, outside_code, section_lines
 
+GUIDE = "https://docs.fireworks.ai/serverless/specialized-model-inference/overview"
 MATRIX = "https://docs.fireworks.ai/models/serving-compatibility"
 SUPPORTED = "## Supported models and limits"
-RULE = "fireworks-smi-1"
+RULE = "fireworks-smi-2"
+# A guide link locates the table. It cannot establish that a new heading
+# still covers externally trained adapters. Review the entire heading path.
+_HEADING = "what loads on smi"
+_LINK_LABELS = {_HEADING, "smi compatibility"}
+_TITLES = _LINK_LABELS | {"adapter support"}
+# Reviewed introductory prose above the SMI section, excluding other tables
+# and sibling sections. A new restriction here can change every intersection.
+_DOC_INDEX = "c245f7d1c7193685507089d6ce4fc8943cba34f99f506e4b396b09ae55614898"
+_PARENTS = {
+    "serving compatibility for custom models and lora adapters": "f809e9b9aca18d681aa529fa09a244ba8335a1df4c10a8ed317f1691dec4158d",
+    "lora adapters with multi-lora and smi": "9c077133e72cea19ca521aa8cc2db3765bb1be8cd3ef1d083f01eba67225b006",
+}
 # The reviewed legend says that a blocked adapter fails to load, ignored
 # weights are skipped, and a dash means the layer is absent. Ignore line wraps.
 _LEGEND = "d017959c771c81dd5a4bbb621dccb74d3c5bbd6b56207d5fbb15318dfa0e815e"
@@ -39,36 +53,76 @@ def field(text):
     return " ".join(label(text).lower().split())
 
 
+def _guide_anchors(guide):
+    """Resolve explicit compatibility references without fetching their destinations."""
+    anchors = set()
+    for line in outside_code(guide):
+        # Mask inline examples without turning a longer label into a match.
+        line = re.sub(r"(`+).*?\1", "``", line)
+        for title, href in re.findall(r"(?<!!)\[([^][]+)\]\(([^)]*)\)", line):
+            if field(title) not in _LINK_LABELS:
+                continue
+            href = re.sub(r"""[ \t]+(?:"[^"]*"|'[^']*')$""", "", href.strip())
+            try:
+                page, anchor = urldefrag(urljoin(GUIDE, href))
+            except ValueError:
+                raise CollectionError("Invalid SMI compatibility link") from None
+            if page not in (MATRIX, MATRIX + ".md") or not anchor:
+                raise CollectionError(
+                    "Expected an SMI link to the compatibility page and section"
+                )
+            anchors.add(unquote(anchor))
+    return anchors
+
+
+def _check_context(lines, headings, path):
+    """Check the page introduction and the lead under each enclosing heading."""
+    # The site can prepend search metadata and a documentation index.
+    intro = "\n".join(lines[: next(iter(headings))])
+    intro = re.sub(r"\A---\nagent:\n(?:[ \t].*\n)*---(?:\n|$)", "", intro)
+    prose = " ".join(intro.split())
+    if prose and digest(prose) != _DOC_INDEX:
+        raise CollectionError("Unrecognized introduction to the compatibility page")
+    for start in path[:-1]:
+        _, title = headings[start]
+        expected = _PARENTS.get(field(title))
+        if not expected:
+            raise CollectionError(f"Unrecognized parent of the SMI section {title!r}")
+        end = next(i for i in headings if i > start)
+        words = [
+            word
+            for line in lines[start + 1 : end]
+            if not line.lstrip().startswith("|")
+            for word in line.split()
+        ]
+        if words and digest(" ".join(words)) != expected:
+            raise CollectionError(f"Unrecognized introduction to SMI under {title!r}")
+
+
 def _heading(guide, lines):
     """Match a unique heading on the known page and check the guide's references."""
-    links = {
-        anchor
-        for line in outside_code(guide)
-        for title, anchor in re.findall(
-            rf"\[([^]]*)\]\({re.escape(MATRIX)}(?:\.md)?#([^)]+)\)", line
-        )
-        if field(title) == "what loads on smi" or "smi" in anchor.lower().split("-")
+    links = _guide_anchors(guide)
+    headings = {
+        i: (len(heading[1]), label(heading[2]))
+        for i, line in enumerate(lines)
+        if (heading := re.fullmatch(r" {0,3}(#{1,6})[ \t]+(.+)", line))
     }
     path, matches = {}, []
-    for i, line in enumerate(lines):
-        match = re.fullmatch(r" {0,3}(#{1,6})[ \t]+(.+)", line)
-        if not match:
-            continue
-        depth, title = len(match[1]), label(match[2])
+    for i, (depth, title) in headings.items():
         path = {level: part for level, part in path.items() if level < depth}
-        path[depth] = title
+        path[depth] = i
         anchor = re.sub(r"[^\w -]", "", field(title)).replace(" ", "-")
-        if field(title) == "what loads on smi" or anchor in links:
+        if field(title) == _HEADING or anchor in links:
             matches.append((i, depth, anchor, list(path.values())))
     if len(matches) != 1 or (links and links != {matches[0][2]}):
         raise CollectionError(
             f"Expected one SMI section matching the guide {sorted(links)}"
         )
-    start, depth, anchor, titles = matches[0]
-    if re.search(
-        r"\b(live[ -]merge|dedicated|training)\b", " ".join(titles), re.IGNORECASE
-    ):
-        raise CollectionError(f"Conflicting serving method in SMI section {titles}")
+    start, depth, anchor, selected = matches[0]
+    titles = [headings[i][1] for i in selected]
+    if field(titles[-1]) not in _TITLES:
+        raise CollectionError(f"Unrecognized SMI heading path {titles}")
+    _check_context(lines, headings, selected)
     return start, depth, anchor, titles
 
 

@@ -284,6 +284,132 @@ class FireworksTests(unittest.TestCase):
             ):
                 fireworks.collect()
 
+    def test_a_link_cannot_approve_a_condition_on_the_table_or_its_parents(self):
+        parent = "## LoRA adapters with multi-LoRA and SMI\n"
+        self.docs[MATRIX] = (
+            "# Serving compatibility for custom models and LoRA adapters\n"
+            + parent
+            + SMI
+            + grid()
+        )
+        self.assertEqual(bases(fireworks.collect()), ["alpha", "beta"])
+        for title, path in (
+            ("SMI for adapters trained on Fireworks only", ""),
+            ("Adapters that do not load on SMI", ""),
+            ("SMI examples", ""),
+            ("What loads on SMI", "## Only adapters trained on Fireworks\n"),
+            ("What loads on SMI", "# Examples\n" + parent),
+        ):
+            anchor = title.lower().replace(" ", "-")
+            self.docs[GUIDE] = (
+                GUIDE_TEXT + f"\n[What loads on SMI]({MATRIX}.md#{anchor})"
+            )
+            self.docs[MATRIX] = f"{path}### {title}\n" + grid()
+            with (
+                self.subTest(title=title, path=path),
+                self.assertRaises(fireworks.CollectionError),
+            ):
+                fireworks.collect()
+
+    def test_qualifications_in_the_introduction_apply_only_to_their_section(self):
+        parent = "## LoRA adapters with multi-LoRA and SMI\n"
+        condition = "Only adapters trained on Fireworks can use the following table.\n"
+        for preface in (
+            condition,
+            condition + parent,
+            condition + "### Live merge\n",
+            parent + condition,
+            parent + condition + "### Notes\n",
+        ):
+            with (
+                self.subTest(preface=preface),
+                self.assertRaises(fireworks.CollectionError),
+            ):
+                self.docs[MATRIX] = preface + SMI + grid()
+                fireworks.collect()
+
+        # Prose under a sibling and changes in a separate table do not qualify SMI.
+        self.docs[MATRIX] = (
+            parent + grid() + "\n### Live merge\n" + condition + SMI + grid()
+        )
+        self.assertEqual(bases(fireworks.collect()), ["alpha", "beta"])
+
+    def test_site_metadata_does_not_hide_a_new_page_wide_condition(self):
+        metadata = "---\nagent:\n  endpoint: /search\n---\n"
+        self.docs[MATRIX] = metadata + MATRIX_TEXT
+        self.assertEqual(bases(fireworks.collect()), ["alpha", "beta"])
+        self.docs[MATRIX] = (
+            metadata + "For locally trained adapters only.\n" + MATRIX_TEXT
+        )
+        with self.assertRaises(fireworks.CollectionError):
+            fireworks.collect()
+
+    def test_only_compatibility_links_can_identify_a_moved_section(self):
+        unrelated = (
+            f"\n[SMI FAQ]({MATRIX}#smi-faq)\n[Examples]({MATRIX}.md#smi-examples)\n"
+        )
+        self.docs[GUIDE] = GUIDE_TEXT + unrelated
+        self.docs[MATRIX] = SMI + grid() + "\n### SMI FAQ\n### SMI examples\n" + grid()
+        self.assertEqual(bases(fireworks.collect()), ["alpha", "beta"])
+        for title in ("SMI examples", "SMI compatibility"):
+            self.docs[GUIDE] = (
+                GUIDE_TEXT + f"\n[Examples]({MATRIX}#{title.lower().replace(' ', '-')})"
+            )
+            self.docs[MATRIX] = f"### {title}\n" + grid()
+            with (
+                self.subTest(title=title),
+                self.assertRaises(fireworks.CollectionError),
+            ):
+                fireworks.collect()
+
+    def test_guide_examples_and_images_cannot_redirect_a_compatibility_link(self):
+        example = f"[What loads on SMI]({MATRIX}#smi-examples)"
+        self.docs[GUIDE] = GUIDE_TEXT + (
+            f"\n```md\n{example}\n```\nUse `{example}`.\n!{example}\n"
+            f"\n[What loads on SMI `FAQ`]({MATRIX}#smi-faq)\n"
+            '[SMI compatibility](/models/serving-compatibility#smi-compatibility "details")\n'
+        )
+        self.docs[MATRIX] = "### SMI compatibility\n" + grid()
+        self.assertEqual(bases(fireworks.collect()), ["alpha", "beta"])
+
+    def test_relative_and_absolute_links_agree_or_fail_together(self):
+        moved = "### Adapter support\n" + grid()
+        absolute = f"[What loads on SMI]({MATRIX}.md#adapter-support)"
+        for page in (
+            MATRIX,
+            "/models/serving-compatibility.md",
+            "../../models/serving-compatibility",
+        ):
+            with self.subTest(page=page):
+                link = f"[**What loads on SMI**]({page}#adapter-support)"
+                self.docs[GUIDE] = GUIDE_TEXT + "\n" + link
+                self.docs[MATRIX] = moved
+                result = fireworks.collect()
+                self.assertEqual(
+                    result["sources"]["compatibility"], MATRIX + "#adapter-support"
+                )
+                self.docs[GUIDE] += "\n" + absolute
+                self.assertEqual(fireworks.collect()["offerings"], result["offerings"])
+                self.docs[GUIDE] = GUIDE_TEXT + "\n" + link
+                self.docs[MATRIX] = SMI + grid().replace("Ignored", "✅") + "\n" + moved
+                with self.assertRaises(fireworks.CollectionError):
+                    fireworks.collect()
+
+    def test_an_explicit_compatibility_link_must_point_to_the_known_page(self):
+        self.docs[MATRIX] = SMI + grid()
+        for destination in (
+            MATRIX,
+            "//other.example/models/serving-compatibility#what-loads-on-smi",
+            "/another-page#what-loads-on-smi",
+            "https://[invalid/models/serving-compatibility#what-loads-on-smi",
+        ):
+            self.docs[GUIDE] = GUIDE_TEXT + f"\n[What loads on SMI]({destination})"
+            with (
+                self.subTest(destination=destination),
+                self.assertRaises(fireworks.CollectionError),
+            ):
+                fireworks.collect()
+
     def test_only_unambiguous_fragments_with_a_shared_axis_combine(self):
         expected = fireworks.collect()["offerings"]
         for pieces in (

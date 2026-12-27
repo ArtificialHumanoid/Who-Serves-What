@@ -16,7 +16,6 @@ from ._sources import (
     table_model_id,
 )
 
-_GUIDE = "https://docs.fireworks.ai/serverless/specialized-model-inference/overview"
 _IMPORT = "https://docs.fireworks.ai/models/uploading-custom-models"
 _DEPLOYMENT = "https://docs.fireworks.ai/fine-tuning/deploying-loras"
 _TRAINING = "https://docs.fireworks.ai/fine-tuning/models"
@@ -210,7 +209,7 @@ def collect(*, api_key=None):
 def _collect(*, api_key=None):
     """Keep matrix locations until the refresh has paired them with captures."""
     _usable(api_key)
-    serverless, smi = _serverless(read(_GUIDE + ".md"), read(_smi.MATRIX + ".md"))
+    serverless, smi = _serverless(read(_smi.GUIDE + ".md"), read(_smi.MATRIX + ".md"))
     rows = [
         *serverless,
         *_dedicated(
@@ -218,7 +217,7 @@ def _collect(*, api_key=None):
         ),
     ]
     sources = {
-        "guide": _GUIDE,
+        "guide": _smi.GUIDE,
         "compatibility": _smi.MATRIX + "#" + smi["layout"]["anchor"],
         "dedicated_import": _IMPORT + "#importing-trained-models",
         "dedicated_deployment": _DEPLOYMENT,

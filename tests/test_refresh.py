@@ -649,6 +649,81 @@ class HostRefreshTests(unittest.TestCase):
         )
         self.assertEqual(run["snapshot"]["data"], accepted["data"])
 
+        # A new section can be confirmed after these offers were first accepted.
+        # Both views must point at the source for their common check date.
+        self.assertEqual(refresh.reports(run["snapshot"], historical=True), reports)
+        for changed, status in (
+            (fw.MATRIX_TEXT.replace("Ignored", "?"), "failed"),
+            (fw.MATRIX_TEXT.replace("Beta", "Beta 2"), "held"),
+        ):
+            with self.subTest(status=status):
+                saved = pages({fw.MATRIX: changed})
+                later = self.run_hosts(run["snapshot"], 2, saved)
+                self.assertEqual(statuses(later)["fireworks"], status)
+                past = refresh.reports(later["snapshot"], historical=True)["Fireworks"]
+                self.assertEqual(past, reports["Fireworks"])
+                self.assertEqual(past["checked_at"], DAY[1])
+
+    def test_a_failed_read_does_not_invent_a_section_in_the_summary(self):
+        saved = pages({fw.MATRIX: "### SMI examples\n" + fw.grid()})
+        failed = self.run_hosts(self.first(), 1, saved)
+        self.assertEqual(statuses(failed)["fireworks"], "failed")
+        summary = refresh.summary(failed["report"])
+        self.assertIn("SMI reader", summary)
+        self.assertIn(f"Previously confirmed {DAY[0]}", summary)
+        self.assertNotIn("What loads on SMI", summary)
+
+    def test_new_prose_above_the_smi_heading_requires_review_even_on_the_second_read(
+        self,
+    ):
+        title = "LoRA adapters with multi-LoRA and SMI"
+        intro = "This section applies to imported adapters."
+        original = f"## {title}\n{intro}\n" + fw.SMI + fw.grid()
+        wrapped = original.replace("applies to", "applies\n  to")
+        changed = wrapped.replace("imported", "locally trained")
+        with patch.dict(_smi._PARENTS, {title.lower(): _sources.digest(intro)}):
+            accepted = self.run_hosts(saved=pages({fw.MATRIX: original}))["snapshot"]
+            again = self.run_hosts(accepted, 1, pages({fw.MATRIX: wrapped}))
+            self.assertEqual(statuses(again)["fireworks"], "current")
+            saved = pages(
+                {fw.MATRIX: wrapped.replace("Ignored", "✅")},
+                [(fw.MATRIX, changed.replace("Ignored", "✅"))],
+            )
+            failed = self.run_hosts(accepted, 1, saved)
+            self.assertEqual(statuses(failed)["fireworks"], "failed")
+            self.assertEqual(failed["snapshot"]["data"], accepted["data"])
+            self.assertIn("introduction", refresh.summary(failed["report"]))
+
+    def test_restricted_or_example_tables_cannot_confirm_an_external_route(self):
+        accepted = self.first()
+        for heading, link in (
+            ("## Only adapters trained on Fireworks\n" + fw.SMI, ""),
+            ("### SMI examples\n", f"\n[Examples]({fw.MATRIX}.md#smi-examples)"),
+        ):
+            with self.subTest(heading=heading):
+                matrix = heading + fw.grid().replace("Ignored", "✅")
+                saved = pages({fw.GUIDE: fw.GUIDE_TEXT + link, fw.MATRIX: matrix})
+                run = self.run_hosts(accepted, 1, saved)
+                self.assertEqual(statuses(run)["fireworks"], "failed")
+                snapshot = run["snapshot"]
+                self.assertEqual(snapshot["data"], accepted["data"])
+                self.assertEqual(
+                    snapshot["health"]["fireworks"]["confirmed_at"], DAY[0]
+                )
+                decision = providers.compare(
+                    fw.BASE + "alpha",
+                    reports=refresh.reports(snapshot),
+                    deployment="serverless",
+                    adapter_version="Lab/Adapter@v1",
+                    rank=8,
+                    targets=("Attention indexer",),
+                    workload=providers.Workload(10, 10, settings="Synthetic"),
+                )
+                self.assertEqual(decision["eligible"], [])
+                self.assertEqual(
+                    [r["reason"] for r in decision["review"]], ["source_failed"]
+                )
+
     def test_a_reviewed_legend_can_wrap_but_cannot_disappear_or_change(self):
         base = fw.SMI + fw.grid()
         legend = "Ignored means that these weights are skipped."

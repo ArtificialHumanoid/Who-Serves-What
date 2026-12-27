@@ -1123,10 +1123,20 @@ host’s total. This is why the refresh also checks coverage by target.
 #### Reading the Fireworks matrix
 
 1. **Find the section.** The [Fireworks reader](src/who_serves_what/_smi.py)
-   recognizes the SMI heading at any depth or the guide’s link to a heading
-   on the same compatibility page. Both clues must agree when present.
-   A fenced example cannot qualify. A conflicting serving method in the
-   heading path fails the read.
+   recognizes “What loads on SMI” at any depth. A guide link labeled
+   “What loads on SMI” or “SMI compatibility” can identify a renamed
+   section. Resolve relative links against the guide. All such links and
+   the original heading, if present, must agree on one section of the
+   compatibility page. Ignore links in code, images, and unrelated links
+   such as “SMI FAQ”.
+
+   A link alone cannot establish which adapters the table covers. Check
+   the section title and every enclosing heading against reviewed titles.
+   Compare the page introduction and each enclosing section’s introductory
+   prose with their reviewed text, folding whitespace and skipping site
+   search metadata. Tables and sibling sections have their own scope.
+   Even a small wording change can limit the table to adapters trained
+   on Fireworks, so unfamiliar wording requires review.
 2. **Read the tables.** The [shared Markdown reader](src/who_serves_what/_sources.py)
    keeps each original line and its number. It requires a rectangular grid,
    a complete separator, and nonempty data cells. The Fireworks reader
@@ -1175,16 +1185,18 @@ of the guide row in another section cannot verify the claim.
 
 The second read compares facts even when the cells move. The run report
 records the observed layout, and `health` keeps the last confirmed one.
-Older records keep their original evidence until the value changes. A
-[hold](#changes-left-to-a-maintainer) for lost coverage names the exact
+Both current and historical reports link to the section verified on the
+last confirmation date, even if the section moved without changing any
+offer. Older records keep their original evidence until the value changes.
+A [hold](#changes-left-to-a-maintainer) for lost coverage names the exact
 pairs and binds approval to the previous Fireworks data. An approval cannot
 authorize a new meaning for a mark. Both holds and failures keep the
 previous confirmation date.
 
-**Diagnosing a change.** The run summary identifies the SMI reader version,
-section, and previous confirmation. It shows changes in the labels and
-identifying columns when the tables can be read. Missing pairs appear
-under `lost_target_coverage`.
+**Diagnosing a change.** The run summary identifies the SMI reader version
+and previous confirmation. When the reader can interpret the tables, the
+summary names the section and shows changes in the labels and identifying
+columns. Missing pairs appear under `lost_target_coverage`.
 
 Where captures are available, [replay](README.md#replay-a-saved-run) the
 last good and first failing responses through both collector revisions.

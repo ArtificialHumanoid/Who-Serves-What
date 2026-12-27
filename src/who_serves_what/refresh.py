@@ -285,7 +285,7 @@ _SOURCES = {
     "fireworks": _Source(
         {
             "title": "Fireworks' LoRA documentation",
-            "url": fireworks._GUIDE,
+            "url": _smi.GUIDE,
             "refreshed": "daily",
             "reason": None,
             "leaves_out": "Any base that the documentation lists only outside the "
@@ -538,7 +538,7 @@ def _identifies(record, entry, documents, labels):
 def _check_smi(records, captures):
     """Verify each mark against its header, row, and exact guide binding."""
     pages = {c["url"]: c for c in captures}
-    guide = pages[fireworks._GUIDE + ".md"]
+    guide = pages[_smi.GUIDE + ".md"]
     matrix = pages[_smi.MATRIX + ".md"]
     bindings, blocks = _smi.expected(guide["text"], matrix["text"])
     for record in records:
@@ -602,7 +602,7 @@ def _check(records, captures, editions):
             if "target" in place:
                 # A matrix cell cannot establish the limits stated in the guide.
                 continue
-            if entry["url"] == fireworks._GUIDE + ".md":
+            if entry["url"] == _smi.GUIDE + ".md":
                 stated = stated | {_smi.label(cell) for cell in stated}
             quoted.append(stated)
         fields, value = record["verified_fields"], record["value"]
@@ -1463,6 +1463,14 @@ def reports(snapshot, *, historical=False):
     found = {}
     for name, source in snapshot["data"].items():
         state = snapshot["health"][name]
+        sources = source["sources"]
+        if "smi" in state:
+            # Both views cite the last confirmation, even when the section
+            # moved after the offers were first accepted.
+            sources = {
+                **sources,
+                "compatibility": _smi.MATRIX + "#" + state["smi"]["anchor"],
+            }
         status = state["status"]
         if status == "current" and state["stale"]:
             status = "stale"
@@ -1473,7 +1481,7 @@ def reports(snapshot, *, historical=False):
                 record["key"][1],
                 {
                     "checked_at": state["confirmed_at"],
-                    "sources": source["sources"],
+                    "sources": sources,
                     "offerings": [],
                     "review": [],
                 },
@@ -1486,12 +1494,6 @@ def reports(snapshot, *, historical=False):
                 report["review"].append(
                     dict(record["value"], reason=f"source_{status}")
                 )
-        if "smi" in state and not historical:
-            # The section may move without changing any accepted record.
-            found["Fireworks"]["sources"] = {
-                **source["sources"],
-                "compatibility": _smi.MATRIX + "#" + state["smi"]["anchor"],
-            }
     return deepcopy(found)
 
 
@@ -1886,10 +1888,10 @@ def _source_row(entry):
 def _smi_changes(outcome):
     """Summarize structural changes without printing a whole pair of matrices."""
     layout = outcome.get("smi", {})
-    section = layout.get("section", ["What loads on SMI"])
+    section = f" under {_shown(layout['section'])}" if layout else ""
     lines = [
         (
-            f"- SMI reader {_code(outcome['smi_rule'])} under {_shown(section)}. "
+            f"- SMI reader {_code(outcome['smi_rule'])}{section}. "
             f"Previously confirmed {outcome['last_confirmed'] or 'never'}."
         )
     ]
