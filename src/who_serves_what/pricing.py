@@ -13,6 +13,13 @@ from .rankings import _bounds, _display_score, _rank_ranges, _reported_value
 __all__ = ["FLEX", "LUNA", "Offer", "Quote", "Rates", "Request", "compare"]
 
 
+def _record(value):
+    """Preserve exact amounts through a JSON round trip."""
+    return asdict(
+        value, dict_factory=lambda fields: {k: _reported_value(v) for k, v in fields}
+    )
+
+
 def _positive(value):
     if type(value) is not int or value < 1:
         raise ValueError("Use a positive integer")
@@ -137,11 +144,6 @@ class Quote:
     def _rates(self, band):
         return self.long if band == "long" else self.short
 
-    def _evidence(self):
-        return asdict(
-            self, dict_factory=lambda fields: {k: _reported_value(v) for k, v in fields}
-        )
-
     def _price(self, request):
         band = self.band(request)
         rates = self._rates(band)
@@ -216,7 +218,7 @@ def compare(
     for quote in quotes:
         if not isinstance(quote, Quote):
             raise TypeError("Supply Quote instances")
-        grouped[quote.offer][quote] = quote._evidence()
+        grouped[quote.offer][quote] = _record(quote)
 
     candidates, unranked, excluded = [], [], []
     for offer, schedules in sorted(grouped.items()):
