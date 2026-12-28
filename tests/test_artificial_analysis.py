@@ -165,6 +165,24 @@ class ModelIndexTests(Requests):
         )
         self.assertEqual(ranked["unranked"][0]["reason"], "missing_score")
 
+    def test_a_null_creator_keeps_the_score_without_assigning_a_host(self):
+        report = self.collect(models([dict(FLASH, model_creator=None), SMALL]))
+        (index,) = report["comparisons"]
+        flash, small = index["results"]
+        self.assertIsNone(flash["details"]["creator_id"])
+        self.assertIsNone(flash["details"]["creator_name"])
+        self.assertEqual(flash["base_ids"], [])
+        self.assertTrue(small["base_ids"])
+        board = rankings.leaderboard(
+            view="index",
+            scope="general",
+            evaluations=artificial_analysis.evaluations(report),
+        )
+        self.assertEqual(
+            [r["model_version"] for r in board["ranked"]],
+            [FLASH["name"], SMALL["name"]],
+        )
+
     def test_only_reviewed_releases_and_settings_identify_host_bases(self):
         earlier = model(
             "deepseek-v4-1-flash-1017", "DeepSeek V4.1 Flash 1017 (Max)", "DeepSeek", 55
@@ -274,6 +292,7 @@ class ModelIndexTests(Requests):
             [board([FORGE])],
             [models([FLASH, dict(SMALL, slug=FLASH["slug"])])],
             [models([FLASH, dict(SMALL, name=FLASH["name"])])],
+            [models([{k: v for k, v in FLASH.items() if k != "model_creator"}])],
             [models([dict(FLASH, model_creator={})])],
             [models([dict(FLASH, release_date="2026-02-31")])],
             [models([dict(FLASH, evaluations={})])],

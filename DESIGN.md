@@ -1937,8 +1937,10 @@ Intelligence Index without a subscription. `artificial_analysis.collect_models`
 requests `GET /api/v2/language/models/free` with the caller’s key. Each
 page contributes every model, including new configurations and those with
 an explicit null for `evaluations.artificial_analysis_intelligence_index`.
-A null stays unranked. A missing field, repeated ID, repeated slug, repeated
-name, or response without any scored model fails the collection.
+A null score stays unranked. When [AA reports a null creator][aa-schema],
+the model keeps its score and receives no host aliases. A later attribution
+requires review. A missing required field, repeated ID, repeated slug,
+repeated name, or response without any scored model fails the collection.
 
 The `reported` score is the composite AA publishes. The free response
 omits the underlying benchmark scores, so the collector cannot recompute

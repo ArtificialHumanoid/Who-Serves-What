@@ -432,12 +432,14 @@ _BASES = {
 
 
 def _base_ids(row):
+    if row["model_creator"] is None:
+        return []
     key = row["model_creator"]["name"], row["slug"], row["name"]
     return [list(pair) for pair in _BASES.get(key, ())]
 
 
 def _model_details(row):
-    creator = _field(row, "model_creator", dict)
+    creator = _field(row, "model_creator", dict, optional=True)
     released = _field(row, "release_date", str, optional=True)
     if released is not None:
         try:
@@ -449,8 +451,8 @@ def _model_details(row):
             ) from None
     return {
         "slug": _field(row, "slug", str),
-        "creator_id": _field(creator, "id", str),
-        "creator_name": _field(creator, "name", str),
+        "creator_id": None if creator is None else _field(creator, "id", str),
+        "creator_name": None if creator is None else _field(creator, "name", str),
         "release_date": released,
     }
 

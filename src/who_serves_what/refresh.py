@@ -512,6 +512,7 @@ def _model_row(record, page, place):
     if not match or str(place["page"]) != page["pagination"]["page"]:
         return False
     row = page["data"][int(match[1])]
+    creator = row["model_creator"]
     value = record["value"]
     version = artificial_analysis._model_edition(page["intelligence_index_version"])
     return (
@@ -522,8 +523,8 @@ def _model_row(record, page, place):
         and value["details"]
         == {
             "slug": row["slug"],
-            "creator_id": row["model_creator"]["id"],
-            "creator_name": row["model_creator"]["name"],
+            "creator_id": None if creator is None else creator["id"],
+            "creator_name": None if creator is None else creator["name"],
             "release_date": row["release_date"],
         }
         and value["base_ids"] == artificial_analysis._base_ids(row)

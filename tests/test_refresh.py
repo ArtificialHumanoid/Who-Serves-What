@@ -2583,6 +2583,29 @@ class ModelRefreshTests(unittest.TestCase):
             (("Fireworks", "accounts/fireworks/models/inkling-2-small"),),
         )
 
+    def test_a_null_creator_can_be_verified_and_a_later_attribution_needs_review(self):
+        unknown = aa.models([dict(aa.FLASH, model_creator=None)])
+        first = self.run_models(None, unknown, unknown, now=DAY[0])
+        self.assertEqual(statuses(first), {MODELS: "updated"})
+        saved = first["snapshot"]
+        (index,) = refresh.evaluations(saved)
+        self.assertEqual(index.results[0].base_ids, ())
+        known = aa.models([aa.FLASH])
+        held = self.run_models(saved, known, now=DAY[1])
+        self.assertEqual(statuses(held), {MODELS: "held"})
+        (item,) = held["report"]["review"]
+        self.assertEqual(item["reason"], "configuration_changed")
+        self.assertEqual(held["snapshot"]["data"], saved["data"])
+        approved = self.run_models(
+            held["snapshot"], known, known, approved=[item["id"]], now=DAY[2]
+        )
+        self.assertEqual(statuses(approved), {MODELS: "updated"})
+        (updated,) = refresh.evaluations(approved["snapshot"])
+        self.assertEqual(
+            updated.results[0].base_ids,
+            (("Fireworks", "accounts/fireworks/models/deepseek-v4p1-flash-1214"),),
+        )
+
     def test_missing_scores_identity_changes_and_new_editions_wait_for_review(self):
         board = aa.models([aa.FLASH, aa.SMALL])
         saved = self.run_models(None, board, board, now=DAY[0])["snapshot"]
@@ -2591,6 +2614,7 @@ class ModelRefreshTests(unittest.TestCase):
             ({"name": "Another release"}, "relabelled"),
             ({"slug": "other"}, "configuration_changed"),
             ({"model_creator": aa.SMALL["model_creator"]}, "configuration_changed"),
+            ({"model_creator": None}, "configuration_changed"),
             ({"release_date": "2026-12-15"}, "configuration_changed"),
             ({"evaluations": {aa.INDEX: None}}, "missing_score"),
         ):
