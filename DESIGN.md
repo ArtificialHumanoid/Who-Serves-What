@@ -2019,7 +2019,17 @@ and branch addresses returned the expected revision and checksum.
 Retrying publication made no further commit. A separate private run with
 two simulated agents accepted eight scores and found no change on replay.
 
-On December 28, 2026, two timer-triggered runs of the private catalog job
+The [December 28, 2026 scheduled run](https://github.com/ArtificialHumanoid/Who-Serves-What/actions/runs/52242078791)
+was the first after the [Fireworks fix](https://github.com/ArtificialHumanoid/Who-Serves-What/pull/20).
+It confirmed four previously unsettled serverless offers and published
+[revision `ab4517efc3c4`](https://github.com/ArtificialHumanoid/Who-Serves-What/blob/ee72374407a175923052f59a16368ab3dcc6a883/snapshot.json)
+without alerts. The file matched the staged publication byte for byte.
+Both the commit and branch addresses returned that revision and checksum
+`d970fa147958` (prefixes shown). A fresh check starting from that copy
+confirmed all 77 records without changing the revision. Offline replay
+reproduced the check.
+
+That day, two timer-triggered runs of the private catalog job
 on a local runner checked all nine live feeds. The first confirmed 31
 listings. The second retained the same revision, and offline replay from
 the first snapshot reproduced the second snapshot. No catalog data entered
