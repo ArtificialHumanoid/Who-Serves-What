@@ -16,10 +16,13 @@ from ._sources import CollectionError, read, utc_now
 from .artificial_analysis import (
     _FORMULA,
     _consistent,
+    _count,
     _field,
+    _half_unit,
     _Number,
     _reject,
     _score,
+    _unique,
 )
 
 __all__ = ["collect"]
@@ -225,22 +228,34 @@ def _captured_board(table):
     url = _RAW + table.url.removeprefix(_GITHUB).replace("/blob/", "/")
     try:
         board = json.loads(
-            read(url), parse_float=_Number, parse_int=_Number, parse_constant=_reject
+            read(url),
+            parse_float=_Number,
+            parse_int=_Number,
+            parse_constant=_reject,
+            object_pairs_hook=_unique,
         )
     except (RecursionError, ValueError):
         raise CollectionError("Invalid JSON from the captured board") from None
     if _field(board, "score_scale", str) != "0-1":
         raise CollectionError("Unexpected scale of the captured board")
-    names = {
-        _field(part, "id", str): _field(part, "label", str)
-        for part in _field(board, "components", list)
-    }
+    components = _field(board, "components", list)
+    names = {_field(part, "id", str): _field(part, "label", str) for part in components}
     index = f"{_field(board, 'source', str)} {_field(board, 'version', str)}"
     results = {label: [] for label in (*names.values(), index)}
-    if set(results) != set(table.comparisons):
+    if (
+        set(results) != set(table.comparisons)
+        or len(components) != len(names)
+        or len(names) + 1 != len(results)
+    ):
         raise CollectionError("Unexpected benchmarks on the captured board")
+    captured = _field(board, "rows", list)
+    if (
+        _count(board, "count") != len(captured)
+        or _field(board, "basis", str) != "measured"
+    ):
+        raise CollectionError("Unexpected coverage or basis of the captured board")
     rows = {}
-    for position, row in enumerate(_field(board, "rows", list)):
+    for position, row in enumerate(captured):
         setup = f"{_field(row, 'harness', str)} · {_field(row, 'model_name', str)}"
         if setup in rows:
             raise CollectionError(f"Two rows for {setup} on the captured board")
@@ -249,19 +264,35 @@ def _captured_board(table):
         if setup not in rows:
             raise CollectionError(f"No row for {setup} on the captured board")
         where, row = rows[setup]
+        parts = _field(row, "components", list)
+        if (
+            len(parts) != len(names)
+            or not _field(row, "complete", bool)
+            or _count(row, "eval_count") != len(names)
+            or _count(row, "index_component_count") != len(names)
+        ):
+            raise CollectionError(f"Unexpected components of {setup}")
+        weights = {_score(part, "weight") for part in parts}
+        if len(weights) != 1 or None in weights:
+            raise CollectionError(f"Unexpected components of {setup}")
+        (weight,) = weights
         inputs = [
             {
                 "benchmark": names.get(_field(part, "id", str)),
                 "score": _score(part, "score"),
                 "pointer": f"{where}/components/{item}/score",
             }
-            for item, part in enumerate(_field(row, "components", list))
+            for item, part in enumerate(parts)
         ]
         score = _score(row, "score")
         if (
             score is None
+            or not Fraction(weight)
+            or abs(Fraction(weight) - Fraction(1, len(names))) > _half_unit(weight)
             or {part["benchmark"] for part in inputs} != set(names.values())
             or not _consistent(score, [part["score"] for part in inputs])
+            or Fraction(score) > 1
+            or any(Fraction(part["score"]) > 1 for part in inputs)
         ):
             raise CollectionError(f"Unexpected components of {setup}")
         for part in inputs:

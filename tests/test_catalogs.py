@@ -3,6 +3,7 @@
 import json
 import unittest
 from copy import deepcopy
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -57,7 +58,7 @@ def run(feeds, at=DAY, **options):
     with patch("urllib.request.OpenerDirector.open", side_effect=AssertionError):
         return coverage.collect(
             sources=tuple(feeds),
-            replay=[replay(name, doc, at) for name, doc in feeds.items()],
+            replay=[replay(name, doc, at) for name, doc in feeds.items()] * 2,
             **options,
         )
 
@@ -125,6 +126,141 @@ def router():
 
 
 class CatalogTests(unittest.TestCase):
+    def test_every_change_needs_two_readings_but_a_confirmation_needs_one(self):
+        source = "openrouter_global"
+        first = endpoints(endpoint())
+        cheaper = endpoints(discount(endpoint()))
+        larger = endpoints(
+            endpoint(), endpoint("amazon-bedrock/global", "Amazon Bedrock")
+        )
+
+        def check(previous, *readings, at=NEXT):
+            return coverage.collect(
+                previous,
+                sources=source,
+                replay=[replay(source, r, at) for r in readings],
+            )
+
+        before = check(None, first, first, at=DAY)["snapshot"]
+        for previous, changed in ((None, first), (before, cheaper), (before, larger)):
+            for other in ([], [None], [larger if changed == first else first]):
+                with self.subTest(changed=changed, other=other):
+                    result = check(previous, changed, *other)
+                    self.assertTrue(result["report"]["alerts"])
+                    self.assertEqual(
+                        result["snapshot"]["data"], before["data"] if previous else {}
+                    )
+                    entry = refresh.inventory(result["snapshot"])[0]
+                    self.assertEqual(entry["confirmed_at"], DAY if previous else None)
+        unchanged = check(before, first)
+        self.assertFalse(unchanged["report"]["alerts"])
+        self.assertEqual(len(unchanged["report"]["sources"][source]["captures"]), 1)
+
+    def test_change_report_keeps_both_prices_and_distinguishes_additions_and_losses(
+        self,
+    ):
+        source = "openrouter_global"
+        bedrock = endpoint("amazon-bedrock/global", "Amazon Bedrock")
+        first = run({source: endpoints(endpoint(), bedrock)})
+        flex = discount(endpoint("openai/flex", tier="flex"))
+        changed = endpoints(discount(endpoint()), flex)
+        again = endpoints(flex, discount(endpoint()), flex)
+        previous = first["snapshot"]
+        with patch("time.sleep", side_effect=AssertionError):
+            result = coverage.collect(
+                previous,
+                sources=source,
+                recheck_after=60,
+                replay=[replay(source, page, NEXT) for page in (changed, again)],
+            )
+        report = result["report"]
+        self.assertEqual(report["previous_revision"], previous["revision"])
+        self.assertTrue(report["changed"])
+        outcome = report["sources"][source]
+        self.assertEqual(outcome["status"], "updated")
+        self.assertEqual(len(outcome["captures"]), 2)
+        self.assertEqual(
+            [len(outcome[k]) for k in ("added", "corrected", "removed")], [2, 2, 2]
+        )
+        for change in outcome["corrected"]:
+            self.assertEqual(change["previous"]["target"], change["current"]["target"])
+            self.assertNotEqual(change["previous"]["rates"], change["current"]["rates"])
+        self.assertEqual(outcome["previous"]["retrieved_at"], DAY)
+        self.assertEqual(outcome["current"]["retrieved_at"], NEXT)
+        self.assertEqual(
+            outcome["current"]["revision"], outcome["captures"][-1]["sha256"]
+        )
+        self.assertNotEqual(
+            outcome["current"]["revision"], outcome["previous"]["revision"]
+        )
+        with TemporaryDirectory() as path:
+            refresh.save(result, path)
+            self.assertEqual(
+                coverage.collect(
+                    previous, sources=source, replay=refresh.captured(path)
+                ),
+                result,
+            )
+
+    def test_live_confirmation_waits_once_for_the_changed_feeds(self):
+        feeds = router()
+        bodies = {
+            coverage.sources()[name]["url"]: json.dumps(page)
+            for name, page in feeds.items()
+        }
+        calls = []
+
+        def fetch(url, *_):
+            calls.append(url)
+            return bodies[url], None
+
+        with (
+            patch("who_serves_what._sources._fetch", side_effect=fetch),
+            patch("time.sleep", side_effect=calls.append),
+        ):
+            for wait in (-1, True, "60", float("nan"), 86401):
+                with self.assertRaises((TypeError, ValueError)):
+                    coverage.collect(sources=feeds, recheck_after=wait)
+            result = coverage.collect(sources=feeds, recheck_after=60)
+            self.assertFalse(result["report"]["alerts"])
+            self.assertEqual(calls, [*bodies, 60, *bodies])
+            calls.clear()
+            again = coverage.collect(
+                result["snapshot"], sources=feeds, recheck_after=60
+            )
+            self.assertEqual(calls, list(bodies))
+            self.assertFalse(again["report"]["changed"])
+
+    def test_catalog_date_survives_a_reread_and_a_bad_date_only_fails_its_feed(self):
+        def catalog(stamp):
+            return {
+                "meta": {"rows": 1, "generatedAt": stamp},
+                "models": [{"slug": "other", "offers": [{}]}],
+            }
+
+        page = catalog("2026-12-19T21:30:00-04:00")
+        first = run({"sovyron": page})
+        earlier = first["snapshot"]
+        entry = refresh.inventory(earlier)[0]
+        self.assertEqual(entry["source_date"], "2026-12-20")
+        self.assertTrue(entry["stale"])
+        for stamp in ("2026-12-19T10:00:00Z", "2030-01-01T00:00:00Z", "bad", None):
+            feeds = {
+                "sovyron": catalog(stamp),
+                "openrouter_global": endpoints(endpoint()),
+            }
+            later = run(feeds, NEXT, previous=earlier)
+            sources = later["report"]["sources"]
+            self.assertEqual(sources["sovyron"]["status"], "failed")
+            self.assertEqual(sources["openrouter_global"]["status"], "updated")
+            self.assertEqual(
+                report(later)["aggregators"]["Sovyron"]["models"]["gpt-6-luna"],
+                "failed",
+            )
+        newer = run({"sovyron": catalog(NEXT)}, NEXT, previous=earlier)
+        self.assertEqual(newer["snapshot"]["data"], earlier["data"])
+        self.assertFalse(newer["report"]["alerts"])
+
     def test_separate_feeds_units_tiers_bands_and_locations(self):
         feeds = router()
         result = run(feeds)
@@ -178,9 +314,12 @@ class CatalogTests(unittest.TestCase):
             endpoints(endpoint(tier="flex")),
             endpoints(endpoint(provider="Amazon Bedrock")),
             endpoints(endpoint(), {}),
+            endpoints(endpoint(), discount(endpoint())),
             endpoints(),
             {"data": {"id": MODEL}},
             dict(endpoints(endpoint()), has_more=True),
+            dict(endpoints(endpoint()), pagination={"page": 1, "total_pages": 2}),
+            dict(endpoints(endpoint()), partial=True),
             endpoints(dict(endpoint(), pricing={"prompt": 0.1})),
             endpoints(dict(endpoint(), pricing={"overrides": [{"min_unit_index": 1}]})),
         ]
@@ -196,6 +335,61 @@ class CatalogTests(unittest.TestCase):
                 self.assertFalse(
                     coverage.changes(report(before), report(after))["lost"]
                 )
+
+    def test_a_feed_can_supersede_a_dated_manual_observation(self):
+        previous = coverage.refresh(coverage.LUNA)["snapshot"]
+        feed = "openrouter_global"
+        later = run({feed: endpoints(endpoint())}, previous=previous)
+        outcome = later["report"]["sources"][feed]
+        self.assertEqual(outcome["status"], "updated")
+        self.assertEqual(outcome["previous"]["observed_on"], "2026-12-25")
+        self.assertIsNone(outcome["current"]["observed_on"])
+        self.assertEqual(outcome["current"]["collector"], feed)
+        self.assertEqual(previous["revision"], later["report"]["previous_revision"])
+
+    def test_conflicting_manual_prices_do_not_block_other_feeds_or_force_a_pairing(
+        self,
+    ):
+        check = coverage.LUNA[0]
+        row = replace(
+            check.listings[0], location="data.endpoints / tag=openai / pricing"
+        )
+        other = replace(row, rates=pricing.Rates(1, 2))
+        previous = coverage.refresh([replace(check, listings=(row, other))])["snapshot"]
+        source = "openrouter_global"
+        result = run({**router(), source: None}, previous=previous)
+        outcomes = result["report"]["sources"]
+        self.assertEqual(outcomes["openrouter_us"]["status"], "updated")
+        self.assertEqual(outcomes[source]["status"], "failed")
+        self.assertEqual(outcomes[source]["previous"], outcomes[source]["current"])
+        self.assertFalse(outcomes[source]["removed"])
+
+        later = run({source: endpoints(endpoint())}, NEXT, previous=result["snapshot"])
+        outcome = later["report"]["sources"][source]
+        self.assertEqual(len(outcome["removed"]), 2)
+        self.assertEqual(len(outcome["added"]), 2)
+        self.assertFalse(outcome["corrected"])
+
+    def test_a_confirmation_cannot_come_from_an_earlier_capture(self):
+        source = "openrouter_global"
+        body = endpoints(endpoint())
+        result = coverage.collect(
+            sources=source,
+            replay=[replay(source, body, at) for at in (NEXT, DAY)],
+        )
+        self.assertTrue(result["report"]["alerts"])
+        self.assertFalse(result["snapshot"]["data"])
+
+    def test_a_missing_generation_date_cannot_make_an_old_catalog_fresh(self):
+        page = {
+            "meta": {"rows": 1, "generatedAt": DAY},
+            "models": [{"slug": "other", "offers": [{}]}],
+        }
+        first = run({"sovyron": page})["snapshot"]
+        del page["meta"]["generatedAt"]
+        after = run({"sovyron": page}, NEXT, previous=first)
+        self.assertEqual(after["snapshot"]["data"], first["data"])
+        self.assertEqual(after["report"]["sources"]["sovyron"]["status"], "failed")
 
     def test_preserve_exact_changes_and_missing_cache_rates(self):
         feed = endpoint()
@@ -304,7 +498,9 @@ class CatalogTests(unittest.TestCase):
         )
         prior = run({source: first})["snapshot"]
         partial = endpoints(endpoint())
-        incomplete = run({source: partial}, NEXT, previous=prior)
+        incomplete = coverage.collect(
+            prior, sources=source, replay=[replay(source, partial, NEXT)]
+        )
         self.assertEqual(incomplete["snapshot"]["data"], prior["data"])
         self.assertTrue(incomplete["report"]["alerts"])
         for again in (None, first, partial):
@@ -539,7 +735,7 @@ class ScheduledTests(unittest.TestCase):
 
             def update(body, at=DAY, **options):
                 return coverage.update(
-                    folder, sources=feed, replay=[replay(feed, body, at)], **options
+                    folder, sources=feed, replay=[replay(feed, body, at)] * 2, **options
                 )
 
             with self.assertRaises(ValueError):
@@ -571,6 +767,8 @@ class ScheduledTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/Dev'", job)
         self.assertIn('test "$GITHUB_REF" = refs/heads/Dev', job)
         self.assertIn("coverage.update(", job)
+        self.assertIn("recheck_after=60", job)
+        self.assertIn('("added", "corrected", "removed")', job)
         self.assertIn('state / "catalogs"', job)
         for text in ("secrets.", "upload-artifact", "git push"):
             self.assertNotIn(text, job)

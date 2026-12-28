@@ -352,9 +352,12 @@ jobs:
               state / "catalogs",
               dry_run=os.environ["DRY_RUN"] == "true",
               first_publication=os.environ["FIRST_PUBLICATION"] == "true",
+              recheck_after=60,
           )
           for name, outcome in report["sources"].items():
               print("-", name, outcome["status"])
+              for change in ("added", "corrected", "removed"):
+                  print("  -", change, len(outcome[change]))
           if report["alerts"]:
               raise SystemExit("Check the local catalog report on the runner.")
           PY

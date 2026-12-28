@@ -16,7 +16,7 @@ from ._listings import (
     Listing,
     Target,
 )
-from ._sources import CollectionError
+from ._sources import CollectionError, _instant
 from .plans import _text
 from .pricing import Rates
 
@@ -60,7 +60,16 @@ def _whole(page):
     _require(isinstance(page, dict))
     _require(
         not any(
-            page.get(k) for k in ("error", "errors", "has_more", "next", "next_cursor")
+            page.get(k)
+            for k in (
+                "error",
+                "errors",
+                "has_more",
+                "next",
+                "next_cursor",
+                "pagination",
+                "partial",
+            )
         ),
         "Expected a complete catalog response",
     )
@@ -86,11 +95,16 @@ def _invalid_number(_):
 
 
 def listings(feed, text):
-    """Read decimals as written and validate the entire response before accepting it."""
+    """Read the complete response and its publication day, when available."""
     page = json.loads(
         text, parse_float=str, parse_constant=_invalid_number, object_pairs_hook=_object
     )
-    return tuple(feed.parse(feed, _whole(page)))
+    rows = tuple(feed.parse(feed, _whole(page)))
+    # Model creation and release dates do not date the catalog's prices.
+    day = None
+    if feed.parse is _sovyron and "generatedAt" in page["meta"]:
+        day = _instant(page["meta"]["generatedAt"]).date().isoformat()
+    return rows, day
 
 
 def _rates(row, keys=_TOKEN):
@@ -186,7 +200,7 @@ def _openrouter(feed, page):
 
 
 def _heaven(feed, page):
-    model = page["model"]
+    model = _whole(page["model"])
     _require(model["family_key"] == feed.model_version)
     found = False
     for row in _rows(model["offers"]):
@@ -275,7 +289,7 @@ def _vercel(feed, page):
 def _sovyron(feed, page):
     models = _rows(page["models"])
     _require(all(isinstance(m["offers"], list) for m in models))
-    count = page["meta"]["rows"]
+    count = _whole(page["meta"])["rows"]
     _require(
         type(count) is int and count == sum(len(m["offers"]) for m in models),
         "Sovyron offer count does not match its catalog",

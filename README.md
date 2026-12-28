@@ -517,11 +517,13 @@ from who_serves_what import coverage, pricing, refresh
 
 folder = Path.home() / ".local/state/who-serves-what/catalogs"
 previous = refresh.load(folder)
-run = coverage.collect(previous)
+run = coverage.collect(previous, recheck_after=60)
 refresh.save(run, folder)
 
 for name, outcome in run["report"]["sources"].items():
     print(name, outcome["status"], outcome["error"] or "")
+    for change in ("added", "corrected", "removed"):
+        print(change, len(outcome[change]))
 
 def luna(snapshot):
     return coverage.compare(snapshot, [pricing.Request(10_000, 1_000)],
@@ -535,13 +537,18 @@ if previous is not None:
 ```
 
 Pass `sources=("openrouter_global", "openrouter_us", "openrouter_batch")`
-to check only those Luna feeds. A failed feed retains its last confirmation.
+to check only those Luna feeds. A new or changed feed requires two matching
+reads, including the first confirmation that a model is absent. The example
+waits 60 seconds between passes. Unchanged feeds need one read.
+
+The report shows additions, corrections, and removals, with the previous
+and current evidence for each feed. A failed feed retains its last confirmation.
 Inspect `run["report"]["alerts"]` for failures and stale readings, including
 older checks outside the selection. Replay the saved run with the same
 selection and starting snapshot by passing `replay=refresh.captured(folder)`.
 The snapshot, responses, and report stay local.
 
-For recurring checks, `coverage.update(folder)` loads, collects, saves,
+For recurring checks, `coverage.update(folder, recheck_after=60)` loads, collects, saves,
 verifies the stored copy, and returns the report. Preview with
 `dry_run=True`. If starting from an empty directory, set
 `first_publication=True` once. See the [feed mappings and optional daily
@@ -1186,9 +1193,11 @@ for record in result["snapshot"]["data"]["fireworks"]["records"]:
   an offering, the rows come from the page that lists the bases for its
   deployment type. Each entry gives the page’s address, the retrieval time,
   the SHA-256 of the page, the line, and the quoted row. `verified_fields`
-  names the values that the row states. New and corrected Fireworks
-  serverless records also cite the matrix header, row, and column for
-  each target. The refresh checks the mark against both labels.
+  names the values that the row states. For new and corrected offers,
+  the base row’s `rule` cites CoreWeave’s upload requirements or the line
+  that sets Fireworks’ rank limits. Fireworks serverless records also cite
+  the matrix header, row, and column for each target. The refresh checks
+  the mark against both labels.
 - `basis` is `documented` or `inferred` for an offering. Fireworks’ dedicated
   bases are inferred, so [confirm them](#fireworks) before you rely on them.
 - `observed_at` is the time of the run that first accepted the current
@@ -1219,6 +1228,9 @@ Some changes wait for a maintainer:
   base and target pair. An explicit change to a known mark, such as
   `supported` to `blocked`, follows the ordinary two-read check.
 - A benchmark edition is new or retired.
+- A published table keeps its edition but its recorded method changes.
+  Approve a wording correction only if the scores remain comparable.
+  Give a different grading rule or harness its own edition.
 - A row of AA’s board changes its name, identifier, provider, variant,
   harness version, or benchmark identifier, or loses a score.
 
@@ -1304,7 +1316,9 @@ boards = rankings.leaderboards(evaluations=refresh.evaluations(snapshot))
 ```
 
 The names stand for Qwen’s model card, OpenAI’s launch page, a dated copy of
-AA’s agent board, and the human labels in XSTest’s repository.
+AA’s agent board, and the human labels in XSTest’s repository. The dated
+capture can be replayed offline without a paid API key. It stays out of
+the public snapshot.
 
 - A score’s evidence gives the row, the column, and the text of its cell. In the
   copy of AA’s board, a JSON file, it gives a pointer and the number, on a scale
@@ -1356,8 +1370,9 @@ three minutes. The report lists:
   be read.
 
 No list holds a score. Each entry links to the record or the table instead. A
-[workflow](.github/workflows/watch.yml) runs the check every Monday and shows
-the lists in the summary of its run.
+[workflow](.github/workflows/watch.yml) runs the check daily and on demand.
+The summary shows the lists. Seven days without new or changed records
+trigger a stale-data alert. Discovery never changes a ranking by itself.
 [DESIGN.md](DESIGN.md#newer-benchmark-versions-and-models) says how names are
 compared and what the check cannot see.
 
@@ -1387,9 +1402,10 @@ for source in refresh.inventory(refresh.published()):
   how many of those changed it, and the longest time without a confirmation. It
   is `None` for a source without a recorded run.
 - `confirmed_at` is the last time a run read the source and accepted what it
-  found, changed or not. `source_date` is the date that a published table has
-  from its publisher. For a manual policy source, `confirmed_at` gives
-  the latest check date in the package. `covers["access_rules"]` lists
+  found, changed or not. `source_date` is the date of the table or catalog
+  when the publisher supplies one. For a manual policy source,
+  `confirmed_at` gives the latest check date in the package.
+  `covers["access_rules"]` lists
   the rule count, model count, and supporting references for each date.
   `covers["plans"]` lists the plan count and references for each date.
   `covers["terms"]` gives the document URL, dates, and clause count
@@ -1403,7 +1419,9 @@ sources](DESIGN.md#how-sources-are-tracked).
 ### Replay a saved run
 
 `refresh.captured` returns what a stored run read, in order. A read that
-failed is included, so the replay fails at the same read. Pass the result
+failed is included, so the replay fails at the same read. Each capture
+is used once. A change that needed a second read also needs that second
+capture on replay. Pass the result
 as `replay` to repeat that run offline from the snapshot it started with.
 If you gave the run `sources`, `approved`, or `stale_after`, pass the same
 again.

@@ -1,10 +1,11 @@
-"""Run the weekly check offline, on a small store with synthetic records."""
+"""Run the discovery check offline on a small store with synthetic records."""
 
 import hashlib
 import json
 import unittest
 from copy import deepcopy
 from fractions import Fraction
+from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import quote
 
@@ -322,6 +323,50 @@ class WatchTests(unittest.TestCase):
             self.assertEqual((more["records"], more["names"]), (5, []))
             listed = [(entry["version"], entry["model"]) for entry in more["models"]]
             self.assertEqual(listed, models)
+
+    def test_daily_discovery_allows_quiet_days_and_alerts_after_a_week(self):
+        workflow = Path(__file__).parents[1] / ".github" / "workflows" / "watch.yml"
+        text = workflow.read_text(encoding="utf-8")
+        self.assertRegex(text, r'- cron: "\d+ \d+ \* \* \*"')
+        self.assertIn("workflow_dispatch:", text)
+        self.assertNotIn(".records == 0", text)
+        self.store.add("Upload", {"board/1.json": record("one")})
+        active = self.run_check()
+        tomorrow = "2026-12-29T01:13:00+00:00"
+        quiet = self.run_check(active["state"], now=tomorrow, since=2)
+        self.assertEqual(quiet["report"]["records"], 0)
+        self.assertFalse(quiet["report"]["stale"])
+        self.assertFalse(quiet["report"]["alert"])
+        old = self.run_check(quiet["state"], now=NEXT, since=2)
+        self.assertTrue(old["report"]["stale"])
+        self.assertTrue(old["report"]["alert"])
+        self.assertIn("seven days", watch.summary(old["report"]))
+        self.store.add("Upload", {"board/2.json": record("two")}, day=30)
+        recovered = self.run_check(old["state"], now=NEXT, since=2)
+        self.assertFalse(recovered["report"]["stale"])
+        self.assertFalse(recovered["report"]["alert"])
+        self.assertEqual(recovered["report"]["records"], 1)
+
+    def test_a_saved_cursor_from_before_daily_checks_still_skips_seen_records(self):
+        self.store.add("Upload", {"board/1.json": record("one")})
+        state = self.run_check()["state"]
+        del state["active_at"]
+        again = self.run_check(state, since=2)
+        self.assertEqual(again["report"]["records"], 0)
+        self.assertFalse(again["report"]["alert"])
+        self.assertTrue(
+            self.run_check(again["state"], now=NEXT, since=2)["report"]["stale"]
+        )
+
+    def test_a_held_table_is_visible_even_when_every_score_is_unchanged(self):
+        self.store.add("Upload", {"board/1.json": record("one")})
+        (comparison,) = TABLES["qwen_card"].comparisons.values()
+        with patch.dict(comparison, settings="Another harness."):
+            report = self.run_check()["report"]
+        self.assertTrue(report["alert"])
+        self.assertEqual(report["changes"], [])
+        (held,) = report["unread"]["tables"]
+        self.assertEqual(held["error"], "method_changed")
 
     def test_every_run_adds_to_what_the_next_one_knows(self):
         state, times = None, [NOW, NEXT, "2027-01-11T01:13:00+00:00"]
@@ -886,21 +931,20 @@ class WatchTests(unittest.TestCase):
         # A long name that resembles none of the benchmarks costs little time.
         report = self.listed(result("Another benchmark", 301 * "x"))
         self.assertFalse(report["alert"])
-        # A server that refuses this reader is no reason to call a maintainer. A
-        # page that has other rows now is one.
+        # Either an unavailable source or an unreadable layout needs attention.
         self.store = Store()
         self.store.add("Upload", {"a/m/3.json": record("one")})
         moved = card(text="The table has moved.")
-        for name, page, alert in (
-            *((name, {}, False) for name in TABLES),
-            ("qwen_card", moved, True),
+        for name, page in (
+            *((name, {}) for name in TABLES),
+            ("qwen_card", moved),
         ):
             with self.subTest(table=name):
                 report = self.run_check(tables={name: page})["report"]
                 (table,) = report["unread"]["tables"]
                 self.assertEqual(table["source"], TABLES[name].title)
                 self.assertIn(refresh._code(table["error"]), watch.summary(report))
-                self.assertEqual(report["alert"], alert)
+                self.assertTrue(report["alert"])
 
     def test_a_run_starts_after_the_last_commit_or_some_days_back(self):
         for day in (16, 19, 20, 21):

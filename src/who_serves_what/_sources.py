@@ -7,7 +7,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from http.client import HTTPException
-from itertools import cycle
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
@@ -85,8 +84,8 @@ def _replayable(capture):
     return isinstance(capture.get("url"), str) and isinstance(body, str)
 
 
-def saved_responses(captures, *, repeat=True):
-    """Replay captures by address in order, optionally cycling through them."""
+def saved_responses(captures):
+    """Consume each capture once. A reading cannot serve as its own confirmation."""
     saved = defaultdict(list)
     for capture in captures:
         if not _replayable(capture):
@@ -94,8 +93,7 @@ def saved_responses(captures, *, repeat=True):
                 "Each saved response needs a url and either text or an error"
             )
         saved[capture["url"]].append(capture)
-    sequence = cycle if repeat else iter
-    return {address: sequence(responses) for address, responses in saved.items()}
+    return {address: iter(responses) for address, responses in saved.items()}
 
 
 class _Captures(list):
@@ -113,8 +111,8 @@ def capturing(saved=None):
 
     # Parameters
     - `saved`: the result of `saved_responses`. It replaces the network. Each
-      address serves its saved responses in order and by default starts over
-      after the last one. A saved capture with an `error` fails that read again.
+      address serves its saved responses in order. A missing response or a
+      capture with an `error` fails that read.
 
     # Returns
     - The list that receives one capture per read, with the address, the

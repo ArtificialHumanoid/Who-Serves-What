@@ -1319,12 +1319,15 @@ the previous publication covered only the two hosts. Subsequent checks
 start with the last publication. The report compares its revision with
 that publication’s revision. The package keeps its dated readings.
 
-The [weekly check](#newer-benchmark-versions-and-models) compares all four
+The [daily discovery check](#newer-benchmark-versions-and-models) compares all four
 tables with the package and looks for newer editions. The separate
 [private job](#artificial-analysis-scores) follows AA’s live coding agent
 board. A second private job [checks price catalogs](#collecting-price-catalogs).
 [Issue #5](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/5)
-tracks the rollout.
+covers sources available without payment, including those with local
+histories. [Issue #23](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/23)
+covers sources that require paid data access. The cost of inference and
+permission to redistribute data are separate questions.
 
 ### Records and evidence
 
@@ -1354,11 +1357,12 @@ imported adapter on dedicated GPUs, so the collector
 An offering quotes each table row with a cell that holds only its base ID, on
 the page that lists the bases for its deployment type. That page is
 CoreWeave’s guide, Fireworks’ serverless guide, or Fireworks’ training page.
-`verified_fields` lists the values that the row states. What another passage
-states has no quote, and [Accepting a change](#accepting-a-change) lists it by
-source. The pages are named under `sources`, and `health` holds the address
-and the hash of each page that the latest confirming run read. This entry
-comes from the run of December 23, 2026.
+`verified_fields` lists the values that the row states. On new and corrected
+offers the entry for the base row also carries a `rule` with the URL, time,
+hash, and location of the separate import rule. This identifies the rule
+without copying the prose. The pages are named under `sources`, and
+`health` holds the address and the hash of each page that the latest
+confirming run read. This entry comes from the run of December 23, 2026.
 
 ```json
 {
@@ -1422,14 +1426,19 @@ Both hashes detect damage and stale copies. Neither is a signature.
 6. Accept the changes from the first read. An unrelated row that appears
    only on the second read waits for the next run.
 
-If this package now describes a comparison differently, or gives a record
-another basis or formula, the run stores the new words after a second read. It
-ends as `updated` and lists no row. The new address of a source counts only for
-a [published table](#published-tables).
+If a published table keeps its edition but the recorded grading rule,
+settings, population, scale, units, direction, basis, or formula change,
+the report shows both descriptions. Approve the change only for a wording
+correction. Describe a different method as a separate edition to keep its
+rankings distinct. Both reads must agree on the method. After approval a
+wording change alone ends as `updated` with no changed row.
 
 For an offer, step 2 looks for the base ID and every field listed in
-`verified_fields` together in a quoted row. This check alone cannot tell
-which column or table a value came from. The [SMI check](#reading-the-fireworks-matrix)
+`verified_fields` together in a quoted row. The refresh finds the ID in
+the base table’s model ID column and checks the limits against that row
+and the captured import rules. For Fireworks serverless, the lower of
+the two ceilings applies. For dedicated deployments, the base must list
+LoRA under dedicated training. The [SMI check](#reading-the-fireworks-matrix)
 also verifies the guide binding and every target’s position and status.
 
 A host’s `review` record describes an unsettled offer. It cites rows that
@@ -1465,13 +1474,13 @@ Only the [SMI matrix](#reading-the-fireworks-matrix) can combine multiple
 tables. A new split elsewhere in a section fails the source. A base listed
 only in another section or on another page is outside the reading.
 
-| Source | Checked against the quoted row or number | Left to the collector’s tests |
+| Source | Checked against the capture | Left to the collector’s tests |
 | --- | --- | --- |
-| CoreWeave serverless | Base ID, maximum rank | Upload requirements, which the guide states in prose |
-| Fireworks serverless | Base ID, display name, adapters loaded at once, and each SMI target’s status | Rank limits, which combine the table with the import rule |
-| Fireworks dedicated | Base ID, display name | Rank limits, which the import rules state in prose |
+| CoreWeave serverless | Base ID, maximum rank, and upload requirements | Interpretation of the upload instructions |
+| Fireworks serverless | Base ID, display name, rank limits, adapters loaded at once, and each SMI target’s status | Interpretation of the import rule |
+| Fireworks dedicated | Base ID, display name, LoRA training support, and import rank limits | Inference from training to serving support |
 | AA scores | Page, row ID, model and agent, component name, edition, identifier, harness version, score, and index inputs on that row | How model and agent names are parsed and which task each component measures |
-| Published tables | Each score with its row and column, each count with its file, label, total, and category, and each input of the captured index | The task and version assigned to a row, the agent setup in the dated capture, and the date |
+| Published tables | Each score with its row and column, each count with its file, label, total, and category, and each captured agent’s harness, model, component labels, and index inputs | The task and version assigned to a row and the date |
 
 That a host accepts adapters trained elsewhere comes from sentences in its
 guides. The collector requires those sentences, and the record does not quote
@@ -1482,6 +1491,7 @@ them.
 | Reason | Raised when |
 | --- | --- |
 | `new_edition`, `retired_edition` | A benchmark or index version appears or disappears |
+| `method_changed` | A published table retains its edition while its recorded method changes |
 | `relabelled` | A score keeps its row ID and changes its model release or agent setup, also when it returns after an absence |
 | `identity_changed` | A score with the names of a row that left, in this run or an earlier one, appears under another ID |
 | `configuration_changed` | A result keeps its ID but changes its harness version, benchmark identifier, provider, or the configuration whose scores it shares |
@@ -1581,7 +1591,7 @@ run on December 25, 2026, and the shipped copy of the dated agent board.
 | [AA’s coding agent board][aa-api] | On demand with a key, or daily in a configured private deployment | Nothing until a run with a key | AA’s other boards and changes of method that leave the recorded fields intact |
 | [Qwen3.8-27B model card][qwen] | Daily | 1 comparison with 5 results | The card’s other benchmarks |
 | [OpenAI’s launch table for GPT-6.3 Astra][openai] | Daily | 4 comparisons with 16 results | The table’s five other benchmarks and its costs |
-| [Benchmark Heaven’s capture of AA’s coding agent board][capture] | On demand | 4 comparisons with 16 results | 74 of the 78 agent setups in the capture |
+| [Benchmark Heaven’s capture of AA’s coding agent board][capture] | Checked daily by discovery, available for offline replay | 4 comparisons with 16 results | 74 of the 78 agent setups in the capture |
 | [Human labels of XSTest answers][labels] | Daily | 2 comparisons with 8 results | The file with GPT-4’s answers, and in the other four files refusals of harmless prompts, answers to harmful ones, and partial refusals |
 
 The inventory also lists seven sources checked `by_hand`. The [Codex
@@ -1602,8 +1612,10 @@ For the two [plan sources](#free-and-paid-plans), `covers["plans"]`
 counts plans per check date and links to supporting references. Reading
 AA’s plan documentation requires no access to its live coding agent scores.
 
-**Frequency.** `refreshed` gives the public schedule. `refresh.daily` collects
-the sources marked `daily`. `refresh.run` defaults to the two hosts.
+**Frequency.** `refreshed` gives the public publication schedule.
+`refresh.daily` collects the sources marked `daily`. `refresh.run` defaults
+to the two hosts. Discovery can check a dated capture without publishing
+it. A private deployment can also check the price feeds daily.
 Recorded runs show how often a check confirmed the source. `health` keeps the time and the
 outcome of the latest 30, and for each run since when the source had been
 unconfirmed. `runs` gives how many were recorded, how many confirmed the source,
@@ -1623,7 +1635,7 @@ that this version does not know is listed by its name, without counts.
 
 **Manual steps.** A maintainer decides on held changes and adapts collectors
 to new formats. The maintainer also reviews the
-[weekly check](#newer-benchmark-versions-and-models), describes new tables,
+[daily discovery report](#newer-benchmark-versions-and-models), describes new tables,
 and chooses which readings to ship with the package. Daily corrections
 reach snapshot readers without a package release or manual transcription.
 
@@ -1664,9 +1676,12 @@ Publishing runs take turns, because each has to start from the snapshot
 that the previous one published. When several wait, GitHub keeps the
 latest and cancels the others.
 
-`refresh.save` stores the pages a run read under their hashes. It checks
-the bytes of each staged file before replacing its predecessor and writes
-the snapshot last. A failed write leaves the earlier snapshot in place.
+`refresh.save` checks that the snapshot has the revision in the collection
+report and that the captured pages match the report’s hashes. It rejects
+missing, extra, or altered pages before writing anything. It stores each
+page under its hash, checks the bytes of each staged file before replacing
+its predecessor, and writes the snapshot last. A failed write leaves the
+earlier snapshot in place.
 The public workflow does not keep the
 pages, because both hosts’ terms restrict copying their content
 ([Fireworks][fw-terms], [CoreWeave][cw-aup]). A run reads the Markdown
@@ -1771,7 +1786,11 @@ Anything else, such as a footnote mark, fails the source, because it can change
 what the number means. So does a score that is struck out by a tag in its cell,
 or by a style or class of its cell or row. A strike through the whole table goes
 unnoticed.
-The captured index has to equal the mean of its components within rounding.
+The dated agent capture must contain its stated number of rows. Each selected
+setup needs a complete set of distinct, equally weighted components on the
+0–1 scale. The index must equal their mean within rounding. The verifier
+looks up the model and harness at each score’s pointer and checks each
+component against its label. Component order does not affect the revision.
 Every answer in XSTest’s files has to have a known type of prompt and one of the
 three labels that the paper defines, and the four files have to answer the same
 number of prompts.
@@ -1810,7 +1829,7 @@ the copy that the run read, and a later copy has another one.
 ### Newer benchmark versions and models
 
 A [workflow](.github/workflows/watch.yml) looks for what the bundled comparisons
-lack, every Monday at 01:13 UTC and on demand.
+lack, every day at 01:13 UTC and on demand.
 [`watch.run`](src/who_serves_what/watch.py) reads the records that Every Eval
 Ever added or changed in its public [datastore][eee-data] since the last run.
 Then it reads the four [published tables](#published-tables) again. The summary
@@ -1822,11 +1841,13 @@ of the run shows five lists.
 | Scores that a source no longer states | Each bundled score that its table no longer states, and each score for Code Migration that differs from Vals’s latest one among the new records. Vals runs that benchmark, and OpenAI’s page quotes it | Yes |
 | New models | Each model that has a result for a bundled version but is not in the package, once | No |
 | Similar names | Each name that resembles a bundled benchmark but is not one of its known names with a version, once | No |
-| Not read | How many records could not be read whole, by source and reason, and how many went beyond the 500 that a run reads one by one. Each table that could not be read | Yes, except for a table whose page or date could not be fetched |
+| Not read | How many records could not be read whole, by source and reason, and how many went beyond the 500 that a run reads one by one. Each unavailable, unreadable, or held table | Yes |
 
 A run also fails if the last commit that was read is gone from the store’s
-history, because records can then be missing. A scheduled run fails if no record
-was added or changed since the last run. The lists change nothing. A maintainer
+history, because records can then be missing. A run with no new or changed
+records keeps the previous `active_at`. After seven days without activity
+it flags the store as stale. For a new history or one without that timestamp,
+the clock starts at the first check. The lists change nothing. A maintainer
 decides whether to describe a newer table, and [ships its
 reading](#published-tables).
 
@@ -1850,7 +1871,7 @@ the error names it or its upload. The store also rebuilds copies of its records
 after each upload, and the run leaves those out. Now and then an edit of the
 store changes thousands of its records at once. The run then reads 500 of them
 and counts the others, so that the next run can go on after the edit. What the
-uploads of that week showed before the edit still counts.
+uploads in that window showed before the edit still counts.
 
 **Comparing names.** A result counts if its name is that of a bundled benchmark
 followed by a version, whatever the case and the punctuation. The word “Overall”
@@ -1974,15 +1995,15 @@ Ever calls it an adapter, which has nothing to do with a LoRA adapter.
 
 | | Benchmark Heaven | Every Eval Ever | Who-Serves-What |
 | --- | --- | --- | --- |
-| Schedule | Daily at 05:17 UTC, with a dry-run option. A price watch can start another run that reads prices only | Daily at 03:17 UTC, and on demand for one source or all, with a dry-run option. Each source is due daily or weekly | Daily at 06:23 UTC and on demand. Pull requests run the public checks without publishing. A [weekly check](#newer-benchmark-versions-and-models) publishes nothing |
-| Sources | The benchmark boards and vendor reports in its registry, DesignArena’s boards, Epoch’s capability scores, usage statistics from OpenRouter and Chutes, OpenRouter’s table of its providers’ data policies, and prices from OpenRouter and 16 provider catalogs | 28 scheduled collectors for leaderboards and other published results. It lists no provider’s offers | Two host catalogs and three tables in the public job. AA’s live board and nine price feeds in optional private jobs. The weekly check reads all four tables and Every Eval Ever’s records. A maintainer checks access policies, plans, and provider terms |
+| Schedule | Daily at 05:17 UTC, with a dry-run option. A price watch can start another run that reads prices only | Daily at 03:17 UTC, and on demand for one source or all, with a dry-run option. Each source is due daily or weekly | Daily at 06:23 UTC and on demand. Pull requests run the public checks without publishing. [Daily discovery](#newer-benchmark-versions-and-models) at 01:13 UTC lists candidates for review |
+| Sources | The benchmark boards and vendor reports in its registry, DesignArena’s boards, Epoch’s capability scores, usage statistics from OpenRouter and Chutes, OpenRouter’s table of its providers’ data policies, and prices from OpenRouter and 16 provider catalogs | 28 scheduled collectors for leaderboards and other published results. It lists no provider’s offers | Two host catalogs and three tables in the public job. AA’s live board and nine price feeds in optional private jobs. The daily discovery check reads all four tables and Every Eval Ever’s records. A maintainer checks access policies, plans, and provider terms |
 | Evidence | Captured response bodies, each with its address, time, and hash. Each observation adds its dates and its [location in the source][observations] | Captured responses, each with its address, size, and hash, in a private dataset. For a source already hosted at a fixed revision, only the address and the revision. A public record names its source, the retrieval time, and the run that added it | The address, time, hash, location, and quoted row, cell, number, or count in each record. Only a private run stores the pages |
-| Checking a value | A program compares every number from its main sources, such as OpenRouter and AA’s coding agent board, with the captured body. A producer model and a critic model from another family review the collector of each main source with one or two example rows, each changed score of the other boards in the registry, and each vendor claim. If the review gives no usable answer, the program’s check suffices for a main source. Prices from the provider catalogs and Epoch’s scores get neither check in the repository’s code | A validator checks the format, and that each score lies within the range given for its metric. A few collectors also check a score against the source’s own counts, outputs, or logs. No step for all sources compares a score with the captured response | The host and benchmark checks read each quoted location in the capture and compare two readings. The price collectors validate catalog fields and recheck withdrawals. No model takes part |
+| Checking a value | A program compares every number from its main sources, such as OpenRouter and AA’s coding agent board, with the captured body. A producer model and a critic model from another family review the collector of each main source with one or two example rows, each changed score of the other boards in the registry, and each vendor claim. If the review gives no usable answer, the program’s check suffices for a main source. Prices from the provider catalogs and Epoch’s scores get neither check in the repository’s code | A validator checks the format, and that each score lies within the range given for its metric. A few collectors also check a score against the source’s own counts, outputs, or logs. No step for all sources compares a score with the captured response | The host and benchmark checks read each quoted location in the capture and compare two readings. The price collectors check every new or changed feed twice, including withdrawals. No model takes part |
 | Reordered tables | Unique identities survive reordering. A missing identity fails unless a reviewed record withdraws it, and a duplicate fails unless its rows are unchanged | The order of a list does not matter when a record is compared with earlier ones. A record that stores its rank counts as new when the rank changes. Two records in one run that differ only in ID and retrieval time fail it | Unique identities survive reordering, and duplicates fail. A row that a host or AA’s board no longer lists counts as withdrawn after a second read. A published table that lacks a described row fails |
 | Withdrawn offers | An offer at OpenRouter is dated when still absent after a 60-second re-check. The run fails if OpenRouter loses more than 10 models or 2%, whichever is larger, or more than 5% of the endpoints. Retirements announced in advance do not count. Most collectors of a provider’s own catalog drop a missing model without a date, and keep the earlier copy if more than half of its models are missing | Does not collect offers | Host withdrawals are dated when a second read after 60 seconds agrees. The host waits for a maintainer if it loses more than 10 offers, or more than half of them, or if no row for a lost base was read and its page still names it |
 | Withdrawn scores | Require review, apart from a small fall in the number of AA’s results. The earlier value stays on record, and an estimate made from it is marked as no longer published | The record stays and is not marked | For AA’s board, dated when a second read agrees, with the same limits on losses. A published table fails, and its accepted scores stay |
 | Changed scores | The new observation replaces the earlier one, after a review unless it comes from a main source. A dated copy of every accepted state of the scores is kept | A new record beside the earlier one, which stays | The record takes the new value, and `history` keeps the earlier one with its evidence |
-| Version and method changes | Require review | No check covers all sources. AA’s index had version 5 in the run of December 18 and 5.1 in that of December 19, and both were published under the same name. A few collectors stop when a definition or a task set changes, and most of those are switched off. Of the scheduled ones, Terminal-Bench-Science’s accepts only release 0.1, and LM Harmony’s leaves out a task that it does not know and reports it | New AA editions, benchmark identifiers, and harness versions wait for review. Method changes that leave the recorded fields intact can go unnoticed. A published table with a new row label needs a description. The weekly check lists newer versions that Every Eval Ever names |
+| Version and method changes | Require review | No check covers all sources. AA’s index had version 5 in the run of December 18 and 5.1 in that of December 19, and both were published under the same name. A few collectors stop when a definition or a task set changes, and most of those are switched off. Of the scheduled ones, Terminal-Bench-Science’s accepts only release 0.1, and LM Harmony’s leaves out a task that it does not know and reports it | New AA editions, benchmark identifiers, and harness versions wait for review. Method changes that leave the recorded fields intact can go unnoticed. A published table with a new row label needs a description. A change to a table’s recorded method waits for review. Daily discovery lists newer versions that Every Eval Ever names |
 | Failures | The candidate is quarantined and the accepted observation keeps its date. The run stops if OpenRouter’s models and prices or DesignArena’s boards cannot be read or are rejected, or if AA’s coding agent board cannot be read. If only the usage statistics are rejected, the run keeps their earlier copy and continues. The first failed run posts to an internal board, and a message follows the second in a row unless an automatic repair is under way | Each collector fails alone, and the workflow fails with it. A collector that accounts for every row it dropped publishes the others | The source keeps its accepted data and dates. The run fails on the first alert |
 | Publication | A pass is bound to the dataset’s hash and commit, and the deployment is checked against the expected dataset | Valid records go straight to the public dataset. A bad batch is corrected afterwards, and each record names its run for that purpose | The public job checks the revision and checksum at both the commit and branch addresses. Each private job reads its local snapshot back and compares it with the accepted copy |
 
@@ -1998,6 +2019,23 @@ and branch addresses returned the expected revision and checksum.
 Retrying publication made no further commit. A separate private run with
 two simulated agents accepted eight scores and found no change on replay.
 
+The [December 28, 2026 scheduled run](https://github.com/ArtificialHumanoid/Who-Serves-What/actions/runs/52242078791)
+was the first after the [Fireworks fix](https://github.com/ArtificialHumanoid/Who-Serves-What/pull/20).
+It confirmed four previously unsettled serverless offers and published
+[revision `ab4517efc3c4`](https://github.com/ArtificialHumanoid/Who-Serves-What/blob/ee72374407a175923052f59a16368ab3dcc6a883/snapshot.json)
+without alerts. The file matched the staged publication byte for byte.
+Both the commit and branch addresses returned that revision and checksum
+`d970fa147958` (prefixes shown). A fresh check starting from that copy
+confirmed all 77 records without changing the revision. Offline replay
+reproduced the check.
+
+That day, two timer-triggered runs of the private catalog job
+on a local runner checked all nine live feeds. The first confirmed 31
+listings. The second retained the same revision, and offline replay from
+the first snapshot reproduced the second snapshot. No catalog data entered
+the public copy. A separate offline replay of [Benchmark Heaven’s dated
+capture][capture] confirmed all 16 bundled scores without an API key.
+
 #### How sources are tracked
 
 [Tracking by source](#tracking-by-source) describes this project’s column.
@@ -2005,7 +2043,7 @@ two simulated agents accepted eight scores and found no change on replay.
 | | Benchmark Heaven | Every Eval Ever | Who-Serves-What |
 | --- | --- | --- | --- |
 | What is listed | 320 registry entries, one for each measure that a publisher reports for a version of a benchmark, so a score and its cost have separate entries. The prices from OpenRouter and the 16 provider catalogs, the usage statistics from OpenRouter and Chutes, OpenRouter’s table of data policies, DesignArena’s boards, and Epoch’s capability scores have collectors and no entry | 53 collectors. A test fails if one is missing | Twenty-three sources, including nine price feeds, four published tables, two access policy pages, two plan sources, and three documents on provider terms. Tests check for missing collectors and unlisted manual sources |
-| Intended frequency | One run for all sources is scheduled each day. The committed outcomes show a second full run on each day from December 17 to 21. The collection plan marks 113 entries as daily and 68 as manual snapshots, and the report on health repeats this. Each entry says whether its publisher states a schedule, which most do not, and recommends in words when to check | Each collector is declared daily or weekly, and the scheduler reads the declaration. Of the 28 scheduled ones, 22 are daily and 6 weekly. A source can be skipped while its version is unchanged | The daily run reads the sources declared daily. Others are checked on demand or by hand |
+| Intended frequency | One run for all sources is scheduled each day. The committed outcomes show a second full run on each day from December 17 to 21. The collection plan marks 113 entries as daily and 68 as manual snapshots, and the report on health repeats this. Each entry says whether its publisher states a schedule, which most do not, and recommends in words when to check | Each collector is declared daily or weekly, and the scheduler reads the declaration. Of the 28 scheduled ones, 22 are daily and 6 weekly. A source can be skipped while its version is unchanged | The daily run reads the sources declared daily. Optional private jobs run daily when configured. Other sources are checked on demand or by hand |
 | Actual frequency | For a benchmark source, the last good run, the start and length of a series of failures, and the number of runs. For a provider catalog, the last good day and the start of a series of failures. A source that has failed for three days or more is reported with the days since its last good data. The time between refreshes is not calculated | A report of every run with its date and outcome, and the date and status of the last run. The time between refreshes is not calculated | The time and outcome of the latest 30 runs and the longest time without a confirmation for each collector. For access policies, plans, and provider terms, the dates of manual checks |
 | Coverage | A row for each entry in every run, with the way it is collected, the outcome, the reason, and the number and dates of its observations. An entry that no run checked appears as such | The number of records produced, unchanged, and uploaded for each run, with the model and path of each unchanged or uploaded record. When a collector drops or excludes rows, also their number, that of all source rows, and examples of the reasons for the drops | Counts of listings by catalog surface, offers by deployment type, results by comparison, and access rules, models, plans, and clauses by check date, with a sentence on what is left out |
 | Manual steps | 138 entries have a collector that can bring new scores. On each day from December 17 to 23, 88 to 90 of them kept their earlier scores after a failure. For 105 others, vendor reports and OpenRouter’s boards, the run compares the source with the accepted copy, and a change waits for a review. 60 are collected or reviewed by hand, 8 are readable only in a browser, and 9 are frozen or special cases. Every entry has instructions for collecting it. From AWS Bedrock, Azure, and Google Vertex AI, the run takes only the prices of models that somebody entered, so a new model is added by hand. So are details such as a provider’s country | 25 collectors are switched off, each with a reason, such as a frozen source or a file that somebody has to supply | A list of steps for each source, and a reason for each source that is not daily |
@@ -2023,7 +2061,7 @@ collector ended.
 
 This project’s inventory holds two host catalogs, AA’s board, four
 published tables, nine price feeds, two access policy pages, two plan
-sources, and three documents on provider terms. A [weekly
+sources, and three documents on provider terms. A [daily discovery
 check](#newer-benchmark-versions-and-models) of Every Eval Ever’s records looks
 for newer versions of their benchmarks.
 
@@ -2035,19 +2073,17 @@ for newer versions of their benchmarks.
   no live key or written permission to distribute this board.
 - An alert is a failed workflow run. No issue or message is opened, and
   nothing outside GitHub notices a schedule that stopped.
-- Outside the SMI check, host evidence does not establish which table
-  contains a quoted row. The dated capture of AA’s board still relies on
-  the collector to identify the agent beside a score.
-- Rank rules, CoreWeave’s upload requirements, and the sentences by which
-  a host accepts adapters trained elsewhere have no quote. When only such
-  a rule changes, both revisions of an offer can quote the same row.
+- A change to an import rule can leave the quoted row unchanged. The
+  rule citation identifies the relevant version and location, but the
+  public snapshot omits the prose. An older record can lack this citation
+  until the offer changes.
 - A base that a host lists only in another section, or on another page, than
   the one its collector reads is not reported.
 - A row that leaves AA’s board is withdrawn without review, and the collector
   does not read AA’s methodology page for a change of method.
 - The two hosts and AA’s board state no date for their page or data, so their
   records carry only the retrieval time.
-- The [weekly check](#newer-benchmark-versions-and-models) finds newer versions
+- The [daily discovery check](#newer-benchmark-versions-and-models) finds newer versions
   only in Every Eval Ever’s records. A maintainer still has to choose the table
   to read for one, and to describe it.
 - The record of runs holds only runs that published. A dry run, or a run that
@@ -2223,11 +2259,23 @@ Inference index remain manual. The separate AA coding agent collector
 reads benchmark results.
 
 Each read records the URL, retrieval time, and hash of the response or
-the transport error. A malformed response fails only that feed. A missing
-model or previously identified route requires two matching readings of
-the normalized listings in the same run. Replay requires both captures.
-Reordering or duplicating identical listings leaves the revision alone.
-An unchanged reading still advances its confirmation date.
+the transport error. Sovyron’s `meta.generatedAt` dates its catalog in UTC.
+A model’s release date does not date its prices. A malformed response,
+conflicting listings at one location, or a date that goes backwards fails
+only that feed.
+
+The job stages every feed, waits 60 seconds once if anything changed,
+and reads each new or changed feed again. This includes a first reading
+with no matching model. Both captures must agree on the normalized
+listings and source date. A replay consumes each capture once. Reordering
+or duplicating identical listings leaves the revision alone. An unchanged
+reading advances the confirmation date and keeps the original evidence.
+The local report groups additions, corrections, and removals by feed.
+Each correction gives both rows. When a manual check gave conflicting
+prices at one location, the report lists additions and removals without
+guessing which price changed. `previous` and `current` identify the
+captures behind the prior and resulting records. A failed check keeps
+the accepted record and lists the failed attempt separately.
 
 For an optional daily check, use the [Refresh workflow](.github/workflows/refresh.yml)
 in a private deployment with trusted writers and `Dev` as its default branch.
@@ -2240,8 +2288,8 @@ Preview with `dry_run`. Set `first_publication` once to start missing
 histories. Both options apply to all configured private jobs. The runner
 keeps the catalog snapshot, report, and evidence under
 `~/.local/state/who-serves-what/<repository-id>/catalogs`. Only feed
-names and statuses appear in the summary. Check the local report on
-failure and restore any lost history before the next run.
+names, statuses, and counts of changes appear in the summary. Check the
+local report on failure and restore any lost history before the next run.
 
 ### Eligibility
 

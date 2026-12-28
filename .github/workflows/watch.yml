@@ -2,9 +2,7 @@ name: Watch
 
 on:
   schedule:
-    # Every Eval Ever's uploads of a Sunday have ended by then, and those of
-    # Monday have not begun.
-    - cron: "13 1 * * 1"
+    - cron: "13 1 * * *"
   workflow_dispatch:
   pull_request:
     paths:
@@ -77,8 +75,7 @@ jobs:
               Path("watched", f"{name}.json").write_text(text + "\n", "utf-8")
           print(watch.summary(result["report"]))
           PY
-          # The store adds records on most days, so a week without a change is a fault.
-          alert=$(jq '.alert or (env.GITHUB_EVENT_NAME == "schedule" and .records == 0)' watched/report.json)
+          alert=$(jq '.alert' watched/report.json)
           echo "alert=$alert" >> "$GITHUB_OUTPUT"
       - name: Keep the list for the next run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -90,5 +87,5 @@ jobs:
       - name: Fail the run so that GitHub sends its notification
         if: github.event_name != 'pull_request' && steps.watch.outputs.alert != 'false'
         run: |
-          echo "::error::A bundled benchmark has a newer version, a bundled score has changed, no record was added or changed since the last run, records can be missing, or something could not be read. See the run summary."
+          echo "::error::Check the run summary for new editions, changed scores, missing data, or a week without new or changed records."
           exit 1

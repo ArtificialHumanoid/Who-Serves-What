@@ -169,7 +169,11 @@ def _window(read_to, since, pause):
     if not commits:
         raise CollectionError("The store lists no history")
     if read_to:
-        return _window(None, since, pause)
+        # The saved commit disappeared. Fall back within the same history
+        # so a new upload cannot change the window between two requests.
+        for n, commit in enumerate(commits):
+            if commit["date"] < since:
+                return commits[:n][::-1], commit["id"]
     return commits[:-1][::-1], commits[-1]["id"]
 
 
@@ -449,7 +453,8 @@ def _reread(recheck_after, replay):
 
     # Returns
     - The results that the tables no longer state as this package ships them, and
-      the tables that could not be read. If a page was `fetched`, it has changed.
+      the tables that were unavailable, unreadable, or held for review.
+      `fetched` distinguishes a received response from a failed request.
     """
     outcomes = refresh.run(
         refresh.bundled(),
@@ -464,6 +469,9 @@ def _reread(recheck_after, replay):
         if outcome["error"]:
             fetched = not any("error" in page for page in outcome["captures"])
             unread.append({**place, "error": outcome["error"], "fetched": fetched})
+        elif outcome["review"]:
+            reasons = sorted({item["reason"] for item in outcome["review"]})
+            unread.append({**place, "error": ", ".join(reasons), "fetched": True})
         changes += [
             {"result": " · ".join(map(str, row["key"][1:])), **place}
             for kind in refresh._CHANGES
@@ -509,7 +517,8 @@ def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None)
       that was read, so that records can be missing. `sources` lists each source
       that had a result for a bundled benchmark, with the number in this run and
       the day of its last upload, `None` if unknown. `alert` tells whether a
-      maintainer is needed.
+      maintainer is needed. A store with no new or changed records for
+      seven days is marked `stale`.
 
     # Raises
     - `CollectionError` if the records could not be read. The next run then
@@ -527,6 +536,8 @@ def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None)
     found = _Findings(state, moment.isoformat())
     listed_before = len(found.versions)
     since = (moment - timedelta(days=days)).isoformat()
+    if replay is not None:
+        replay = tuple(replay)
     saved = None if replay is None else saved_responses(replay)
     with nullcontext() if saved is None else capturing(saved):
         commits, start = _window(state["read_to"], since, pause)
@@ -536,6 +547,10 @@ def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None)
     changes, tables = _reread(recheck_after, replay)
     changes = found.changes() + changes
     rewritten = state["read_to"] not in (None, start)
+    # A manual run can consume the day's uploads before the scheduled run.
+    # Start the clock at the first check if an older cursor has no timestamp.
+    active_at = found.now if found.count else state.get("active_at", found.now)
+    stale = moment - refresh._instant(active_at) >= timedelta(days=7)
     # A source counts from its first result for a bundled benchmark. A record that
     # no upload shows, such as a moved one, does not date it.
     for source in {*found.uploads, *found.results}:
@@ -545,6 +560,7 @@ def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None)
         "checked_at": found.now,
         "since": commits[0]["date"] if commits else None,
         "rewritten": rewritten,
+        "stale": stale,
         "records": found.count,
         "versions": found.versions,
         "changes": changes,
@@ -563,14 +579,15 @@ def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None)
             }
             for source, uploaded in sorted(found.uploads.items())
         ],
-        # A page that a server refuses to this run may be unchanged.
-        "alert": bool(changes or found.unread or found.edited or rewritten)
-        or len(found.versions) > listed_before
-        or any(table["fetched"] for table in tables),
+        "alert": bool(
+            changes or tables or found.unread or found.edited or rewritten or stale
+        )
+        or len(found.versions) > listed_before,
     }
     state = {
         "format": _FORMAT,
         "read_to": commits[-1]["id"] if commits else start,
+        "active_at": active_at,
         "versions": found.versions,
         "models": {name: sorted(keys) for name, keys in sorted(found.known.items())},
         "names": sorted(found.names),
@@ -600,11 +617,13 @@ def summary(report):
     since = f" since {report['since'][:10]}" if report["since"] else ""
     records = counted(report["records"], "record")
     lines = [
-        f"## Weekly check at {report['checked_at']}",
+        f"## Benchmark discovery at {report['checked_at']}",
         "",
         f"Checked {records} that Every Eval Ever added or changed{since}.",
         "",
     ]
+    if report["stale"]:
+        lines += ["No new or changed records in at least seven days.", ""]
     if report["rewritten"]:
         gone = "The last commit that was read is gone from its history"
         lines += [f"{gone}, so records can be missing here.", ""]
