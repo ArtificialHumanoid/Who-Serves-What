@@ -235,8 +235,10 @@ def _score_records(report, captures):
 
     def cite(row):
         quote = "null" if row["score"] is None else row["score"]
-        page = pages[row["evidence"]["page"] - 1]
-        return _evidence(page, dict(row["evidence"]), quote)
+        number = row["evidence"]["page"]
+        if type(number) is not int or not 1 <= number <= len(pages):
+            raise CollectionError("No captured evidence for this AA page")
+        return _evidence(pages[number - 1], dict(row["evidence"]), quote)
 
     # The board has no date of its own, so its editions are described without one.
     comparisons = [
@@ -245,7 +247,7 @@ def _score_records(report, captures):
     ]
     found = _result_records({**report, "comparisons": comparisons}, cite)
     for record in found[0]:
-        # AA names the model and the agent, so a new name has to be settled.
+        # A change to the model name or agent configuration needs review.
         value = record["value"]
         record["label"] = [value["model_version"], value["agent"]]
     return found
@@ -270,6 +272,50 @@ def _table_records(report, captures):
 
 _REVIEW = "Decide on the changes that a run holds."
 _ADAPT = "Adapt the collector when the source changes its format."
+
+
+def _board_source(title, url, collect, *, key, leaves_out, manual=()):
+    """AA's two endpoints use the same private storage and evidence checks."""
+    return _Source(
+        {
+            "title": title,
+            "url": url,
+            "refreshed": "on_demand",
+            "reason": f"The API needs {key}. AA's scores stay out of the published copy.",
+            "leaves_out": leaves_out,
+            "manual_steps": [
+                "Supply a key on demand or configure a private daily run.",
+                *manual,
+                _REVIEW,
+                _ADAPT,
+            ],
+        },
+        collect,
+        _score_records,
+        "Private API data. See Artificial Analysis's Data Platform Terms at "
+        + artificial_analysis._TERMS,
+        artificial_analysis._usable,
+    )
+
+
+_BOARDS = {
+    "artificial_analysis_models": _board_source(
+        "AA's Intelligence Index",
+        artificial_analysis._MODELS_BOARD,
+        artificial_analysis.collect_models,
+        key="a Free, Pro, or Commercial key",
+        leaves_out="Patch versions, component scores, and host aliases for unreviewed configurations.",
+        manual=("Check new host matches against the exact model and setting.",),
+    ),
+    "artificial_analysis": _board_source(
+        "AA's coding agent board",
+        artificial_analysis._BOARD,
+        artificial_analysis.collect,
+        key="a Pro or Commercial key",
+        leaves_out="AA's other boards and changes of method that leave "
+        "the reported configuration and edition intact.",
+    ),
+}
 _SOURCES = {
     "coreweave": _Source(
         {
@@ -317,29 +363,7 @@ _SOURCES = {
         None,
         fireworks._usable,
     ),
-    "artificial_analysis": _Source(
-        {
-            "title": "AA's coding agent board",
-            "url": artificial_analysis._BOARD,
-            "refreshed": "on_demand",
-            "reason": "The API needs a Pro or Commercial key, and AA's terms keep "
-            "its scores out of the published copy.",
-            "leaves_out": "AA's other boards and changes of method that leave "
-            "the reported configuration and edition intact.",
-            "manual_steps": [
-                "Supply a key on demand or configure a private daily run.",
-                _REVIEW,
-                _ADAPT,
-            ],
-        },
-        artificial_analysis.collect,
-        _score_records,
-        "Artificial Analysis licenses its API data for internal use. Its Data "
-        "Platform Terms bar republishing scores in a machine-readable form "
-        "without its written consent: "
-        "https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf",
-        artificial_analysis._usable,
-    ),
+    **_BOARDS,
     **{
         name: _Source(
             {
@@ -479,6 +503,34 @@ def _found(sha256, location, bodies, documents):
     return text, set() if text is None else values(text)
 
 
+def _model_row(record, page, place):
+    """Verify the model and the index edition at the cited score, including nulls."""
+    match = re.fullmatch(
+        r"/data/([0-9]+)/evaluations/artificial_analysis_intelligence_index",
+        place["pointer"],
+    )
+    if not match or str(place["page"]) != page["pagination"]["page"]:
+        return False
+    row = page["data"][int(match[1])]
+    creator = row["model_creator"]
+    value = record["value"]
+    version = artificial_analysis._model_edition(page["intelligence_index_version"])
+    return (
+        record["edition"] == ["index", "general", "AA Intelligence Index", version]
+        and row["id"] == record["key"][-1]
+        and value["agent"] is None
+        and row["name"] == value["model_version"]
+        and value["details"]
+        == {
+            "slug": row["slug"],
+            "creator_id": None if creator is None else creator["id"],
+            "creator_name": None if creator is None else creator["name"],
+            "release_date": row["release_date"],
+        }
+        and value["base_ids"] == artificial_analysis._base_ids(row)
+    )
+
+
 def _board_row(record, page, place):
     """Check the row, edition, and input identities beside a quoted AA score."""
     match = re.fullmatch(
@@ -567,7 +619,10 @@ def _identifies(record, entry, documents, labels):
             and entry["url"].endswith("/" + record["key"][-1])
         )
     if "page" in place:
-        return _board_row(record, documents[entry["sha256"], "pointer"], place)
+        page = documents[entry["sha256"], "pointer"]
+        if entry["url"] == artificial_analysis._MODELS_API:
+            return _model_row(record, page, place)
+        return _board_row(record, page, place)
     if "pointer" in place:
         return _captured_row(
             record,
@@ -920,7 +975,15 @@ def _stage(name, previous, read):
             details = record["value"]["details"]
             if any(
                 old_details.get(k) != details.get(k)
-                for k in ("agent_version", "slug", "variant_of", "provider")
+                for k in (
+                    "agent_version",
+                    "slug",
+                    "variant_of",
+                    "provider",
+                    "creator_name",
+                    "creator_id",
+                    "release_date",
+                )
             ):
                 changes.append(
                     {
@@ -1178,11 +1241,19 @@ def daily(accepted=None, **options):
 
 
 def private_board(
-    directory, *, api_key, dry_run=False, first_publication=False, **options
+    directory,
+    *,
+    api_key,
+    source="artificial_analysis",
+    dry_run=False,
+    first_publication=False,
+    **options,
 ):
     """
-    Refresh the AA coding agent board in a directory for one authorized reader.
+    Refresh one AA board in a directory for one authorized reader.
 
+    Choose `artificial_analysis_models` for the free Intelligence Index or
+    `artificial_analysis` for the paid coding agent board (the default).
     Use a dedicated private directory with one writer. Pass the options of
     `run` other than `accepted` and `sources`. Set `first_publication` once
     to start without a previous snapshot. Use `dry_run` to preview changes
@@ -1198,12 +1269,13 @@ def private_board(
       differs from the accepted snapshot.
     """
 
+    if source not in _BOARDS:
+        raise ValueError("Choose a private AA board")
+
     def collect(previous):
-        if previous is not None and set(previous["health"]) != {"artificial_analysis"}:
+        if previous is not None and set(previous["health"]) != {source}:
             raise ValueError("Use a separate directory for the private board")
-        return run(
-            previous, sources={"artificial_analysis": {"api_key": api_key}}, **options
-        )
+        return run(previous, sources={source: {"api_key": api_key}}, **options)
 
     return _local(directory, collect, dry_run, first_publication)
 
@@ -1217,6 +1289,8 @@ def _local(directory, collect, dry_run, first_publication):
     if not dry_run:
         if previous is None and not result["snapshot"]["data"]:
             raise CollectionError("Check a dry run before starting the private history")
+        # A caller's usual umask may allow other users to read new files.
+        Path(directory).mkdir(mode=0o700, parents=True, exist_ok=True)
         save(result, directory)
         if load(directory) != result["snapshot"]:
             raise CollectionError("The stored copy differs from the accepted snapshot")
@@ -1282,7 +1356,7 @@ def run(
     - `accepted`: the last accepted snapshot, or `None` for the first run.
     - `sources`: one source name, several names, or a mapping from each name
       to keyword arguments for its collector, such as
-      `{"artificial_analysis": {"api_key": key}}`. The default checks CoreWeave
+      `{"artificial_analysis_models": {"api_key": key}}`. The default checks CoreWeave
       and Fireworks. Use `daily` for the scheduled set of public sources.
     - `approved`: the `id` of each review item a maintainer accepts. The
       snapshot keeps an approval while its item is still raised, and through
