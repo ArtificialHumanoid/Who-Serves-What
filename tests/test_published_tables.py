@@ -97,9 +97,12 @@ def board(change=lambda board: None):
             {
                 "model_name": model,
                 "harness": harness,
+                "complete": True,
+                "eval_count": 3,
+                "index_component_count": 3,
                 "score": float(f"0.{n}3"),
                 "components": [
-                    {"id": f"c{i}", "score": float(f"0.{n}{digit}")}
+                    {"id": f"c{i}", "score": float(f"0.{n}{digit}"), "weight": 1 / 3}
                     for i, digit in enumerate("126")
                 ],
             }
@@ -110,6 +113,8 @@ def board(change=lambda board: None):
         "collected_at": "2026-12-15",
         "endpoint": "https://artificialanalysis.ai/agents/coding-agents",
         "score_scale": "0-1",
+        "count": len(rows),
+        "basis": "measured",
         "components": [{"id": f"c{i}", "label": name} for i, name in enumerate(names)],
         "rows": rows,
     }
@@ -160,7 +165,10 @@ PAGES = {
 
 
 def saved(*pages):
-    return [{"url": url, "text": text} for docs in pages for url, text in docs.items()]
+    """Supply a second pass for changed tables unless the test varies it."""
+    return [
+        {"url": url, "text": text} for docs in pages for url, text in docs.items()
+    ] * 2
 
 
 def collect(name, pages=None):
@@ -344,6 +352,29 @@ class ReaderTests(CardTests):
             stated(collect("agent_board_capture", board(turn)), "id", "score"),
             stated(collect("agent_board_capture"), "id", "score"),
         )
+
+    def test_a_partial_or_reweighted_capture_cannot_confirm_the_same_index(self):
+        def duplicate(capture):
+            capture["components"].append(capture["components"][0])
+
+        def out_of_range(capture):
+            row = capture["rows"][1]
+            row["score"] = 2
+            for part in row["components"]:
+                part["score"] = 2
+
+        for change in (
+            duplicate,
+            out_of_range,
+            lambda c: c.update(count=20),
+            lambda c: c.update(basis="estimated"),
+            lambda c: c["rows"][1].update(complete=False),
+            lambda c: c["rows"][1].update(eval_count=2),
+            lambda c: c["rows"][1]["components"][0].update(weight=0.5),
+            lambda c: c["rows"][1]["components"].append(c["rows"][1]["components"][1]),
+        ):
+            with self.subTest(change=change), self.assertRaises(CollectionError):
+                collect("agent_board_capture", board(change))
 
     def test_labels_are_counted_by_category_at_the_latest_commit(self):
         report = collect("xstest_labels", labels(LATER))
@@ -566,6 +597,36 @@ class RefreshTests(CardTests):
                 self.assertFalse(again["report"]["changed"])
                 self.assertEqual(json.loads(json.dumps(again)), again)
 
+    def test_a_component_reordering_does_not_revise_a_derived_score(self):
+        name = "agent_board_capture"
+        first = self.read(name)["snapshot"]
+        changed = board(lambda data: data["rows"][1]["components"].reverse())
+        replayed = self.read(name, changed, accepted=first, day=1)
+        self.assertEqual(replayed["snapshot"]["data"], first["data"])
+        self.assertFalse(replayed["report"]["changed"])
+
+    def test_a_score_must_come_from_the_named_setup_and_component(self):
+        name = "agent_board_capture"
+        read = published_tables.collect
+
+        def altered(source, target, setup):
+            result = read(name)
+            groups = result["comparisons"]
+            other = groups[source]["results"][setup]
+            row = groups[target]["results"][0]
+            row.update(score=other["score"], evidence=other["evidence"])
+            return result
+
+        for source, target, setup in ((0, 0, 1), (1, 0, 0), (3, 0, 0), (3, 3, 1)):
+            with self.subTest(source=source, target=target, setup=setup):
+                source_reader = refresh._SOURCES[name]._replace(
+                    collect=partial(altered, source, target, setup)
+                )
+                with patch.dict(refresh._SOURCES, {name: source_reader}):
+                    outcome = self.read(name)["report"]["sources"][name]
+                self.assertEqual(outcome["status"], "failed")
+                self.assertIn("captured evidence", outcome["error"])
+
     def test_a_corrected_score_keeps_both_revisions_and_changes_the_ranking(self):
         accepted = self.read("qwen_card")["snapshot"]
         raised = ["60.5", *CARD_SCORES[1:]]
@@ -665,12 +726,36 @@ class RefreshTests(CardTests):
                 self.assertEqual(outcome["status"], "failed")
                 self.assertIn("captured evidence", outcome["error"])
 
-    def test_a_reworded_description_reaches_the_accepted_reading(self):
+    def test_a_new_grading_rule_cannot_replace_scores_under_the_same_edition(self):
+        name = "qwen_card"
+        accepted = self.read(name)["snapshot"]
+        (described,) = TABLES[name].comparisons.values()
+        corrected = card(["60.5", *CARD_SCORES[1:]])
+        with patch.dict(described, credit="Partial credit for each passing test."):
+            held = self.read(name, corrected, accepted=accepted, day=1)
+        self.assertEqual(held["snapshot"]["data"], accepted["data"])
+        self.assertEqual(held["report"]["sources"][name]["status"], "held")
+        (review,) = held["report"]["review"]
+        self.assertEqual(review["reason"], "method_changed")
+        self.assertEqual(list(review["changed"]), ["credit"])
+        with patch.dict(described, credit="Award a point for a successful build."):
+            retry = self.read(
+                name, corrected, accepted=accepted, day=1, approved=review["id"]
+            )
+        self.assertEqual(retry["snapshot"]["data"], accepted["data"])
+        self.assertEqual(retry["report"]["unmatched"], [review["id"]])
+
+    def test_a_reworded_description_reaches_the_accepted_reading_after_review(self):
         accepted = self.read("qwen_card")["snapshot"]
         (described,) = TABLES["qwen_card"].comparisons.values()
         old = accepted["data"]["qwen_card"]
         with patch.dict(described, settings="In other words.", basis="measured"):
-            result = self.read("qwen_card", accepted=accepted, day=1)
+            held = self.read("qwen_card", accepted=accepted, day=1)
+            (review,) = held["report"]["review"]
+            self.assertEqual(set(review["changed"]), {"basis", "settings"})
+            result = self.read(
+                "qwen_card", accepted=accepted, day=1, approved=review["id"]
+            )
             again = self.read("qwen_card", accepted=result["snapshot"], day=2)
         outcome = result["report"]["sources"]["qwen_card"]
         self.assertEqual((outcome["status"], outcome["unchanged"]), ("updated", 5))
@@ -692,6 +777,27 @@ class RefreshTests(CardTests):
         empty = {"editions": [], "records": []}
         self.assertFalse(refresh._reworded(empty, nothing, meta))
 
+    def test_the_second_read_cannot_revert_the_method_after_approval(self):
+        name = "qwen_card"
+        initial = self.read(name)["snapshot"]
+        (described,) = TABLES[name].comparisons.values()
+        with patch.dict(described, credit="Edited explanation."):
+            held = self.read(name, accepted=initial, day=1)
+        (item,) = held["report"]["review"]
+        normal = refresh._SOURCES[name].collect
+        readings = iter(["Edited explanation.", described["credit"]])
+
+        def read():
+            report = normal()
+            report["comparisons"][0]["credit"] = next(readings)
+            return report
+
+        replacement = refresh._SOURCES[name]._replace(collect=read)
+        with patch.dict(refresh._SOURCES, {name: replacement}):
+            check = self.read(name, accepted=initial, day=1, approved=item["id"])
+        self.assertEqual(check["snapshot"]["data"], initial["data"])
+        self.assertIn("confirm the method", check["report"]["sources"][name]["error"])
+
     def test_a_reworded_formula_reaches_each_record_of_the_index(self):
         name = "agent_board_capture"
         accepted = self.read(name)["snapshot"]
@@ -699,7 +805,12 @@ class RefreshTests(CardTests):
         # The evidence stays that of the accepted read, where the rows had other places.
         pages = board(lambda found: found["rows"].reverse())
         with patch.dict(index, formula="In other words."):
-            new = self.read(name, pages, accepted=accepted, day=1)["snapshot"]
+            held = self.read(name, pages, accepted=accepted, day=1)
+            (review,) = held["report"]["review"]
+            self.assertIn("formula", review["changed"])
+            new = self.read(
+                name, pages, accepted=accepted, day=1, approved=review["id"]
+            )["snapshot"]
         records = deepcopy(accepted["data"][name]["records"])
         derived = [record for record in records if "derivation" in record]
         self.assertTrue(derived)

@@ -14,6 +14,8 @@ from ._sources import (
 )
 
 _GUIDE = "https://docs.coreweave.com/products/inference/serverless/lora"
+_SUPPORTED = "## Supported base models"
+_UPLOAD_SECTIONS = ("## LoRA requirements", "### Pin an artifact version")
 _BASE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -26,7 +28,8 @@ def _requirement(text, pattern, name):
 
 def _upload_requirements(guide):
     """Extract the rules for an uploaded artifact separately from per-base limits."""
-    rules = section(guide, "## LoRA requirements")
+    requirements, pin = _UPLOAD_SECTIONS
+    rules = section(guide, requirements)
     file_format, artifact_type = _requirement(
         rules,
         r"Saved in ([\w-]+) format as a `([\w-]+)` type artifact",
@@ -36,7 +39,7 @@ def _upload_requirements(guide):
         rules, r"Stored in the `([\w-]+)` storage region", "storage region"
     )
     field = _requirement(rules, r"in the `([\w.]+)` metadata field", "base model field")
-    version = section(guide, "### Pin an artifact version")
+    version = section(guide, pin)
     if "don't omit the version" not in version:
         raise CollectionError("Explicit artifact version is no longer confirmed")
     return {
@@ -60,7 +63,7 @@ def collect():
     - `CollectionError` if the guide is unavailable, ambiguous, or incomplete.
     """
     guide = read(_GUIDE + ".md")
-    supported = section(guide, "## Supported base models")
+    supported = section(guide, _SUPPORTED)
     tabs = page_lines(section(guide, "## Add a LoRA"))
     # CoreWeave also describes training on its platform, with different ranks.
     if "> [tab] Upload a LoRA you trained elsewhere" not in tabs or not re.search(

@@ -56,13 +56,14 @@ MOVED = cw.GUIDE_TEXT.replace(cw.SECOND, f"\n## Preview models\n\n{HEADER}{cw.SE
 
 
 def pages(changed=None, later=()):
-    """Save one response per guide, then any later responses in the order given."""
-    docs = [*{**HOSTS, **(changed or {})}.items(), *later]
+    """Serve two readings per guide, with explicit overrides on the second pass."""
+    first = {**HOSTS, **(changed or {})}
+    docs = [*first.items(), *(first | dict(later)).items()]
     return [{"url": url + ".md", "text": text} for url, text in docs]
 
 
 def scores(*boards):
-    return [{"url": aa.API, "text": json.dumps(board)} for board in boards]
+    return [{"url": aa.API, "text": json.dumps(board)} for board in boards] * 2
 
 
 def line(text, row):
@@ -137,6 +138,18 @@ class HostRefreshTests(unittest.TestCase):
                     "sha256": _sources.digest(cw.GUIDE_TEXT),
                     "location": {"line": line(cw.GUIDE_TEXT, cw.FIRST)},
                     "quote": cw.FIRST,
+                    "rule": {
+                        "url": cw.GUIDE + ".md",
+                        "retrieved_at": first["evidence"][0]["retrieved_at"],
+                        "sha256": _sources.digest(cw.GUIDE_TEXT),
+                        "bytes": len(cw.GUIDE_TEXT.encode()),
+                        "location": {
+                            "sections": [
+                                "## LoRA requirements",
+                                "### Pin an artifact version",
+                            ]
+                        },
+                    },
                 }
             ],
         )
@@ -189,6 +202,65 @@ class HostRefreshTests(unittest.TestCase):
         self.assertEqual(delta["key"][2:], ["dedicated", fw.BASE + "delta"])
         self.assertEqual(delta["evidence"][0]["url"], fw.TRAINING + ".md")
         self.assertEqual(delta["verified_fields"], ["base_id", "base_name"])
+
+    def test_a_rank_change_links_both_rules_even_when_the_base_row_is_unchanged(self):
+        accepted = self.first()
+        page = fw.IMPORT_TEXT.replace("8 and 48", "8 and 40")
+        changed = self.run_hosts(accepted, 1, pages({fw.IMPORT: page}))
+        outcome = changed["report"]["sources"]["fireworks"]
+        self.assertEqual(len(outcome["corrected"]), 2)
+        for change in outcome["corrected"]:
+            self.assertEqual(change["changed"], {"max_rank": [48, 40]})
+            prior = change["previous"]["evidence"][0]
+            after = change["current"]["evidence"][0]
+            self.assertEqual(prior["quote"], after["quote"])
+            for evidence, text in ((prior, fw.IMPORT_TEXT), (after, page)):
+                rule = evidence["rule"]
+                self.assertEqual(rule["url"], fw.IMPORT + ".md")
+                self.assertEqual(rule["sha256"], _sources.digest(text))
+                self.assertTrue(rule["retrieved_at"])
+                cited = text.splitlines()[rule["location"]["line"] - 1]
+                self.assertIn("an integer between", cited)
+        old = accepted["data"]["fireworks"]["records"][1]
+        new = changed["snapshot"]["data"]["fireworks"]["records"][1]
+        self.assertEqual(new["history"][0]["evidence"], old["evidence"])
+
+    def test_offer_checks_use_the_captured_rules_and_the_correct_columns(self):
+        def altered(source, deployment, base, values, report, captures):
+            records, *rest = source.records(report, captures)
+            record = next(
+                r
+                for r in records
+                if r["value"]["deployment"] == deployment
+                and r["value"].get("base_name") == base
+            )
+            record["value"].update(values)
+            return records, *rest
+
+        before = self.first()
+        for name, deployment, base, values in (
+            ("coreweave", "serverless", "Base-v2.1", {"upload_requirements": {}}),
+            ("fireworks", "dedicated", "Delta", {"min_rank": 4}),
+            ("fireworks", "serverless", "Beta", {"max_rank": 128}),
+            ("fireworks", "serverless", "Alpha", {"max_rank": 64}),
+            ("fireworks", "serverless", "Alpha", {"max_loaded_adapters": 32}),
+        ):
+            source = refresh._SOURCES[name]
+            records = partial(altered, source, deployment, base, values)
+            with (
+                self.subTest(source=name, base=base, values=values),
+                patch.dict(refresh._SOURCES, {name: source._replace(records=records)}),
+            ):
+                checked = self.run_hosts(before, 1)
+                self.assertEqual(statuses(checked)[name], "failed")
+                self.assertEqual(checked["snapshot"]["data"], before["data"])
+
+    def test_an_example_cannot_supply_the_import_rank_rule(self):
+        before = self.first()
+        sample = fw.IMPORT_TEXT.replace("* `r` -", "```md\n* `r` -") + "\n```"
+        after = self.run_hosts(before, 1, pages({fw.IMPORT: sample}))
+        self.assertEqual(statuses(after)["fireworks"], "failed")
+        self.assertEqual(after["snapshot"]["data"], before["data"])
 
     def test_a_snapshot_rebuilds_the_collector_reports(self):
         snapshot = self.first()
@@ -1217,7 +1289,7 @@ class HostRefreshTests(unittest.TestCase):
         held = self.run_hosts(accepted, 1, pages({cw.GUIDE: cut}))
         (item,) = held["report"]["review"]
         interrupted = [
-            *pages({cw.GUIDE: cut}),
+            *pages({cw.GUIDE: cut})[: len(HOSTS)],
             {"url": cw.GUIDE + ".md", "error": "Could not read the guide"},
         ]
         result = self.run_hosts(held["snapshot"], 2, interrupted, approved=item["id"])
@@ -1235,7 +1307,7 @@ class HostRefreshTests(unittest.TestCase):
         cut = cw.GUIDE_TEXT.replace(cw.SECOND + "\n", "")
         names = ["coreweave", "twin"]
         with patch.dict(refresh._SOURCES, {"twin": refresh._SOURCES["coreweave"]}):
-            accepted = self.run_hosts(saved=pages({cw.GUIDE: grown}), sources=names)
+            accepted = self.run_hosts(saved=pages({cw.GUIDE: grown}) * 2, sources=names)
             held = self.run_hosts(
                 accepted["snapshot"], 1, pages({cw.GUIDE: cut}), sources=names
             )
@@ -1251,7 +1323,7 @@ class HostRefreshTests(unittest.TestCase):
             approved = self.run_hosts(
                 held["snapshot"],
                 2,
-                pages({cw.GUIDE: cut}),
+                pages({cw.GUIDE: cut}) * 2,
                 sources=names,
                 approved=first["id"],
             )
@@ -1559,6 +1631,28 @@ class HostRefreshTests(unittest.TestCase):
             ):
                 refresh.load(root)
 
+    def test_incomplete_evidence_cannot_replace_an_accepted_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            prior = self.run_hosts()
+            refresh.save(prior, folder)
+            before = refresh.captured(folder)
+            pages_now = pages({cw.GUIDE: cw.GUIDE_TEXT.replace(cw.FIRST, RAISED)})
+            change = self.run_hosts(prior["snapshot"], 1, pages_now)
+            key = next(iter(change["bodies"]))
+            for fault in ("missing", "damaged", "wrong_report"):
+                with self.subTest(fault=fault):
+                    result = deepcopy(change)
+                    if fault == "missing":
+                        del result["bodies"][key]
+                    elif fault == "damaged":
+                        result["bodies"][key] += " "
+                    else:
+                        result["report"] = prior["report"]
+                    with self.assertRaises(ValueError):
+                        refresh.save(result, folder)
+                    self.assertEqual(refresh.load(folder), prior["snapshot"])
+                    self.assertEqual(refresh.captured(folder), before)
+
     def test_a_line_ending_survives_storage_so_the_hash_still_matches(self):
         windows = cw.GUIDE_TEXT.replace("\n", "\r\n")
         result = self.run_hosts(saved=pages({cw.GUIDE: windows}))
@@ -1576,6 +1670,16 @@ class HostRefreshTests(unittest.TestCase):
             result["report"]["sources"]["coreweave"]["error"],
             f"The saved response for {cw.GUIDE}.md fails its hash",
         )
+
+    def test_replay_cannot_confirm_a_correction_with_one_saved_read(self):
+        prior = self.first()
+        changed = cw.GUIDE_TEXT.replace(cw.FIRST, RAISED)
+        saved = [{"url": cw.GUIDE + ".md", "text": changed}]
+        result = self.run_hosts(prior, 1, saved, sources="coreweave")
+        self.assertEqual(result["snapshot"]["data"], prior["data"])
+        outcome = result["report"]["sources"]["coreweave"]
+        self.assertEqual(outcome["status"], "failed")
+        self.assertIn("No saved response", outcome["error"])
 
     def test_a_replay_never_waits(self):
         with patch("time.sleep") as pause:
@@ -1880,7 +1984,7 @@ class LiveRefreshTests(unittest.TestCase):
             [("text" in capture, "error" in capture) for capture in saved],
             [(True, False), (False, True)],
         )
-        # Without the failed read, the replay would start over and succeed.
+        # Preserve the reason the second read failed.
         self.assertEqual(
             refresh.run(sources="coreweave", replay=saved, now=DAY[0]), live
         )
@@ -3506,7 +3610,7 @@ class InventoryTests(unittest.TestCase):
         api = {"url": fw.API, "text": json.dumps({"models": models})}
         denied = refresh.run(
             sources={"fireworks": {"api_key": "test-key"}},
-            replay=[*pages(), api],
+            replay=[*pages(), api, api],
             now=DAY[0],
         )["snapshot"]
         self.assertEqual(

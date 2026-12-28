@@ -1,6 +1,7 @@
 """Track dated evidence for API offers independently of access and performance."""
 
-from collections import defaultdict
+import time
+from collections import defaultdict, namedtuple
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import date, timedelta
@@ -29,6 +30,7 @@ __all__ = [
 ]
 
 _WEEK = timedelta(days=7)
+_Reading = namedtuple("_Reading", "rows day value error captures")
 
 
 def _validate(snapshot):
@@ -55,13 +57,18 @@ def _identified(source, part):
             )
 
 
+def _value(upstream, rows):
+    unique = {_canonical(row): row for row in rows}
+    return {"listings": [unique[k] for k in sorted(unique)], "upstream": upstream}
+
+
 def _accept(previous, name, evidence, rows):
     """One record describes a whole surface, including a confirmed absence."""
     key = ("catalog", name)
     record = {
         "key": list(key),
         "kind": "catalog",
-        "value": {"listings": rows, "upstream": evidence["upstream"]},
+        "value": _value(evidence["upstream"], rows),
         "basis": "collected" if "collector" in evidence else "reviewed",
         "evidence": [evidence],
     }
@@ -117,10 +124,7 @@ def _apply(checks, previous, now, stale_after):
                 raise ValueError("An older observation cannot replace a newer one")
             if name in data:
                 pending.update(_identified(evidence, data[name]))
-            unique = {_canonical(row): row for row in rows}
-            data[name], status = _accept(
-                data.get(name), name, evidence, [unique[k] for k in sorted(unique)]
-            )
+            data[name], status = _accept(data.get(name), name, evidence, rows)
         health[name] = _refresh._health(state, status, at, [evidence], check.error)
         health[name]["attempt"] = evidence
 
@@ -166,39 +170,79 @@ def _apply(checks, previous, now, stale_after):
     }
 
 
-def _identities(rows):
-    """Include model presence even when a catalog names no specific route."""
-    return ({"model"} if rows else set()) | {
-        _canonical(row["target"])
-        for row in rows
-        if row["match"] == "explicit" and row["target"]
-    }
+def _index(rows):
+    """Keep bands separate even when a catalog quotes both at one location."""
+    result = defaultdict(list)
+    for row in rows:
+        key = _canonical([row["target"], row["location"]])
+        result[key].append(row)
+    return result
 
 
-def _reading(feed):
-    rows = _catalogs.listings(feed, read(feed.url))
-    return {_canonical(pricing._record(row)): row for row in rows}
-
-
-def _read_feed(feed, previous, saved):
+def _read_feed(feed, saved, confirmed):
+    """Read one complete catalog. A failure affects only this feed."""
     with capturing(saved) as log:
+        rows, day, value, error = (), None, None, None
         try:
-            found = _reading(feed)
-            if previous:
-                (record,) = previous["records"]
-                earlier = _identities(record["value"]["listings"])
-                current = _identities([pricing._record(row) for row in found.values()])
-                if earlier - current and found != _reading(feed):
-                    raise CollectionError(
-                        "A second check did not confirm the withdrawal"
-                    )
-            rows, error = tuple(found.values()), None
+            rows, day = _catalogs.listings(feed, read(feed.url))
+            if day and day > _instant(log[-1]["retrieved_at"]).date().isoformat():
+                raise CollectionError("The catalog is dated after its retrieval")
+            if confirmed and (
+                (confirmed.get("collector") and confirmed["observed_on"] and not day)
+                or (day and date.fromisoformat(day) < _day(confirmed))
+            ):
+                raise CollectionError("The catalog date is missing or went backwards")
+            value = _value(feed.upstream, map(pricing._record, rows))
+            listings = value["listings"]
+            if len(_index(listings)) != len(listings):
+                raise CollectionError("Conflicting prices for one catalog listing")
         except CollectionError as exc:
-            rows, error = (), str(exc)
+            error = str(exc)
         except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
-            rows, error = (), "Could not interpret the catalog response"
+            error = "Could not interpret the catalog response"
+    return _Reading(rows, day, value, error, log)
+
+
+def _collect_feeds(chosen, previous, saved, recheck_after, outcomes, bodies):
+    """Stage all feeds before waiting once for the independent confirmations."""
+    staged = {}
+    changed = set()
+    for name in chosen:
+        feed = _catalogs.FEEDS[name]
+        key = _key(feed)
+        part = previous["data"].get(key) if previous else None
+        confirmed = previous["health"][key]["captures"][0] if part else None
+        first = _read_feed(feed, saved, confirmed)
+        if not first.error and (not part or first.value != part["records"][0]["value"]):
+            changed.add(name)
+        staged[name] = feed, confirmed, first
+    if changed and recheck_after and saved is None:
+        time.sleep(recheck_after)
+    for name, (feed, confirmed, first) in staged.items():
+        reading = first
+        log = first.captures
+        if name in changed:
+            reading = _read_feed(feed, saved, confirmed)
+            log = log + reading.captures
+            if not reading.error and (
+                first.value != reading.value
+                or first.day != reading.day
+                or _instant(log[-1]["retrieved_at"]) < _instant(log[0]["retrieved_at"])
+            ):
+                reading = reading._replace(
+                    error="A second read did not confirm the catalog changes"
+                )
+        bodies.update({r["sha256"]: r["text"] for r in log if "text" in r})
+        outcomes[name] = {
+            "captures": [_refresh._receipt(r) for r in log],
+            "error": reading.error,
+        }
+        yield name, _check(feed, log, reading)
+
+
+def _check(feed, log, reading):
     last = log[-1]
-    check = Check(
+    return Check(
         aggregator=feed.aggregator,
         surface=feed.surface,
         model_version=feed.model_version,
@@ -207,13 +251,48 @@ def _read_feed(feed, previous, saved):
         location=feed.location,
         revision=last.get("sha256"),
         upstream=feed.upstream,
-        listings=rows,
-        error=error,
+        observed_on=reading.day if not reading.error else None,
+        listings=reading.rows if not reading.error else (),
+        error=reading.error,
     )
-    return check, log
 
 
-def collect(previous=None, *, sources=None, replay=None, now=None, stale_after=_WEEK):
+def _changes(before, after):
+    """Describe accepted listing changes with the evidence for each reading."""
+    prior = before["records"][0] if before else None
+    current = after["records"][0] if after else None
+    old = _index(prior["value"]["listings"] if prior else ())
+    new = _index(current["value"]["listings"] if current else ())
+    added, removed, corrected = [], [], []
+    for key in sorted(old.keys() | new.keys()):
+        before_rows, after_rows = old[key], new[key]
+        if before_rows == after_rows:
+            continue
+        if len(before_rows) == len(after_rows) == 1:
+            corrected.append({"previous": before_rows[0], "current": after_rows[0]})
+        else:
+            # A manual check can have conflicting prices. Don't guess which
+            # one a subsequent reading corrects.
+            added.extend(row for row in after_rows if row not in before_rows)
+            removed.extend(row for row in before_rows if row not in after_rows)
+    return {
+        "previous": prior and prior["evidence"][0],
+        "current": current and current["evidence"][0],
+        "added": added,
+        "removed": removed,
+        "corrected": corrected,
+    }
+
+
+def collect(
+    previous=None,
+    *,
+    sources=None,
+    replay=None,
+    now=None,
+    stale_after=_WEEK,
+    recheck_after=0,
+):
     """
     Read the public price feeds and return a local coverage refresh.
 
@@ -223,35 +302,35 @@ def collect(previous=None, *, sources=None, replay=None, now=None, stale_after=_
     network. As with `coverage.refresh`, `now` ages the readings.
 
     Save the result with `refresh.save` in a separate local directory. The
-    report has receipts and outcomes by feed. A failed check keeps its last
-    confirmation, and a lost route requires a second matching response.
+    report lists changes and receipts by feed. Every new or changed feed
+    requires two matching readings. Wait `recheck_after` seconds between
+    passes on the network. Replay needs both captures and never waits.
     """
+    _refresh._check_wait(recheck_after)
     if isinstance(sources, str):
         sources = (sources,)
     chosen = dict.fromkeys(_catalogs.FEEDS if sources is None else sources)
     if not chosen or chosen.keys() - _catalogs.FEEDS.keys():
         raise ValueError("Select one or more names from coverage.sources()")
-    # A withdrawal needs two captures. Cycling one capture would confirm itself.
-    saved = None if replay is None else saved_responses(replay, repeat=False)
+    saved = None if replay is None else saved_responses(replay)
     bodies, outcomes = {}, {}
 
-    def checks():
-        for name in chosen:
-            feed = _catalogs.FEEDS[name]
-            prior = previous["data"].get(_key(feed)) if previous else None
-            check, log = _read_feed(feed, prior, saved)
-            bodies.update({r["sha256"]: r["text"] for r in log if "text" in r})
-            outcomes[name] = {
-                "captures": [_refresh._receipt(r) for r in log],
-                "error": check.error,
-            }
-            yield name, check
-
-    result = _apply(checks(), previous, now, stale_after)
+    checks = _collect_feeds(chosen, previous, saved, recheck_after, outcomes, bodies)
+    result = _apply(checks, previous, now, stale_after)
+    snapshot = result["snapshot"]
     for name, outcome in outcomes.items():
-        state = result["snapshot"]["health"][_key(_catalogs.FEEDS[name])]
+        key = _key(_catalogs.FEEDS[name])
+        state = snapshot["health"][key]
+        prior = previous["data"].get(key) if previous else None
+        outcome.update(_changes(prior, snapshot["data"].get(key)))
         outcome.update(status=state["runs"][-1]["status"], stale=state["stale"])
-    result["report"].update(sources=outcomes, revision=result["snapshot"]["revision"])
+    before = previous["revision"] if previous else None
+    result["report"].update(
+        sources=deepcopy(outcomes),
+        revision=snapshot["revision"],
+        previous_revision=before,
+        changed=before != snapshot["revision"],
+    )
     result["bodies"] = bodies
     return result
 

@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 from . import _smi
 from ._sources import (
     CollectionError,
-    page_lines,
+    outside_code,
     positive,
     read,
     report,
@@ -19,24 +19,30 @@ from ._sources import (
 _IMPORT = "https://docs.fireworks.ai/models/uploading-custom-models"
 _DEPLOYMENT = "https://docs.fireworks.ai/fine-tuning/deploying-loras"
 _TRAINING = "https://docs.fireworks.ai/fine-tuning/models"
+_BASES = "## Model IDs"
 _API = "https://api.fireworks.ai/v1/accounts/fireworks/models"
 _BASE_ID = re.compile(r"accounts/fireworks/models/[a-z0-9][a-z0-9._-]*")
 _API_FLAGS = {"serverless": "supportsServerlessLora", "dedicated": "supportsLora"}
+_RANKS = {
+    "serverless": r"If you trained an adapter elsewhere,[^\n]*?rank must be between (\d+) and (\d+)\.",
+    "dedicated": r"^\* `r` - [^\n]*? an integer between (\d+) and (\d+), inclusive\s*$",
+}
 
 
-def _rank_limits(text, pattern):
-    bounds = re.findall(pattern, _with_line_feeds(text), re.MULTILINE)
+def _rank_limits(text, deployment):
+    """Locate the import rule outside examples, preserving its line number."""
+    bounds = [
+        (line, match)
+        for line, prose in enumerate(outside_code(text), 1)
+        for match in re.finditer(_RANKS[deployment], prose)
+    ]
     if len(bounds) != 1:
         raise CollectionError("Missing or ambiguous import rank limits")
-    lower, upper = map(positive, bounds[0])
+    ((line, match),) = bounds
+    lower, upper = map(positive, match.groups())
     if lower > upper:
         raise CollectionError("Invalid import rank range")
-    return lower, upper
-
-
-def _with_line_feeds(text):
-    # A pattern anchors at a line feed only, while a page may end lines otherwise.
-    return "\n".join(page_lines(text))
+    return lower, upper, line
 
 
 def _serverless(guide, matrix):
@@ -47,10 +53,7 @@ def _serverless(guide, matrix):
         re.MULTILINE,
     ):
         raise CollectionError("External adapter import is no longer confirmed")
-    lower, upper = _rank_limits(
-        guide,
-        r"If you trained an adapter elsewhere,[^\n]*?rank must be between (\d+) and (\d+)\.",
-    )
+    lower, upper, _ = _rank_limits(guide, "serverless")
     bases = table(
         supported,
         ["Base model", "Model ID", "Max LoRA rank", "Max adapters loaded at a time"],
@@ -95,16 +98,13 @@ def _dedicated(imports, deployment, training):
     ) or not re.search(
         r"^> This page covers deploying trained LoRA models, whether created on the "
         r"Fireworks platform or imported, to \*\*on-demand \(dedicated\) deployments\*\*\.",
-        _with_line_feeds(deployment),
+        "\n".join(outside_code(deployment)),
         re.MULTILINE,
     ):
         raise CollectionError("Dedicated serving of imports is no longer confirmed")
-    lower, upper = _rank_limits(
-        imports,
-        r"^\* `r` - [^\n]*? an integer between (\d+) and (\d+), inclusive\s*$",
-    )
+    lower, upper, _ = _rank_limits(imports, "dedicated")
     bases = table(
-        section(training, "## Model IDs"),
+        section(training, _BASES),
         ["Base model", "Model ID", "Dedicated Training"],
     )
     seen = set()

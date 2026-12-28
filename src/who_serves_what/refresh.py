@@ -34,6 +34,7 @@ from ._sources import (
     page_lines,
     read,
     saved_responses,
+    section_lines,
     utc_now,
 )
 
@@ -258,7 +259,13 @@ def _table_records(report, captures):
         cited = row["evidence"]
         return _evidence(pages[cited["url"]], cited["location"], cited["quote"])
 
-    return _result_records(report, cite)
+    records, *rest = _result_records(report, cite)
+    # The dated board gives a set of equally weighted components. The
+    # pointers follow the page, but their order does not define the index.
+    for record in records:
+        if "derivation" in record:
+            record["value"]["inputs"].sort(key=lambda item: item["benchmark"])
+    return records, *rest
 
 
 _REVIEW = "Decide on the changes that a run holds."
@@ -342,7 +349,7 @@ _SOURCES = {
                 "reason": table.terms,
                 "leaves_out": table.leaves_out,
                 "manual_steps": [
-                    "Read the weekly check's lists, and describe a newer table.",
+                    "Review the daily discovery report and describe a newer table.",
                     "Choose a reading to ship with the package.",
                     _REVIEW,
                     _ADAPT,
@@ -517,6 +524,34 @@ def _board_row(record, page, place):
     )
 
 
+def _captured_row(record, board, place, label):
+    """Check the harness, model, and component beside a captured index or score."""
+    match = re.fullmatch(
+        r"/rows/([0-9]+)(?:/components/([0-9]+))?/score", place["pointer"]
+    )
+    if not match:
+        return False
+    row = board["rows"][int(match[1])]
+    if f"{row['harness']} · {row['model_name']}" != record["key"][-1]:
+        return False
+    names = {part["id"]: part["label"] for part in board["components"]}
+    if match[2] is not None:
+        return (
+            "derivation" not in record
+            and names[row["components"][int(match[2])]["id"]] == label
+        )
+    inputs = record.get("derivation", {}).get("inputs", ())
+    expected = {
+        (names[part["id"]], f"/rows/{match[1]}/components/{n}/score")
+        for n, part in enumerate(row["components"])
+    }
+    return (
+        label == f"{board['source']} {board['version']}"
+        and len(inputs) == len(expected)
+        and {(i["benchmark"], i["pointer"]) for i in inputs} == expected
+    )
+
+
 def _identifies(record, entry, documents, labels):
     """A matching number in another row or column does not verify a result."""
     place = entry["location"]
@@ -533,6 +568,13 @@ def _identifies(record, entry, documents, labels):
         )
     if "page" in place:
         return _board_row(record, documents[entry["sha256"], "pointer"], place)
+    if "pointer" in place:
+        return _captured_row(
+            record,
+            documents[entry["sha256"], "pointer"],
+            place,
+            labels[_edition(record)],
+        )
     return True
 
 
@@ -582,6 +624,70 @@ def _check_smi(records, captures):
             raise CollectionError(f"Incomplete SMI evidence for {record['key']}")
     if bindings:
         raise CollectionError(f"Missing SMI records for {sorted(bindings)}")
+
+
+def _offer_rows(page, heading, parsed):
+    """Index just the cited section by line, including the original column names."""
+    start, lines = section_lines(page["text"], heading)
+    return {
+        (page["url"], page["sha256"], number): parsed[line.strip()]
+        for number, line in enumerate(lines, start)
+        if line.strip() in parsed
+    }
+
+
+def _check_offers(name, records, captures):
+    """Check limits against the base row and the separately stated import rules."""
+    pages = {page["url"]: page for page in captures}
+    rows, rules, ranks = {}, {}, {}
+    if name == "coreweave":
+        guide = pages[coreweave._GUIDE + ".md"]
+        rows["serverless"] = _offer_rows(guide, coreweave._SUPPORTED, captures.rows)
+        requirements = coreweave._upload_requirements(guide["text"])
+        rules["serverless"] = {
+            **_receipt(guide),
+            "location": {"sections": list(coreweave._UPLOAD_SECTIONS)},
+        }
+    else:
+        for deploy, bases, heading, rules_url in (
+            ("serverless", _smi.GUIDE, _smi.SUPPORTED, _smi.GUIDE),
+            ("dedicated", fireworks._TRAINING, fireworks._BASES, fireworks._IMPORT),
+        ):
+            rows[deploy] = _offer_rows(pages[bases + ".md"], heading, captures.rows)
+            page = pages[rules_url + ".md"]
+            lower, upper, line = fireworks._rank_limits(page["text"], deploy)
+            ranks[deploy] = lower, upper
+            rules[deploy] = {**_receipt(page), "location": {"line": line}}
+    for record in records:
+        if record["kind"] != "offering":
+            continue
+        offer = record["value"]
+        deploy, base = offer["deployment"], offer["base_id"]
+        for entry in record["evidence"]:
+            address = entry["url"], entry["sha256"], entry["location"]["line"]
+            row = rows[deploy].get(address, {})
+            column = "Model ID (for API usage)" if name == "coreweave" else "Model ID"
+            if row.get(column, "").strip("`") == base:
+                break
+        else:
+            raise CollectionError(f"No matching row in the base table for {base}")
+        if name == "coreweave":
+            lower, upper = None, int(row["Maximum LoRA Rank"])
+            if offer["upload_requirements"] != requirements:
+                raise CollectionError(f"Unconfirmed upload requirements for {base}")
+        else:
+            lower, upper = ranks[deploy]
+            if deploy == "serverless":
+                upper = min(upper, int(row["Max LoRA rank"]))
+                if offer["max_loaded_adapters"] != int(
+                    row["Max adapters loaded at a time"]
+                ):
+                    raise CollectionError(f"Unconfirmed adapter count for {base}")
+            elif "LoRA" not in row["Dedicated Training"].split(", "):
+                raise CollectionError(f"Unconfirmed dedicated training for {base}")
+        if (offer["min_rank"], offer["max_rank"]) != (lower, upper):
+            raise CollectionError(f"Unconfirmed rank limits for {base}")
+        entry["rule"] = rules[deploy]
 
 
 def _check(records, captures, editions):
@@ -664,6 +770,8 @@ def _collect(name, options, saved, log):
         _check(records, pages, meta["editions"])
         if name == "fireworks":
             _check_smi(records, pages)
+        if name in ("coreweave", "fireworks"):
+            _check_offers(name, records, captures)
     except RecursionError:
         # How deep a parser goes depends on the interpreter and its stack.
         raise CollectionError("The source sent a document nested too deeply") from None
@@ -693,6 +801,21 @@ def _still_named(record, read):
 
 def _edition(record):
     return tuple(record["edition"]) if "edition" in record else None
+
+
+def _method(edition):
+    """Describe how a score or count was obtained, apart from the source revision."""
+    fields = (
+        "basis",
+        "credit",
+        "formula",
+        "higher_is_better",
+        "population",
+        "scale",
+        "settings",
+        "unit",
+    )
+    return {key: edition.get(key) for key in fields}
 
 
 def _stage(name, previous, read):
@@ -738,6 +861,28 @@ def _stage(name, previous, read):
             )
             for edition in sorted(editions)
         ]
+    # The live board already ties its settings to the index edition.
+    # A table's grading rules can change under an unchanged row label.
+    if before and name in published_tables._TABLES:
+        methods = {tuple(e["key"]): _method(e) for e in previous["editions"]}
+        for edition in read.meta["editions"]:
+            key = tuple(edition["key"])
+            if key not in methods or key not in after:
+                continue
+            prior = methods[key]
+            changed = {
+                field: [prior[field], value]
+                for field, value in _method(edition).items()
+                if prior[field] != value
+            }
+            if changed:
+                changes.append(
+                    {
+                        "reason": "method_changed",
+                        "edition": list(key),
+                        "changed": changed,
+                    }
+                )
     added, corrected, unchanged, removed, frozen = [], [], [], [], []
     for key, record in sorted(current.items()):
         accepted = old.get(key)
@@ -874,11 +1019,16 @@ def _reworded(previous, staged, meta):
 
 def _confirm(staged, first, again, rechecked):
     """Require a separate read to show the same changes."""
-    dates = {tuple(e["key"]): e.get("source_date") for e in again.meta["editions"]}
+    editions = {tuple(e["key"]): e for e in again.meta["editions"]}
     for edition in first.meta["editions"]:
-        if dates.get(tuple(edition["key"])) != edition.get("source_date"):
+        other = editions.get(tuple(edition["key"]), {})
+        if other.get("source_date") != edition.get("source_date"):
             raise CollectionError(
                 f"A second read did not confirm the date of {edition['key']}"
+            )
+        if other and _method(other) != _method(edition):
+            raise CollectionError(
+                f"A second read did not confirm the method of {edition['key']}"
             )
     # A correction belongs to a comparison. Mixing it with a row that the
     # second read contradicts can produce a ranking that neither read supports.
@@ -1105,6 +1255,13 @@ def _health(state, status, now, captures, error, *, waiting=(), approved=()):
     }
 
 
+def _check_wait(recheck_after):
+    if isinstance(recheck_after, bool) or not isinstance(recheck_after, (int, float)):
+        raise TypeError("Give recheck_after as a number of seconds")
+    if not 0 <= recheck_after <= _LONGEST_WAIT:
+        raise ValueError("Give recheck_after as zero seconds to one day")
+
+
 def run(
     accepted=None,
     *,
@@ -1181,10 +1338,7 @@ def run(
             _SOURCES[name].check(**options)
     if not isinstance(stale_after, timedelta):
         raise TypeError("Give stale_after as a timedelta")
-    if isinstance(recheck_after, bool) or not isinstance(recheck_after, (int, float)):
-        raise TypeError("Give recheck_after as a number of seconds")
-    if not 0 <= recheck_after <= _LONGEST_WAIT:
-        raise ValueError("Give recheck_after as zero seconds to one day")
+    _check_wait(recheck_after)
     approved = {approved} if isinstance(approved, str) else set(approved)
     if not all(isinstance(mark, str) for mark in approved):
         raise TypeError("Give each approval as the id of a review item")
@@ -1415,8 +1569,8 @@ def save(result, directory):
     last, so a write that fails leaves the earlier snapshot whole.
 
     # Raises
-    - `ValueError` if the snapshot was altered after its run. Nothing has been
-      written by then.
+    - `ValueError` if the snapshot or the captured evidence no longer matches
+      the run. Nothing has been written by then.
     """
     root = Path(directory)
     documents = {
@@ -1424,9 +1578,22 @@ def save(result, directory):
         "publication.json": publication(result["snapshot"]),
         "snapshot.json": result["snapshot"],
     }
+    report, bodies = result["report"], result["bodies"]
+    expected = {
+        receipt["sha256"]
+        for outcome in report.get("sources", {}).values()
+        for receipt in outcome["captures"]
+        if "sha256" in receipt
+    }
+    if (
+        ("sources" in report and report["revision"] != result["snapshot"]["revision"])
+        or expected != bodies.keys()
+        or any(digest(body) != key for key, body in bodies.items())
+    ):
+        raise ValueError("The captured evidence or snapshot differs from the report")
     files = {
         root / "evidence" / sha256: text.encode("utf-8")
-        for sha256, text in result["bodies"].items()
+        for sha256, text in bodies.items()
     }
     for name, document in documents.items():
         text = json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False)
@@ -1753,13 +1920,14 @@ def _catalog_source(name, state, part):
         "url": attempt["source_url"],
         "refreshed": "on_demand" if collector else "by_hand",
         "reason": (
-            f"coverage.collect reads {collector} into a local coverage snapshot."
+            f"coverage.collect reads {collector} on demand or daily on a private runner."
             if collector
             else "A reader identifies the route and tier stated in each listing."
         ),
         "leaves_out": "Model access, availability, and performance.",
         "manual_steps": [
-            "Review changes to the feed format or the mapping of provider IDs."
+            "For daily checks, configure a private runner and start its local history.",
+            "Review changes to the feed format or the mapping of provider IDs.",
         ]
         if collector
         else [
