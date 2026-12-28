@@ -43,6 +43,18 @@ def _day(evidence):
     return _instant(evidence["retrieved_at"]).date()
 
 
+def _identified(source, part):
+    """Identify each route the surface confirmed, across all reference sets."""
+    (record,) = part["records"]
+    for row in record["value"]["listings"]:
+        if row["target"] is not None and row["match"] == "explicit":
+            yield (
+                source["aggregator"],
+                source["model_version"],
+                _canonical(row["target"]),
+            )
+
+
 def _accept(previous, name, evidence, rows):
     """One record describes a whole surface, including a confirmed absence."""
     key = ("catalog", name)
@@ -81,6 +93,7 @@ def _apply(checks, previous, now, stale_after):
         _validate(previous)
     if not isinstance(stale_after, timedelta) or stale_after < timedelta(0):
         raise ValueError("Supply a nonnegative timedelta")
+    pending = set(map(tuple, previous.get("pending_losses", ()))) if previous else set()
     data = deepcopy(previous["data"]) if previous else {}
     health = deepcopy(previous["health"]) if previous else {}
     latest = _instant(previous["coverage_at"]) if previous else None
@@ -102,6 +115,8 @@ def _apply(checks, previous, now, stale_after):
         if check.error is None:
             if state.get("captures") and _day(evidence) < _day(state["captures"][0]):
                 raise ValueError("An older observation cannot replace a newer one")
+            if name in data:
+                pending.update(_identified(evidence, data[name]))
             unique = {_canonical(row): row for row in rows}
             data[name], status = _accept(
                 data.get(name), name, evidence, [unique[k] for k in sorted(unique)]
@@ -112,7 +127,7 @@ def _apply(checks, previous, now, stale_after):
     moment = _instant(now) if now is not None else latest
     if moment is None or (latest is not None and moment < latest):
         raise ValueError("Supply an as-of time at or after the latest check")
-    alerts = []
+    alerts, uncertain = [], set()
     for name, state in health.items():
         state["stale"] = True
         if state["confirmed_at"]:
@@ -126,10 +141,19 @@ def _apply(checks, previous, now, stale_after):
             state["stale"] = age > stale_after
         if state["stale"] or state["error"]:
             alerts.append(name)
+            attempt = state["attempt"]
+            uncertain.add((attempt["aggregator"], attempt["model_version"]))
+        if pending and name in data:
+            pending.difference_update(_identified(state["attempt"], data[name]))
+    # An empty check can withdraw a route on this surface while a sibling
+    # feed is unavailable. Keep only the identity until the union is known.
     snapshot = _refresh._sealed(
         {
             "format": _refresh._FORMAT,
             "coverage_at": moment.isoformat(),
+            "pending_losses": [
+                list(key) for key in sorted(pending) if key[:2] in uncertain
+            ],
             "revision": _refresh._revision(data),
             "data": data,
             "health": health,
@@ -381,7 +405,7 @@ def _match(target, quote, requests, available, absence):
     }
 
 
-def _group(surfaces, targets):
+def _group(surfaces, targets, pending=()):
     """Union listings by target, preserving source and conflicting evidence."""
     indexes, models, absences = defaultdict(list), {}, {}
     prior, uncertain = defaultdict(set), set()
@@ -413,7 +437,7 @@ def _group(surfaces, targets):
         # A later successful check can establish a loss across an outage.
         # Historical evidence never contributes to today's numerator.
         model = target.offer.model_version
-        if "explicit" in prior[key]:
+        if "explicit" in prior[key] or key in pending:
             match["last_identified"] = True
         elif prior[key] or model in uncertain or models[model] == "unchecked":
             match["last_identified"] = None
@@ -452,7 +476,12 @@ def compare(snapshot, requests, *, references):
         if relevant:
             groups[surface["aggregator"]].append(surface)
             surfaces.append({**surface, **_group([surface], relevant)})
-    aggregators = {name: _group(checks, targets) for name, checks in groups.items()}
+    pending = defaultdict(set)
+    for name, _, key in snapshot.get("pending_losses", ()):
+        pending[name].add(key)
+    aggregators = {
+        name: _group(checks, targets, pending[name]) for name, checks in groups.items()
+    }
     reference = []
     for n, (target, (quote, _)) in enumerate(targets.items()):
         origins = {
