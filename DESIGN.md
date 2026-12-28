@@ -235,6 +235,8 @@ The right-hand column was checked on December 20, 2026. The middle column
 gives the dates recorded in the package, all in 2026.
 [`refresh.inventory`](#tracking-by-source) says when the shipped reading of each
 table was last confirmed.
+For a current general comparison, the [private model collector](#artificial-analysis-scores)
+reads the index from AA itself. The launch comparison below stays available offline.
 
 | View, task or scope, and benchmark | Source used | More direct evidence for these scores |
 | --- | --- | --- |
@@ -1043,7 +1045,9 @@ adapter support separately.
 
 The [automated refresh](#automated-refreshes) reads two host catalogs and
 three published tables daily. It records the evidence for each row, score,
-and count. The dated copy of AA’s board remains pinned to one commit.
+and count. A [private refresh](#artificial-analysis-scores) can read AA’s
+model and coding agent boards directly. The dated copy of the agent board
+remains pinned to one commit.
 
 Benchmark Heaven [stages daily updates][refresh]. Its [observation API][observations]
 distinguishes measured, self-reported, and derived scores. Each observation
@@ -1321,8 +1325,9 @@ that publication’s revision. The package keeps its dated readings.
 
 The [daily discovery check](#newer-benchmark-versions-and-models) compares all four
 tables with the package and looks for newer editions. The separate
-[private job](#artificial-analysis-scores) follows AA’s live coding agent
-board. A second private job [checks price catalogs](#collecting-price-catalogs).
+[private job](#artificial-analysis-scores) follows AA’s free model index,
+paid coding agent board, or both. Another private job
+[checks price catalogs](#collecting-price-catalogs).
 [Issue #5](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/5)
 covers sources available without payment, including those with local
 histories. [Issue #23](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/23)
@@ -1345,7 +1350,8 @@ yields the same records.
 | Offering | Host, deployment type, base ID | `documented`, or `inferred` for dedicated deployments on Fireworks |
 | Review item | Host, deployment type, base ID, reason | `documented` |
 | Component score | View, task, benchmark, version, AA’s row ID or the captured agent setup | `measured` |
-| Index score | View, scope, index, version, AA’s row ID or the captured agent setup | `derived` |
+| AA Intelligence Index | View, scope, index, version, AA’s model ID | `reported` |
+| AA Coding Agent Index | View, scope, index, version, AA’s row ID or the captured agent setup | `derived` |
 | Score in a vendor’s table | View, task or scope, benchmark, version, column heading | `self-reported` |
 | Count of labels | Task, benchmark, version, request category, outcome, file | `measured` |
 
@@ -1479,7 +1485,8 @@ only in another section or on another page is outside the reading.
 | CoreWeave serverless | Base ID, maximum rank, and upload requirements | Interpretation of the upload instructions |
 | Fireworks serverless | Base ID, display name, rank limits, adapters loaded at once, and each SMI target’s status | Interpretation of the import rule |
 | Fireworks dedicated | Base ID, display name, LoRA training support, and import rank limits | Inference from training to serving support |
-| AA scores | Page, row ID, model and agent, component name, edition, identifier, harness version, score, and index inputs on that row | How model and agent names are parsed and which task each component measures |
+| AA model index | Page, model ID, name, creator, slug, release date, index field, edition, and score | Assignment of host identifiers to model configurations |
+| AA coding agents | Page, row ID, model and agent, component name, edition, identifier, harness version, score, and index inputs on that row | How model and agent names are parsed and which task each component measures |
 | Published tables | Each score with its row and column, each count with its file, label, total, and category, and each captured agent’s harness, model, component labels, and index inputs | The task and version assigned to a row and the date |
 
 That a host accepts adapters trained elsewhere comes from sentences in its
@@ -1494,12 +1501,12 @@ them.
 | `method_changed` | A published table retains its edition while its recorded method changes |
 | `relabelled` | A score keeps its row ID and changes its model release or agent setup, also when it returns after an absence |
 | `identity_changed` | A score with the names of a row that left, in this run or an earlier one, appears under another ID |
-| `configuration_changed` | A result keeps its ID but changes its harness version, benchmark identifier, provider, or the configuration whose scores it shares |
+| `configuration_changed` | A result keeps its ID but changes its model slug, creator, release date, harness version, benchmark identifier, provider, or the configuration whose scores it shares |
 | `missing_score` | AA lists a null in place of a measured score or index |
 | `still_named` | An offer leaves the result, the collector read no table row for its base, and the page still names the base |
 | `lost_target_coverage` | A known SMI target disappears for a base still listed in the Fireworks guide |
 | `mass_withdrawal` | More than ten of a source’s records, or more than half of them, disappear in one run |
-| `derived_mismatch` | AA’s index differs from the mean of its components by more than rounding allows |
+| `derived_mismatch` | AA’s Coding Agent Index differs from the mean of its components by more than rounding allows |
 | `unassigned_benchmark` | The collector has no task for a component benchmark |
 | `unidentified_model`, `ambiguous_labels` | A row has no model name, or two rows share their names |
 
@@ -1588,7 +1595,8 @@ run on December 25, 2026, and the shipped copy of the dated agent board.
 | --- | --- | --- | --- |
 | [CoreWeave’s serverless LoRA guide][cw] | Daily | 5 serverless offers | Dedicated deployments, and any base that the guide lists only outside its table of supported bases |
 | [Fireworks’ LoRA documentation][fs] | Daily | 36 dedicated offers, 3 serverless offers, and 4 unsettled bases | Any base that the documentation lists only outside the tables of its serverless guide and its training page. The daily run has no key, so it does not ask the List Models API |
-| [AA’s coding agent board][aa-api] | On demand with a key, or daily in a configured private deployment | Nothing until a run with a key | AA’s other boards and changes of method that leave the recorded fields intact |
+| [AA’s model index][aa-free] | On demand with any AA key, or daily in a configured private deployment | All configurations on the free endpoint, including those without a score | Patch versions, component scores, and host matches for unreviewed configurations |
+| [AA’s coding agent board][aa-api] | On demand with a Pro or Commercial key, or daily in a configured private deployment | Nothing until a run with a key | AA’s other boards and changes of method that leave the recorded fields intact |
 | [Qwen3.8-27B model card][qwen] | Daily | 1 comparison with 5 results | The card’s other benchmarks |
 | [OpenAI’s launch table for GPT-6.3 Astra][openai] | Daily | 4 comparisons with 16 results | The table’s five other benchmarks and its costs |
 | [Benchmark Heaven’s capture of AA’s coding agent board][capture] | Checked daily by discovery, available for offline replay | 4 comparisons with 16 results | 74 of the 78 agent setups in the capture |
@@ -1615,7 +1623,7 @@ AA’s plan documentation requires no access to its live coding agent scores.
 **Frequency.** `refreshed` gives the public publication schedule.
 `refresh.daily` collects the sources marked `daily`. `refresh.run` defaults
 to the two hosts. Discovery can check a dated capture without publishing
-it. A private deployment can also check the price feeds daily.
+it. A private deployment can also check both AA boards and the price feeds daily.
 Recorded runs show how often a check confirmed the source. `health` keeps the time and the
 outcome of the latest 30, and for each run since when the source had been
 unconfirmed. `runs` gives how many were recorded, how many confirmed the source,
@@ -1633,8 +1641,9 @@ types counts once. `leaves_out` is a sentence in the code, and a maintainer
 has to keep it true. A collector without an entry fails the tests. A source
 that this version does not know is listed by its name, without counts.
 
-**Manual steps.** A maintainer decides on held changes and adapts collectors
-to new formats. The maintainer also reviews the
+**Manual steps.** A maintainer decides on held changes, checks host matches
+for new model configurations, and adapts collectors to new formats.
+The maintainer also reviews the
 [daily discovery report](#newer-benchmark-versions-and-models), describes new tables,
 and chooses which readings to ship with the package. Daily corrections
 reach snapshot readers without a package release or manual transcription.
@@ -1923,15 +1932,53 @@ from it.
 
 ### Artificial Analysis scores
 
-AA documents an [API][aa-api] for its coding agent board. The collector
-reads `GET /api/v2/language/agents/coding` with the caller’s own key, which
-has to be a Pro or Commercial key. The project has no key, so the collector
-has run only against simulated responses in the documented format.
+**General comparison.** [AA’s free endpoint][aa-free] supplies the
+Intelligence Index without a subscription. `artificial_analysis.collect_models`
+requests `GET /api/v2/language/models/free` with the caller’s key. Each
+page contributes every model, including new configurations and those with
+an explicit null for `evaluations.artificial_analysis_intelligence_index`.
+A null stays unranked. A missing field, repeated ID, repeated slug, repeated
+name, or response without any scored model fails the collection.
+
+The `reported` score is the composite AA publishes. The free response
+omits the underlying benchmark scores, so the collector cannot recompute
+the index. It keeps the number’s original decimal text and uses its exact
+value for ranking. AA reports only the major and minor parts of
+[`intelligence_index_version`][aa-api]. A numeric `5` identifies `5.0`.
+The collector never fills in a patch number from the website. A new
+reported edition waits for review. Accepting it preserves the earlier
+edition as a separate comparison. Patch changes can pass unnoticed.
+
+**Host matching.** The model ID identifies a row across refreshes. The
+creator, slug, and full name together select
+[reviewed host IDs](src/who_serves_what/artificial_analysis.py) for that row. These mappings
+affect only the host filter. For example, AA uses `deepseek-v4-1-flash`
+for [Flash 1214 at Max](https://artificialanalysis.ai/models/deepseek-v4-1-flash)
+and a [separate slug for 1017](https://artificialanalysis.ai/models/deepseek-v4-1-flash-1017).
+[Fireworks][fs] names the release in each base ID. For Nemotron 3.5
+Lightning, [AA](https://artificialanalysis.ai/models/nemotron-3-5-lightning)
+and [CoreWeave](https://forge.coreweave.com/wandb/inference/coreweave/cw_nvidia_Nemotron-3.5-Lightning-30B-A3B)
+link to the same BF16 weights even though CoreWeave omits the suffix
+from its ID. An effort variant
+stays distinct even if it can use the same weights. A new configuration
+can rank before anyone has checked which hosts serve it.
+
+To add a mapping, compare the exact AA configuration and its weights with
+the host’s documented base. Record the creator, slug, name, and host IDs
+in `_BASES` and test the match alongside a nearby release or setting.
+Use only one configuration per host base in a given comparison. Multiple
+matches leave the base unranked. The host collector still decides whether
+that base is available and which adapters it accepts.
+
+**Coding agents.** `artificial_analysis.collect` reads
+`GET /api/v2/language/agents/coding` with a Pro or Commercial key.
+Both collectors have been tested offline against the documented formats.
+Live API access remains unverified.
 
 AA’s [Data Platform Terms][aa-data], sections 2.3–2.5, restrict both
 redistribution and use in benchmarking products. The public workflow has
 no access to a key or private directory. `refresh.publication` withholds
-the live records and the dated capture. Publishing AA scores here requires
+both API sources and the dated capture. Publishing AA scores here requires
 written permission covering the intended use and distribution.
 
 For authorized internal use, the same schedule can run
@@ -1941,7 +1988,11 @@ separate private deployment.
 1. Use a private repository with trusted writers, `Dev` as its default
    branch, and a dedicated persistent Linux runner with Python 3.10 or
    newer. Give that runner a unique label and set the repository variable
-   `WSW_PRIVATE_BOARD_RUNNER` to it. Store `ARTIFICIAL_ANALYSIS_API_KEY`
+   `WSW_PRIVATE_BOARD_RUNNER` to it. For the free model index, set
+   `WSW_PRIVATE_BOARD_SOURCES` to `["artificial_analysis_models"]`.
+   For both boards use `["artificial_analysis_models", "artificial_analysis"]`
+   with a Pro or Commercial key. Leaving the variable unset preserves
+   the existing schedule for the coding agent board alone. Store `ARTIFICIAL_ANALYSIS_API_KEY`
    as a secret there. Restrict access to the authorized reader. If the
    default branch changes, the next scheduled run fails its branch check
    before checkout.
@@ -1952,7 +2003,7 @@ separate private deployment.
    [private preview](README.md#artificial-analysis-scores).
 3. Start an empty history once with `first_publication`. The job stores
    the full report, evidence, and snapshot under
-   `~/.local/state/who-serves-what/<repository-id>/artificial_analysis`
+   `~/.local/state/who-serves-what/<repository-id>/<source>`
    and reads the snapshot back to check the whole copy. It uploads no
    files. Use this directory for local previews and rankings too.
 4. Subsequent runs use the same directory. A missing history stops the
@@ -1961,7 +2012,7 @@ separate private deployment.
    before using `approve` in a manual run. Keep the runner, backups,
    and the retention period within the scope of your authorization.
 
-The collector takes the index version from `coding_agent_index_version`
+The coding agent collector takes the index version from `coding_agent_index_version`
 and each component’s edition from its name, such as `Terminal-Bench 4.1`.
 A component without a version in its name takes the index version. The
 row schema and example in the [API specification][aa-schema] use 0 to
@@ -1996,12 +2047,12 @@ Ever calls it an adapter, which has nothing to do with a LoRA adapter.
 | | Benchmark Heaven | Every Eval Ever | Who-Serves-What |
 | --- | --- | --- | --- |
 | Schedule | Daily at 05:17 UTC, with a dry-run option. A price watch can start another run that reads prices only | Daily at 03:17 UTC, and on demand for one source or all, with a dry-run option. Each source is due daily or weekly | Daily at 06:23 UTC and on demand. Pull requests run the public checks without publishing. [Daily discovery](#newer-benchmark-versions-and-models) at 01:13 UTC lists candidates for review |
-| Sources | The benchmark boards and vendor reports in its registry, DesignArena’s boards, Epoch’s capability scores, usage statistics from OpenRouter and Chutes, OpenRouter’s table of its providers’ data policies, and prices from OpenRouter and 16 provider catalogs | 28 scheduled collectors for leaderboards and other published results. It lists no provider’s offers | Two host catalogs and three tables in the public job. AA’s live board and nine price feeds in optional private jobs. The daily discovery check reads all four tables and Every Eval Ever’s records. A maintainer checks access policies, plans, and provider terms |
+| Sources | The benchmark boards and vendor reports in its registry, DesignArena’s boards, Epoch’s capability scores, usage statistics from OpenRouter and Chutes, OpenRouter’s table of its providers’ data policies, and prices from OpenRouter and 16 provider catalogs | 28 scheduled collectors for leaderboards and other published results. It lists no provider’s offers | Two host catalogs and three tables in the public job. AA’s model index, its coding agent board, and nine price feeds in optional private jobs. The daily discovery check reads all four tables and Every Eval Ever’s records. A maintainer checks access policies, plans, and provider terms |
 | Evidence | Captured response bodies, each with its address, time, and hash. Each observation adds its dates and its [location in the source][observations] | Captured responses, each with its address, size, and hash, in a private dataset. For a source already hosted at a fixed revision, only the address and the revision. A public record names its source, the retrieval time, and the run that added it | The address, time, hash, location, and quoted row, cell, number, or count in each record. Only a private run stores the pages |
 | Checking a value | A program compares every number from its main sources, such as OpenRouter and AA’s coding agent board, with the captured body. A producer model and a critic model from another family review the collector of each main source with one or two example rows, each changed score of the other boards in the registry, and each vendor claim. If the review gives no usable answer, the program’s check suffices for a main source. Prices from the provider catalogs and Epoch’s scores get neither check in the repository’s code | A validator checks the format, and that each score lies within the range given for its metric. A few collectors also check a score against the source’s own counts, outputs, or logs. No step for all sources compares a score with the captured response | The host and benchmark checks read each quoted location in the capture and compare two readings. The price collectors check every new or changed feed twice, including withdrawals. No model takes part |
-| Reordered tables | Unique identities survive reordering. A missing identity fails unless a reviewed record withdraws it, and a duplicate fails unless its rows are unchanged | The order of a list does not matter when a record is compared with earlier ones. A record that stores its rank counts as new when the rank changes. Two records in one run that differ only in ID and retrieval time fail it | Unique identities survive reordering, and duplicates fail. A row that a host or AA’s board no longer lists counts as withdrawn after a second read. A published table that lacks a described row fails |
+| Reordered tables | Unique identities survive reordering. A missing identity fails unless a reviewed record withdraws it, and a duplicate fails unless its rows are unchanged | The order of a list does not matter when a record is compared with earlier ones. A record that stores its rank counts as new when the rank changes. Two records in one run that differ only in ID and retrieval time fail it | Unique identities survive reordering, and duplicates fail. A row that a host or either AA board no longer lists counts as withdrawn after a second read. A published table that lacks a described row fails |
 | Withdrawn offers | An offer at OpenRouter is dated when still absent after a 60-second re-check. The run fails if OpenRouter loses more than 10 models or 2%, whichever is larger, or more than 5% of the endpoints. Retirements announced in advance do not count. Most collectors of a provider’s own catalog drop a missing model without a date, and keep the earlier copy if more than half of its models are missing | Does not collect offers | Host withdrawals are dated when a second read after 60 seconds agrees. The host waits for a maintainer if it loses more than 10 offers, or more than half of them, or if no row for a lost base was read and its page still names it |
-| Withdrawn scores | Require review, apart from a small fall in the number of AA’s results. The earlier value stays on record, and an estimate made from it is marked as no longer published | The record stays and is not marked | For AA’s board, dated when a second read agrees, with the same limits on losses. A published table fails, and its accepted scores stay |
+| Withdrawn scores | Require review, apart from a small fall in the number of AA’s results. The earlier value stays on record, and an estimate made from it is marked as no longer published | The record stays and is not marked | For either AA board, dated when a second read agrees, with the same limits on losses. A published table fails, and its accepted scores stay |
 | Changed scores | The new observation replaces the earlier one, after a review unless it comes from a main source. A dated copy of every accepted state of the scores is kept | A new record beside the earlier one, which stays | The record takes the new value, and `history` keeps the earlier one with its evidence |
 | Version and method changes | Require review | No check covers all sources. AA’s index had version 5 in the run of December 18 and 5.1 in that of December 19, and both were published under the same name. A few collectors stop when a definition or a task set changes, and most of those are switched off. Of the scheduled ones, Terminal-Bench-Science’s accepts only release 0.1, and LM Harmony’s leaves out a task that it does not know and reports it | New AA editions, benchmark identifiers, and harness versions wait for review. Method changes that leave the recorded fields intact can go unnoticed. A published table with a new row label needs a description. A change to a table’s recorded method waits for review. Daily discovery lists newer versions that Every Eval Ever names |
 | Failures | The candidate is quarantined and the accepted observation keeps its date. The run stops if OpenRouter’s models and prices or DesignArena’s boards cannot be read or are rejected, or if AA’s coding agent board cannot be read. If only the usage statistics are rejected, the run keeps their earlier copy and continues. The first failed run posts to an internal board, and a message follows the second in a row unless an automatic repair is under way | Each collector fails alone, and the workflow fails with it. A collector that accounts for every row it dropped publishes the others | The source keeps its accepted data and dates. The run fails on the first alert |
@@ -2042,7 +2093,7 @@ capture][capture] confirmed all 16 bundled scores without an API key.
 
 | | Benchmark Heaven | Every Eval Ever | Who-Serves-What |
 | --- | --- | --- | --- |
-| What is listed | 320 registry entries, one for each measure that a publisher reports for a version of a benchmark, so a score and its cost have separate entries. The prices from OpenRouter and the 16 provider catalogs, the usage statistics from OpenRouter and Chutes, OpenRouter’s table of data policies, DesignArena’s boards, and Epoch’s capability scores have collectors and no entry | 53 collectors. A test fails if one is missing | Twenty-three sources, including nine price feeds, four published tables, two access policy pages, two plan sources, and three documents on provider terms. Tests check for missing collectors and unlisted manual sources |
+| What is listed | 320 registry entries, one for each measure that a publisher reports for a version of a benchmark, so a score and its cost have separate entries. The prices from OpenRouter and the 16 provider catalogs, the usage statistics from OpenRouter and Chutes, OpenRouter’s table of data policies, DesignArena’s boards, and Epoch’s capability scores have collectors and no entry | 53 collectors. A test fails if one is missing | Twenty-four sources, including two AA boards, nine price feeds, four published tables, two access policy pages, two plan sources, and three documents on provider terms. Tests check for missing collectors and unlisted manual sources |
 | Intended frequency | One run for all sources is scheduled each day. The committed outcomes show a second full run on each day from December 17 to 21. The collection plan marks 113 entries as daily and 68 as manual snapshots, and the report on health repeats this. Each entry says whether its publisher states a schedule, which most do not, and recommends in words when to check | Each collector is declared daily or weekly, and the scheduler reads the declaration. Of the 28 scheduled ones, 22 are daily and 6 weekly. A source can be skipped while its version is unchanged | The daily run reads the sources declared daily. Optional private jobs run daily when configured. Other sources are checked on demand or by hand |
 | Actual frequency | For a benchmark source, the last good run, the start and length of a series of failures, and the number of runs. For a provider catalog, the last good day and the start of a series of failures. A source that has failed for three days or more is reported with the days since its last good data. The time between refreshes is not calculated | A report of every run with its date and outcome, and the date and status of the last run. The time between refreshes is not calculated | The time and outcome of the latest 30 runs and the longest time without a confirmation for each collector. For access policies, plans, and provider terms, the dates of manual checks |
 | Coverage | A row for each entry in every run, with the way it is collected, the outcome, the reason, and the number and dates of its observations. An entry that no run checked appears as such | The number of records produced, unchanged, and uploaded for each run, with the model and path of each unchanged or uploaded record. When a collector drops or excludes rows, also their number, that of all source rows, and examples of the reasons for the drops | Counts of listings by catalog surface, offers by deployment type, results by comparison, and access rules, models, plans, and clauses by check date, with a sentence on what is left out |
@@ -2059,7 +2110,7 @@ therefore work out from public files how often such a source was confirmed. Ever
 Eval Ever’s reports are private, but its public workflow runs show how each
 collector ended.
 
-This project’s inventory holds two host catalogs, AA’s board, four
+This project’s inventory holds two host catalogs, two AA boards, four
 published tables, nine price feeds, two access policy pages, two plan
 sources, and three documents on provider terms. A [daily discovery
 check](#newer-benchmark-versions-and-models) of Every Eval Ever’s records looks
@@ -2069,8 +2120,8 @@ for newer versions of their benchmarks.
 
 - A maintainer still chooses which dated comparisons ship with the
   package. The public snapshot can carry corrections in the meantime.
-- AA’s private job has run against simulated responses. The project has
-  no live key or written permission to distribute this board.
+- The private jobs still need verification with live AA keys. The project
+  has no written permission to distribute either board.
 - An alert is a failed workflow run. No issue or message is opened, and
   nothing outside GitHub notices a schedule that stopped.
 - A change to an import rule can leave the quoted row unchanged. The
@@ -2079,10 +2130,10 @@ for newer versions of their benchmarks.
   until the offer changes.
 - A base that a host lists only in another section, or on another page, than
   the one its collector reads is not reported.
-- A row that leaves AA’s board is withdrawn without review, and the collector
-  does not read AA’s methodology page for a change of method.
-- The two hosts and AA’s board state no date for their page or data, so their
-  records carry only the retrieval time.
+- Small withdrawals from AA’s boards can pass without review. Neither
+  collector reads AA’s methodology page for a change of method.
+- The two hosts and AA’s boards supply no publication time for each reading.
+  A model’s release date is separate from the retrieval time of its score.
 - The [daily discovery check](#newer-benchmark-versions-and-models) finds newer versions
   only in Every Eval Ever’s records. A maintainer still has to choose the table
   to read for one, and to describe it.
@@ -2419,6 +2470,7 @@ equivalent experiments.
 [openai-feed]: https://openai.com/news/rss.xml
 [xstest-feed]: https://github.com/paul-rottger/xstest/commits/main.atom
 [aa-api]: https://artificialanalysis.ai/data-api/docs
+[aa-free]: https://artificialanalysis.ai/data-api/docs/reference#getLanguageModelsFree
 [aa-schema]: https://artificialanalysis.ai/api/v2/openapi
 [aa-data]: https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf
 [bh-daily]: https://github.com/fstandhartinger/model-market-comparison/blob/4c720311b8047e6957577305dddbbb5e9aee4b73/ops/daily/README.md

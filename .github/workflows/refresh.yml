@@ -268,7 +268,7 @@ jobs:
           exit 1
 
   private-board:
-    name: Refresh the private coding agent board
+    name: Refresh private AA data (${{ matrix.source }})
     # Only a dedicated private deployment opts in. Its runner keeps the
     # responses, the full report, and the accepted snapshot on local disk.
     if: >-
@@ -276,6 +276,12 @@ jobs:
       vars.WSW_PRIVATE_BOARD_RUNNER != '' &&
       github.event_name != 'pull_request' && github.ref == 'refs/heads/Dev'
     runs-on: [self-hosted, linux, "${{ vars.WSW_PRIVATE_BOARD_RUNNER }}"]
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        # Existing installations refresh only the coding agent board.
+        source: ${{ fromJSON(vars.WSW_PRIVATE_BOARD_SOURCES || '["artificial_analysis"]') }}
     timeout-minutes: 30
     steps:
       - name: Require the exact publishing branch
@@ -286,6 +292,7 @@ jobs:
       - name: Check the board and verify the private copy
         timeout-minutes: 25
         env:
+          AA_SOURCE: ${{ matrix.source }}
           APPROVE: ${{ inputs.approve }}
           DRY_RUN: ${{ inputs.dry_run }}
           FIRST_PUBLICATION: ${{ inputs.first_publication }}
@@ -301,15 +308,17 @@ jobs:
           from who_serves_what import refresh
 
           state = Path.home() / ".local/state/who-serves-what" / os.environ["GITHUB_REPOSITORY_ID"]
+          source = os.environ["AA_SOURCE"]
           report = refresh.private_board(
-              state / "artificial_analysis",
+              state / source,
+              source=source,
               api_key=os.environ["ARTIFICIAL_ANALYSIS_API_KEY"],
               approved=re.findall(r"[^\s,]+", os.environ["APPROVE"]),
               dry_run=os.environ["DRY_RUN"] == "true",
               first_publication=os.environ["FIRST_PUBLICATION"] == "true",
               recheck_after=60,
           )
-          outcome = report["sources"]["artificial_analysis"]
+          outcome = report["sources"][source]
           print("Artificial Analysis", outcome["status"])
           for change in ("added", "corrected", "removed", "frozen"):
               print(change, len(outcome[change]))

@@ -4,6 +4,8 @@
 
 Who-Serves-What ranks models on a benchmark you choose and checks CoreWeave
 and Fireworks for supported bases, LoRA rank limits, and upload requirements.
+For a general comparison, [rank serverless bases with a free Artificial
+Analysis key](#compare-across-tasks).
 You can also [compare compatible hosts](#compare-hosts-for-a-workload)
 by cost, time to first token, and output speed for your workload.
 For inference or benchmark data, [find free and paid plans](#find-free-and-paid-plans)
@@ -173,10 +175,51 @@ comparison. Use `view="index"` to see published composite scores and how
 the publisher weights the results. In this view, `scope` takes the place
 of `task` as an optional filter.
 
-| Full scope name | Shorthand | Bundled index |
+| Full scope name | Shorthand | Index |
 | --- | --- | --- |
 | Compare models across domains | `general` | AA Intelligence Index |
 | Compare coding agents across tasks | `coding` | AA Coding Agent Index |
+
+Which of the models on Artificial Analysis’s [Intelligence
+Index](https://artificialanalysis.ai/leaderboards/models) can serve your
+own LoRA adapter? With a [free API key](https://artificialanalysis.ai/data-api/docs),
+read the index locally and use the [published host catalogs](#read-the-published-snapshot)
+to narrow the ranking to serverless deployments.
+
+```python
+import os
+
+from who_serves_what import artificial_analysis, rankings, refresh
+
+report = artificial_analysis.collect_models(
+    api_key=os.environ["ARTIFICIAL_ANALYSIS_API_KEY"]
+)
+scores = artificial_analysis.evaluations(report)
+hosts = refresh.reports(refresh.published())
+board = rankings.leaderboard(
+    view="index", scope="general", evaluations=scores,
+    reports=hosts.values(), deployment="serverless",
+)
+print(board["benchmark"], board["version"], board["source_date"])
+for row in board["ranked"]:
+    print(row["position"], row["model_version"], row["score"], row["hosts"])
+for row in board["unranked"]:
+    print(row["hosts"], row["reason"])
+```
+
+The collector reads every API page, so it can include models hidden by
+the website’s default filters. New models enter the general comparison
+automatically. Omit `reports` and `deployment` to rank all scored
+configurations. For the serverless ranking, a [reviewed
+match](DESIGN.md#artificial-analysis-scores) connects a particular release
+and reasoning setting to a host’s base ID. The score describes the original
+model at that setting. You still need to check the [adapter’s rank and
+targets](#interpret-the-result) and measure how it changes the result.
+
+This example reads AA once and writes no files. For a verified history,
+use the [private refresh](#artificial-analysis-scores). Without a key,
+the package includes OpenAI’s historical four-model comparison on
+AA Intelligence Index 5.0.2 and a dated coding agent comparison.
 
 ```python
 from who_serves_what import rankings
@@ -196,7 +239,8 @@ The `index` view has a breaking change. In calls to `rankings.leaderboard`
 and in custom `rankings.Evaluation` objects, change `task="general"` to
 `scope="general"` or `task="coding"` to `scope="coding"`. Index queries
 reject the `task` keyword. Read `board["scope"]` in place of `board["task"]`.
-The first positional argument still works.
+The first positional argument still works. This example uses the four
+models in [OpenAI’s launch table](https://openai.com/index/introducing-gpt-6-3-astra/).
 
 ```python
 from who_serves_what import rankings
@@ -1231,8 +1275,8 @@ Some changes wait for a maintainer:
 - A published table keeps its edition but its recorded method changes.
   Approve a wording correction only if the scores remain comparable.
   Give a different grading rule or harness its own edition.
-- A row of AA’s board changes its name, identifier, provider, variant,
-  harness version, or benchmark identifier, or loses a score.
+- A row of an AA board changes its name, identifier, creator, release date,
+  provider, variant, harness version, or benchmark identifier, or loses a score.
 
 A base whose ID a host renames counts as one removal and one addition. It
 waits only if the removal meets one of the first two rules, for example
@@ -1441,10 +1485,24 @@ assert again["snapshot"] == result["snapshot"]
 
 ### Artificial Analysis scores
 
-`artificial_analysis.collect` reads the AA Coding Agent Index and its
-component scores from AA’s [Data API](https://artificialanalysis.ai/data-api/docs).
-The endpoint requires a Pro or Commercial key. The collector follows the
-documented format and has not yet been run with a live key.
+Choose the source that covers your comparison. Both collectors follow
+AA’s [Data API](https://artificialanalysis.ai/data-api/docs). They have
+been tested offline. Live access with a key remains unverified.
+
+| Refresh source | Collector | Required key | Scores |
+| --- | --- | --- | --- |
+| `artificial_analysis_models` | `artificial_analysis.collect_models` | Free, Pro, or Commercial | [Intelligence Index](#compare-across-tasks) for all model configurations |
+| `artificial_analysis` | `artificial_analysis.collect` | Pro or Commercial | Coding Agent Index and its component scores |
+
+Each score keeps the decimal text AA sent, its page, and its JSON pointer.
+The free endpoint gives the published composite (`reported`) and only the
+major and minor version. For example, `5` means `5.0`. The API cannot
+identify a particular patch such as `5.0.2`. The coding agent index
+(`derived`) keeps its formula and inputs. Its collector rejects a board
+that mixes component editions or assigns the same benchmark different IDs.
+
+To check the general index and host catalogs together, run the following
+locally. Each changed source needs a second reading.
 
 ```python
 import os
@@ -1452,34 +1510,35 @@ import os
 from who_serves_what import rankings, refresh
 
 result = refresh.run(
-    refresh.load("data"),
     sources={
         "coreweave": {},
         "fireworks": {},
-        "artificial_analysis": {"api_key": os.environ["ARTIFICIAL_ANALYSIS_API_KEY"]},
+        "artificial_analysis_models": {
+            "api_key": os.environ["ARTIFICIAL_ANALYSIS_API_KEY"]
+        },
     },
 )
+if result["report"]["alerts"]:
+    raise RuntimeError("Check the private refresh report before ranking.")
+snapshot = result["snapshot"]
 board = rankings.leaderboard(
-    scope="coding", view="index",
-    evaluations=refresh.evaluations(result["snapshot"]),
+    scope="general", view="index", evaluations=refresh.evaluations(snapshot),
+    reports=refresh.reports(snapshot).values(), deployment="serverless",
 )
 ```
 
-Each score keeps the decimal text AA sent, with the page and the JSON
-pointer it came from. The index is marked `derived` and keeps its formula
-and inputs. The collector rejects a board that mixes component editions
-or gives the same benchmark different identifiers across rows.
-
 AA’s [Data Platform Terms](https://artificialanalysiscdn.com/legal/ProDataPlatformTerms.pdf)
 restrict redistribution and use in benchmarking products. The public workflow
-never requests AA’s board. `refresh.publication` omits AA’s records and their
+never requests either AA endpoint. `refresh.publication` omits the API records and their
 status and lists the reason under `withheld`. Credit Artificial Analysis
 wherever you show its scores.
 
-For authorized internal use, `refresh.private_board` checks the index and
-its components together. If the second read raises a new review item,
+For authorized internal use, `refresh.private_board` maintains a separate
+history for each board. If the second read raises a new review item,
 the refresh reports a failure and keeps the last accepted scores and dates.
-Give it a private directory with a single writer.
+Give each source a private directory with a single writer. New directories
+for these histories allow only the owner on POSIX systems. Check the
+permissions of any existing directory before using it.
 
 ```python
 import os
@@ -1487,16 +1546,21 @@ from pathlib import Path
 
 from who_serves_what import refresh
 
-folder = Path.home() / ".local/state/who-serves-what/board"
+source = "artificial_analysis_models"
+folder = Path.home() / ".local/state/who-serves-what" / source
 key = os.environ["ARTIFICIAL_ANALYSIS_API_KEY"]
-preview = refresh.private_board(folder, api_key=key, dry_run=True)
+preview = refresh.private_board(folder, source=source, api_key=key, dry_run=True)
 print(refresh.summary(preview))
 ```
 
 Use `first_publication=True` in place of `dry_run=True` once to start a new
 history. Omit both flags on later runs. Check the returned report’s `alerts`
 and read the accepted comparisons with
-`refresh.evaluations(refresh.load(folder))`. The report, responses, and
+`refresh.evaluations(refresh.load(folder))`. Earlier editions remain
+available. Use `rankings.leaderboards` to see them separately or specify
+`version` when requesting a single edition. For the paid coding agent
+board, use `source="artificial_analysis"` (the default) and select
+`scope="coding"` in the index view. The report, responses, and
 snapshot contain private data. [Configure the daily job](DESIGN.md#artificial-analysis-scores)
 in a private deployment to keep them on one runner.
 

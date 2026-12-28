@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import pkgutil
 import re
 import tempfile
@@ -27,6 +28,7 @@ from who_serves_what import (
     _smi,
     _sources,
     access,
+    artificial_analysis,
     coreweave,
     coverage,
     fireworks,
@@ -48,6 +50,7 @@ HOSTS = {
     fw.TRAINING: fw.TRAINING_TEXT,
 }
 KEY = {"artificial_analysis": {"api_key": "test-key"}}
+MODELS = "artificial_analysis_models"
 RAISED = "| `Lab/Base-v2.1` | 16 |"
 NEW = "| New/Model | 48 |"
 HEADER = "| Model ID (for API usage) | Maximum LoRA Rank |\n| - | - |\n"
@@ -2484,6 +2487,17 @@ class PrivateBoardTests(unittest.TestCase):
         self.assertIn("github.event.repository.visibility != 'private'", public)
         self.assertIn("${{ vars.WSW_PRIVATE_BOARD_RUNNER }}", job)
         self.assertIn("secrets.ARTIFICIAL_ANALYSIS_API_KEY", job)
+        self.assertIn(
+            "fromJSON(vars.WSW_PRIVATE_BOARD_SOURCES || '[\"artificial_analysis\"]')",
+            job,
+        )
+        self.assertIn("AA_SOURCE: ${{ matrix.source }}", job)
+        self.assertIn('source = os.environ["AA_SOURCE"]', job)
+        self.assertIn("state / source,", job)
+        self.assertIn("source=source,", job)
+        self.assertIn('report["sources"][source]', job)
+        self.assertIn("fail-fast: false", job)
+        self.assertNotIn("refresh.summary(", job)
         self.assertIn("refresh.private_board(", job)
         self.assertNotIn("upload-artifact", job)
         self.assertNotIn("git push", job)
@@ -2499,6 +2513,182 @@ class PrivateBoardTests(unittest.TestCase):
         before_checkout = steps.split("uses: actions/checkout@", 1)[0]
         self.assertIn('if [ "$GITHUB_REF" != "refs/heads/Dev" ]', before_checkout)
         self.assertIn("exit 1", before_checkout)
+
+
+class ModelRefreshTests(unittest.TestCase):
+    def run_models(self, previous, *readings, **options):
+        return refresh.run(
+            previous,
+            sources={MODELS: {"api_key": "test-key"}},
+            replay=[{"url": aa.MODELS, "text": json.dumps(r)} for r in readings],
+            **options,
+        )
+
+    def test_recheck_preserves_evidence_and_updates_the_leader_without_publication(
+        self,
+    ):
+        first = aa.models([aa.FLASH], total=2)
+        last = aa.models([aa.SMALL], page=2, total=2)
+        result = self.run_models(None, first, last, first, last, now=DAY[0])
+        snapshot = result["snapshot"]
+        self.assertEqual(statuses(result), {MODELS: "updated"})
+        self.assertNotIn("test-key", json.dumps(result))
+        self.assertEqual(set(snapshot["data"]), {MODELS})
+        rows = snapshot["data"][MODELS]["records"]
+        entry = next(r for r in rows if r["key"][-1] == aa.SMALL["id"])
+        (evidence,) = entry["evidence"]
+        self.assertEqual(evidence["quote"], "41")
+        self.assertEqual(
+            evidence["location"],
+            {"page": 2, "pointer": f"/data/0/evaluations/{aa.INDEX}"},
+        )
+        self.assertEqual(json.loads(result["bodies"][evidence["sha256"]]), last)
+        self.assertEqual(entry["basis"], "reported")
+        self.assertNotIn("derivation", entry)
+        public = refresh.publication(snapshot)
+        self.assertEqual(list(public["withheld"]), [MODELS])
+        self.assertEqual((public["data"], public["health"]), ({}, {}))
+        self.assertNotIn(aa.SMALL["name"], json.dumps(public))
+        with self.assertRaises(ValueError):
+            refresh.daily(snapshot, replay=[])
+
+        moved = aa.models([aa.SMALL, aa.FLASH])
+        check = self.run_models(snapshot, moved, now=DAY[1])
+        self.assertEqual(statuses(check), {MODELS: "current"})
+        self.assertEqual(check["snapshot"]["data"], snapshot["data"])
+        new = dict(aa.SMALL, evaluations={aa.INDEX: 51})
+        corrected = aa.models([new, aa.FLASH, aa.model("new", "New", "Lab", 49)])
+        for readings in ((corrected,), (corrected, moved)):
+            failure = self.run_models(snapshot, *readings, now=DAY[2])
+            self.assertEqual(statuses(failure), {MODELS: "failed"})
+            self.assertEqual(failure["snapshot"]["data"], snapshot["data"])
+        update = self.run_models(snapshot, corrected, corrected, now=DAY[2])
+        updated = update["snapshot"]
+        self.assertEqual(statuses(update), {MODELS: "updated"})
+        (change,) = update["report"]["sources"][MODELS]["corrected"]
+        self.assertEqual(change["changed"], {"score": ["41", "51"]})
+        self.assertEqual(change["previous"]["evidence"], [evidence])
+        self.assertEqual(change["current"]["evidence"][0]["quote"], "51")
+        (evaluation,) = refresh.evaluations(updated)
+        self.assertEqual(len(evaluation.results), 3)
+        best = rankings.leaderboard(
+            view="index", scope="general", evaluations=[evaluation]
+        )["ranked"][0]
+        self.assertEqual((best["model_version"], best["score"]), (aa.SMALL["name"], 51))
+        small = next(
+            r for r in evaluation.results if r.model_version == aa.SMALL["name"]
+        )
+        self.assertEqual(
+            small.base_ids,
+            (("Fireworks", "accounts/fireworks/models/inkling-2-small"),),
+        )
+
+    def test_missing_scores_identity_changes_and_new_editions_wait_for_review(self):
+        board = aa.models([aa.FLASH, aa.SMALL])
+        saved = self.run_models(None, board, board, now=DAY[0])["snapshot"]
+        for fields, reason in (
+            ({"id": "other"}, "identity_changed"),
+            ({"name": "Another release"}, "relabelled"),
+            ({"slug": "other"}, "configuration_changed"),
+            ({"model_creator": aa.SMALL["model_creator"]}, "configuration_changed"),
+            ({"release_date": "2026-12-15"}, "configuration_changed"),
+            ({"evaluations": {aa.INDEX: None}}, "missing_score"),
+        ):
+            with self.subTest(fields=fields):
+                changed = aa.models([{**aa.FLASH, **fields}, aa.SMALL])
+                held = self.run_models(saved, changed, now=DAY[1])
+                self.assertEqual(statuses(held), {MODELS: "held"})
+                self.assertIn(reason, {r["reason"] for r in held["report"]["review"]})
+                self.assertEqual(held["snapshot"]["data"], saved["data"])
+        later = aa.models([aa.SMALL], version=6)
+        held = self.run_models(saved, later, now=DAY[1])
+        review = held["report"]["review"]
+        self.assertEqual(
+            {r["reason"] for r in review}, {"new_edition", "retired_edition"}
+        )
+        approved = self.run_models(
+            saved, later, later, approved=[r["id"] for r in review], now=DAY[2]
+        )
+        data = refresh.evaluations(approved["snapshot"])
+        self.assertEqual(
+            {r.version: len(r.results) for r in data}, {"5.1": 2, "6.0": 1}
+        )
+        self.assertEqual(
+            rankings.catalog(view="index", evaluations=data)["general"],
+            {"AA Intelligence Index": ["5.1", "6.0"]},
+        )
+
+    def test_an_equal_value_from_another_metric_release_or_edition_fails(self):
+        board = aa.models([aa.FLASH, dict(aa.SMALL, evaluations={aa.INDEX: 48})])
+        source = refresh._SOURCES[MODELS]
+        for wrong in ("edition", "metric", "name", "creator", "row", "page", "base"):
+
+            def misread(wrong=wrong, **options):
+                report = artificial_analysis.collect_models(**options)
+                index = report["comparisons"][0]
+                row = index["results"][0]
+                place = row["evidence"]
+                if wrong == "edition":
+                    index["version"] = "5.1.1"
+                elif wrong == "metric":
+                    place["pointer"] = (
+                        "/data/0/evaluations/artificial_analysis_coding_index"
+                    )
+                    row["score"] = "79"
+                elif wrong == "name":
+                    row["model_version"] = aa.SMALL["name"]
+                elif wrong == "creator":
+                    row["details"]["creator_id"] = "wrong"
+                elif wrong == "row":
+                    place["pointer"] = place["pointer"].replace("/0/", "/1/")
+                elif wrong == "page":
+                    place["page"] = 2
+                else:
+                    row["base_ids"] = []
+                return report
+
+            with (
+                self.subTest(wrong=wrong),
+                patch.dict(
+                    refresh._SOURCES, {MODELS: source._replace(collect=misread)}
+                ),
+            ):
+                result = self.run_models(None, board, board)
+                self.assertEqual(statuses(result), {MODELS: "failed"})
+                self.assertIn(
+                    "No captured evidence", result["report"]["sources"][MODELS]["error"]
+                )
+
+    def test_private_histories_do_not_mix_free_and_paid_boards(self):
+        with tempfile.TemporaryDirectory() as parent:
+            folder = Path(parent) / "models"
+            board = aa.models([aa.FLASH])
+            replay = [{"url": aa.MODELS, "text": json.dumps(board)}] * 2
+            options = {"api_key": "test-key", "replay": replay, "source": MODELS}
+            preview = refresh.private_board(folder, dry_run=True, **options)
+            self.assertFalse(preview["alerts"])
+            self.assertFalse(folder.exists())
+            mask = os.umask(0o022)
+            try:
+                refresh.private_board(folder, first_publication=True, **options)
+            finally:
+                os.umask(mask)
+            if os.name == "posix":
+                self.assertEqual(folder.stat().st_mode & 0o077, 0)
+            saved = refresh.load(folder)
+            self.assertEqual(set(saved["data"]), {MODELS})
+            self.assertNotIn("test-key", json.dumps(saved))
+            for source in (
+                "artificial_analysis",
+                "fireworks",
+                "openai_launch",
+                "unknown",
+            ):
+                with self.subTest(source=source), self.assertRaises(ValueError):
+                    refresh.private_board(
+                        folder, api_key="test-key", source=source, replay=[]
+                    )
+            self.assertEqual(refresh.load(folder), saved)
 
 
 class ScoreRefreshTests(unittest.TestCase):
@@ -2951,7 +3141,7 @@ class ScoreRefreshTests(unittest.TestCase):
             ),
             (
                 good.replace("66.16", "0." + "1" * 5000),
-                "Unexpected score in the coding agent board",
+                "Unexpected score in the AA response",
             ),
             ("[" * 100000, "Invalid JSON from the coding agent board"),
         ]:
@@ -3194,6 +3384,7 @@ class InventoryTests(unittest.TestCase):
                 "coreweave": "daily",
                 "fireworks": "daily",
                 "artificial_analysis": "on_demand",
+                "artificial_analysis_models": "on_demand",
                 "qwen_card": "daily",
                 "openai_launch": "daily",
                 "agent_board_capture": "on_demand",
@@ -3255,7 +3446,8 @@ class InventoryTests(unittest.TestCase):
             if row["refreshed"] != "by_hand"
         }
         self.assertEqual(
-            {*collectors, *published_tables._TABLES, *coverage.sources()}, collected
+            {*collectors, MODELS, *published_tables._TABLES, *coverage.sources()},
+            collected,
         )
         for name, feed in coverage.sources().items():
             self.assertEqual(self.entries()[name]["url"], feed["url"])
@@ -3737,12 +3929,22 @@ class InventoryTests(unittest.TestCase):
                 self.assertIn(entry[told_as] or "", row)
             self.assertTrue(row.endswith(f"| {' '.join(entry['manual_steps'])} |"))
         self.assertIn("| daily | 2026-12-20 | 1 of 1 | 2 serverless offers |", table[2])
-        self.assertIn("| on demand. The API needs", table[4])
-        self.assertIn("published copy. | never |  |  | AA's other boards", table[4])
+        by_source = {
+            entry["source"]: row for row, entry in zip(table[2:], report["inventory"])
+        }
+        self.assertIn("| on demand. The API needs a Free", by_source[MODELS])
+        self.assertIn("Check new host matches", by_source[MODELS])
+        self.assertIn(
+            "| on demand. The API needs a Pro", by_source["artificial_analysis"]
+        )
+        self.assertIn(
+            "published copy. | never |  |  | AA's other boards",
+            by_source["artificial_analysis"],
+        )
         day = refresh.bundled()["health"]["qwen_card"]["confirmed_at"][:10]
         runs = r"\d+ of \d+[^|]*"
         holds = r"\d+ comparisons?, \d+ results"
-        self.assertRegex(table[5], rf"\| {day} \| {runs}\| {holds} \|")
+        self.assertRegex(by_source["qwen_card"], rf"\| {day} \| {runs}\| {holds} \|")
         for rule_url in {r.source_url for r in access.PUBLISHED}:
             (row,) = [line for line in table if f"]({rule_url})" in line]
             self.assertIn("| by hand. ", row)
