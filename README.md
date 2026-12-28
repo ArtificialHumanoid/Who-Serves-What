@@ -8,7 +8,9 @@ You can also [compare compatible hosts](#compare-hosts-for-a-workload)
 by cost, time to first token, and output speed for your workload.
 For inference or benchmark data, [find free and paid plans](#find-free-and-paid-plans)
 that include the features you need.
-For hosted models, [check access requirements](#check-model-access)
+For hosted models, [compare API prices](#compare-api-prices),
+[check aggregator coverage](#compare-aggregator-coverage), and
+[check access requirements](#check-model-access)
 by provider, product, model version, and tier. You can also
 [look up provider terms](#check-provider-terms) for the intended use.
 It offers a Python alternative to
@@ -398,7 +400,108 @@ assert not plans.catalog(endpoint="/api/v2/language/agents/coding",
 Use `as_of="2026-12-27"` to reproduce the examples as checked on that
 date. Pass your own [dated plans](DESIGN.md#free-and-paid-plans) in
 `plans=` to replace the bundle. The cost of reading AA’s prices is
-separate from [what an inference provider charges](#compare-hosts-for-a-workload).
+separate from [what an inference provider charges](#compare-api-prices).
+
+## Compare API prices
+
+What would the same requests cost through each route? This offline example
+uses the [four GPT-6 Luna offers](DESIGN.md#hosted-api-pricing) checked in
+December 2026. No adapter, account, or inference call is required.
+
+```python
+from fractions import Fraction
+from who_serves_what import pricing
+
+def prices(**requirements):
+    return pricing.compare("gpt-6-luna", [pricing.Request(10_000, 1_000)],
+                           quotes=pricing.LUNA, **requirements)
+
+now = prices()["ranked"]
+assert [row["position"] for row in now] == [1, 1, 3]
+assert Fraction(*now[0]["total"]) == Fraction("0.00150")
+(us,) = prices(geography="US")["ranked"]
+assert us["offer"]["provider_id"] == "us.openai.gpt-6-luna"
+assert Fraction(*us["total"]) == Fraction("0.00165")
+later = prices(max_batch_hours=24)["ranked"][0]
+assert later["offer"]["tier"] == "Batch"
+assert Fraction(*later["total"]) == Fraction("0.00075")
+```
+
+Each `Request` gives total input and billed output. For example,
+`Request(10_000, 1_000, cache_read=3000, cache_write=2000, reasoning=400)`
+bills 5,000 uncached input tokens, 3,000 reads, 2,000 writes, and 1,000
+output tokens. The output already includes the 400 reasoning tokens.
+Pass one request per prompt so each selects its own context band.
+
+By default only synchronous offers qualify. Set `tier="Batch"` and
+`max_batch_hours=24` to require Batch. Adding `pricing.FLEX` to the quotes
+offers a separate choice at the same rates. A geographic filter requires
+an exact match. `default` offers no guarantee of US-only processing.
+
+Inspect `excluded` for unmet requirements and `unranked` for conflicting
+quotes, different currencies, or missing prices. Each ranked row gives
+the source and schedule in `quote` and a breakdown in `requests`. Recover
+exact amounts with `Fraction(*pair)` from `total` and each entry in `costs`.
+For serving your own adapter, [check compatibility and compare hosts](#compare-hosts-for-a-workload).
+
+## Compare aggregator coverage
+
+Which catalogs identify the routes you need and show enough prices to
+cost your requests? Start with the four short-context offers in the
+[December 25 comparison](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/17).
+The reference quotes come from the providers. The listings come from
+separate checks of the catalogs.
+
+```python
+from dataclasses import replace
+from who_serves_what import coverage, pricing, refresh
+
+def compare(snapshot):
+    return coverage.compare(snapshot, [pricing.Request(10_000, 1_000)],
+                            references=pricing.LUNA)
+
+run = coverage.refresh(coverage.LUNA)
+snapshot = run["snapshot"]
+before = compare(snapshot)
+router = before["aggregators"]["OpenRouter"]
+assert (router["identified"], router["complete"], router["total"]) == (4, 4, 4)
+for feed in before["surfaces"]:
+    if feed["aggregator"] == "OpenRouter":
+        print(feed["surface"], feed["complete"], feed["total"])
+
+# Simulate a confirmed empty US listing on the next check.
+us = next(c for c in coverage.LUNA if c.surface == "us")
+empty = replace(us, retrieved_at="2026-12-28T12:00:00Z", observed_on=None,
+                evidence_url=None, revision="example-2", listings=())
+later = coverage.refresh([empty], previous=snapshot)
+after = compare(later["snapshot"])
+(loss,) = coverage.changes(before, after)["lost"]
+assert loss["target"]["offer"]["provider_id"] == "us.openai.gpt-6-luna"
+```
+
+OpenRouter’s global feed accounts for two offers. Its US feed and Batch
+listing each add one. See `offers` in each group for the exact gaps, the
+source rows, and missing or conflicting charges. `models` records presence
+even when a route is ambiguous. `complete` counts targets with a complete,
+consistent price for this workload. A request that uses cache reads needs
+more evidence than the two rates recorded in the December 25 check.
+
+To compare a different provider mix, pass `coverage.GEMINI` to
+`coverage.refresh` and `references=[coverage.FLASH]` to `coverage.compare`.
+The Gemini 3.8 Flash example uses Google’s December 2026 text rates.
+A marketplace’s list price alone cannot identify who serves a request.
+
+Keep coverage history in its own directory. Use `refresh.save(run, path)`,
+`snapshot = refresh.load(path)`, and `refresh.inventory(snapshot)`.
+Pass new `coverage.Check` records to `coverage.refresh` with `previous=snapshot`.
+An omitted feed keeps its last reading. An empty successful check confirms
+absence. If a check fails, set `error` and supply no listings. The last
+confirmation stays available under `last_confirmed`. Pass `now=` with an
+offset to assess freshness on a later date.
+
+These [reviewed snapshots](DESIGN.md#aggregator-coverage) work offline.
+They establish what a catalog showed on the recorded date. Check the
+provider for direct billing, access, and current availability.
 
 ## Check model access
 
@@ -1218,6 +1321,8 @@ compared and what the check cannot see.
 `refresh.inventory` lists every source with how often it is refreshed, what it
 covers, and which steps a maintainer does. The bundled tables are listed as the
 package ships them, unless the snapshot records runs of its own for them.
+With a [coverage snapshot](#compare-aggregator-coverage), it lists just
+the checked catalogs, one entry per model and surface.
 
 ```python
 from who_serves_what import refresh

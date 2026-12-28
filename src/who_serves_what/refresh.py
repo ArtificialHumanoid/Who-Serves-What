@@ -1064,6 +1064,38 @@ def private_board(
     return result["report"]
 
 
+def _health(state, status, now, captures, error, *, waiting=(), approved=()):
+    """Advance one source's history while retaining the last confirmed evidence."""
+    confirmed = status in _CONFIRMED
+    return {
+        "status": "current" if confirmed else status,
+        "checked_at": now,
+        "confirmed_at": now if confirmed else state.get("confirmed_at"),
+        "failing_since": None if confirmed else state.get("failing_since") or now,
+        "failures": 0 if confirmed else state.get("failures", 0) + 1,
+        "error": error,
+        "review": list(waiting),
+        "approved": list(approved),
+        "captures": (
+            [_receipt(capture) for capture in captures]
+            if confirmed
+            else state.get("captures", [])
+        ),
+        # A snapshot from before this record has none, so it starts here.
+        "runs": [
+            *state.get("runs", ()),
+            {
+                "at": now,
+                "status": status,
+                # A source without any confirmation waits since its first run.
+                "unconfirmed_since": state.get("confirmed_at")
+                or state.get("failing_since")
+                or now,
+            },
+        ][-_RUNS_RECORDED:],
+    }
+
+
 def run(
     accepted=None,
     *,
@@ -1116,6 +1148,8 @@ def run(
     """
     if accepted is not None:
         _validate(accepted, ValueError)
+        if "coverage_at" in accepted:
+            raise ValueError("Use coverage.refresh for price coverage snapshots")
     moment = _instant(utc_now() if now is None else now)
     now = moment.isoformat()
     if isinstance(sources, str):
@@ -1208,37 +1242,18 @@ def run(
             # stand, and an approval of one of them waits for the source.
             outcome["approved"] = sorted(kept | approved & set(waiting))
             waiting = [mark for mark in waiting if mark not in approved]
-        current_state = status in _CONFIRMED
-        health[name] = {
-            "status": "current" if current_state else status,
-            "checked_at": now,
-            "confirmed_at": now if current_state else state.get("confirmed_at"),
-            "failing_since": None
-            if current_state
-            else state.get("failing_since") or now,
-            "failures": 0 if current_state else state.get("failures", 0) + 1,
-            "error": outcome["error"],
-            "review": waiting,
-            "approved": outcome["approved"],
-            "captures": (
-                [_receipt(capture) for capture in log[:confirmed]]
-                if current_state
-                else state.get("captures", [])
-            ),
-            # A snapshot from before this record has none, so it starts here.
-            "runs": [
-                *state.get("runs", ()),
-                {
-                    "at": now,
-                    "status": status,
-                    # A source without any confirmation waits since its first run.
-                    "unconfirmed_since": state.get("confirmed_at")
-                    or state.get("failing_since")
-                    or now,
-                },
-            ][-_RUNS_RECORDED:],
-        }
-        confirmed_layout = outcome.get("smi") if current_state else state.get("smi")
+        health[name] = _health(
+            state,
+            status,
+            now,
+            log[:confirmed],
+            outcome["error"],
+            waiting=waiting,
+            approved=outcome["approved"],
+        )
+        confirmed_layout = (
+            outcome.get("smi") if status in _CONFIRMED else state.get("smi")
+        )
         if confirmed_layout:
             health[name]["smi"] = confirmed_layout
         pending += outcome["review"]
@@ -1716,6 +1731,40 @@ def _terms_source(name, checks):
     }
 
 
+def _catalog_source(name, state, part):
+    """Describe a hand-checked feed and its separate confirmation history."""
+    attempt = state["attempt"]
+    latest = state["captures"][0] if part else None
+    return {
+        "source": name,
+        "title": " / ".join(
+            attempt[key] for key in ("aggregator", "surface", "model_version")
+        ),
+        "url": attempt["source_url"],
+        "refreshed": "by_hand",
+        "reason": "A reader identifies the route and tier stated in each listing.",
+        "leaves_out": "Model access, availability, and performance.",
+        "manual_steps": [
+            "Check the whole surface for this version and record the source revision.",
+            "Record an error if any required part of the listing could not be checked.",
+        ],
+        "status": state["status"],
+        "stale": state["stale"],
+        "confirmed_at": state["confirmed_at"],
+        "accepted_at": part and part["accepted_at"],
+        "source_date": latest and latest["observed_on"],
+        "runs": _frequency(state["runs"]),
+        "covers": part
+        and {
+            "offerings": {},
+            "unsettled": 0,
+            "comparisons": [],
+            "listings": len(part["records"][0]["value"]["listings"]),
+        },
+        "waiting": [],
+    }
+
+
 def inventory(snapshot=None):
     """
     List every source: how often it is refreshed, what it covers, and what stays manual.
@@ -1728,6 +1777,8 @@ def inventory(snapshot=None):
       this package ships them. Access rules, plans, and provider terms always come
       from the package.
       Any other source that it lacks has `None` for its dates and counts.
+      A separate `coverage.refresh` snapshot lists just its catalog checks,
+      with their run counts and most recently confirmed listing counts.
 
     # Returns
     - A JSON-compatible list with one dictionary per source.
@@ -1757,6 +1808,11 @@ def inventory(snapshot=None):
       by check. These manual readings have no collector run history.
     """
     snapshot = {"data": {}, "health": {}} if snapshot is None else snapshot
+    if "coverage_at" in snapshot:
+        return [
+            _catalog_source(name, state, snapshot["data"].get(name))
+            for name, state in sorted(snapshot["health"].items())
+        ]
     found = []
     policies = terms._by_source(terms.PUBLISHED)
     for name in dict.fromkeys(

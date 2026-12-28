@@ -43,6 +43,8 @@
     - [How sources are tracked](#how-sources-are-tracked)
   - [Work that remains](#work-that-remains)
 - [Provider comparisons](#provider-comparisons)
+  - [Hosted API pricing](#hosted-api-pricing)
+  - [Aggregator coverage](#aggregator-coverage)
   - [Eligibility](#eligibility)
   - [Cost and performance](#cost-and-performance)
 
@@ -1623,8 +1625,9 @@ to new formats. The maintainer also reviews the
 and chooses which readings to ship with the package. Daily corrections
 reach snapshot readers without a package release or manual transcription.
 
-Prices and measurements for [provider comparisons](#provider-comparisons) come
-from the caller and have no entry.
+Callers supply adapter prices and measurements for
+[provider comparisons](#provider-comparisons). The separate
+[catalog inventory](#aggregator-coverage) counts listings checked by hand.
 
 ### Publication
 
@@ -2061,6 +2064,133 @@ evidence. Callers supply one dated observation per host, base ID,
 deployment, and metric. Each comparison keeps the collector's sources
 and check time separate from the source and date of each quote or
 measurement. The comparison makes no inference requests.
+
+### Hosted API pricing
+
+[Issue #16](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/16)
+asks how much an ordinary hosted workload costs. The
+[offline example](README.md#compare-api-prices) uses the four offers
+recorded on 25 December 2026. We checked the schedules again on
+27 December. The table gives USD per million text tokens up to and
+including 272,000 input tokens.
+
+| Provider and tier | ID or profile | Input | Read | Write | Output |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [OpenAI Standard][luna] | `gpt-6-luna` | 0.10 | 0.01 | 0.125 | 0.50 |
+| [Bedrock Global][luna-aws] | `global.openai.gpt-6-luna` | 0.10 | 0.01 | 0.125 | 0.50 |
+| [Bedrock US][luna-aws] | `us.openai.gpt-6-luna` | 0.11 | 0.011 | 0.1375 | 0.55 |
+| [OpenAI Batch][luna-batch] | `gpt-6-luna` | 0.05 | 0.005 | 0.0625 | 0.25 |
+
+Each [quote](src/who_serves_what/pricing.py) records its retrieval time.
+An unknown effective date stays blank. The caller selects the schedules
+that apply on the billing date. Give distinct `Offer` values for different
+providers, native IDs, channels, geographies, or tiers on a version.
+Use the gateway’s name as `channel` for a resale quote. Both OpenAI prices
+above omit any regional premium. The Bedrock US rates already include it.
+[Flex][luna-flex] can take longer or lack capacity. Its matching prices
+tell us nothing about support for a 24-hour Batch job.
+
+Supply exact `Rates` per `per_tokens` and a fixed `fee` per request.
+The default fee is zero. Use `None` for an unknown applicable charge.
+The library performs no currency conversion. It ranks exact sums with the
+same [competition ranks](#exact-arithmetic-and-reporting-precision)
+as other comparisons. Missing unused rates cost zero. A missing rate
+for any billed unit leaves the whole workload unranked.
+
+A flat quote uses `short` alone. For two bands, set `threshold` to an
+input token count and `boundary` to the band that includes it. On Luna
+the 272,001st input token doubles all input and cache rates and multiplies
+the output rate by 1.5 for the entire request. Two 150,000-token prompts
+both keep the lower rates. If `whole_request=False`, the comparison leaves
+long requests unranked. Aggregate counts alone cannot allocate cache reads
+and writes across a marginal threshold.
+
+[luna]: https://developers.openai.com/api/docs/models/gpt-6-luna
+[luna-aws]: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-luna.html
+[luna-batch]: https://developers.openai.com/api/docs/guides/batch/
+[luna-flex]: https://developers.openai.com/api/docs/guides/flex-processing
+
+### Aggregator coverage
+
+The [offline comparison](README.md#compare-aggregator-coverage) starts with
+dated [provider quotes](#hosted-api-pricing). A target pairs an offer with
+one context band used by the workload. The threshold, inclusive boundary,
+and whether the rate applies to the whole request belong to that band.
+Repeated requests in one band count once. A workload crossing the Luna
+threshold has eight targets across four routes.
+
+The [December 25 field report](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/17)
+records these results for a prompt with uncached input and billed output.
+The [fixtures](src/who_serves_what/_listings.py) preserve the day of the
+observations separately from the retrieval time and SHA-256 of the report’s
+UTF-8 body. The original catalog check times within that day are unknown.
+
+| Catalog | Identified | Complete | What the check found |
+| --- | ---: | ---: | --- |
+| OpenRouter | 4/4 | 4/4 | The [global feed](https://openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints) covers Standard and Bedrock Global. The [US feed](https://us.openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints) adds Bedrock US. [Batch](https://openrouter.ai/openai/gpt-6-luna%3Abatch) has a separate listing. |
+| [Sovyron](https://sovyron.com/models/gpt-6-luna/) | 3/4 | 3/4 | Standard and both named Bedrock profiles. |
+| [Vercel AI Gateway](https://ai-gateway.vercel.sh/v1/models/openai/gpt-6-luna/endpoints) | 2/4 | 2/4 | Standard and the explicit US override in `inference_regions`. The base price matches Global, but that identification is derived. |
+| [Benchmark Heaven](https://benchmarkheaven.com/api/models/gpt-6-luna) | 2/4 | 2/4 | Standard and Bedrock Global via OpenRouter. |
+| [Artificial Analysis](https://artificialanalysis.ai/models/gpt-6-luna/providers) | 1/4 | 1/4 | Standard. Flex has the Batch price but different terms. |
+| [Pareto Inference](https://paretoinference.com/providers) and [Hugging Face](https://router.huggingface.co/v1/models) | 0/4 each | 0/4 each | No Luna listing found in either checked catalog. |
+
+`Check` describes one catalog surface and model. Supply its URL, time,
+row or field location, and revision or content hash. Use `upstream` to
+name the original feed for a republication. Within a check, give each
+`Listing` its own location and the fields it supplies. A target is the
+route being compared. A listing for that target is evidence for its
+own channel. In particular, a gateway’s price cannot confirm a direct bill.
+
+`coverage.compare` unions surfaces by aggregator. The report counts
+distinct models present, explicit targets, and complete prices.
+Each target keeps its evidence and names the distinct origins of verified
+matches. An OpenRouter row reprinted by Benchmark Heaven has one origin.
+
+- A model name alone counts toward presence. An ambiguous mapping or
+  a route derived from a matching price gets no identification credit.
+- One explicit listing must price **every** applicable component in the
+  band. Normalize rates by their token units before comparing them.
+  Partial listings stay separate. A conflicting currency or rate leaves
+  the target identified but outside the complete count. A complete price
+  without enough reference prices to verify it is `unverified`.
+- A model with no check is `unchecked`. A successful empty check means
+  `missing`. A failed or stale check cannot establish absence. Other
+  current surfaces can still identify a target.
+
+The second example uses [Google’s paid Gemini 3.8 Flash text prices](https://aistudio.google.com/docs/pricing#gemini-3.8-flash)
+through December 31, 2026. The [OpenRouter endpoint](https://openrouter.ai/api/v1/models/google/gemini-3.8-flash/endpoints)
+identifies Google AI Studio. [MartLLM](https://api.martllm.com/v1/models/google/gemini-3.8-flash)
+shows the maker’s list price and a price for the current pool of sellers.
+On December 27 its `price_basis` was `offers_now`. Neither the list price
+nor the pool price names a fixed serving route. A change to the pool
+price between checks need not contradict the maker’s quote.
+
+`coverage.refresh` takes reviewed checks and uses the [refresh history](#records-and-evidence)
+for each surface. One record holds all its listings for a version, so
+an empty reading is explicit. Corrections retain the previous values and
+evidence. An unchanged reading advances the confirmation date. A failure
+retains the earlier date and prices. The default comparison time is the
+latest check. After seven days, or a caller’s `stale_after` interval,
+the surface leaves current coverage. Day-only observations age by UTC day.
+These checks are separate from the scheduled collectors. Save the local
+snapshot to replay it. The public copy omits these catalogs.
+
+`coverage.changes` compares the same workload across two reports. It
+separates reference additions and removals from changes in the shared
+targets, both per surface and across the aggregator. A change from
+verified to failed appears as a change in evidence. After an outage the
+next successful check compares against the last confirmation.
+
+For example, if the US feed drops a route while the global feed is stale
+or unavailable, the report shows a loss on the US feed immediately.
+The snapshot keeps the route’s identity in `pending_losses` without
+counting its old price toward current coverage. The aggregator records
+a loss once all its feeds for that model confirm absence. If a feed
+lists the route again before then, the report shows no addition for
+the aggregator.
+
+This comparison requires a baseline. A first check that failed or
+produced only a possible match leaves `last_identified` unknown.
 
 ### Eligibility
 
