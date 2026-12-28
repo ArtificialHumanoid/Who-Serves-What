@@ -14,7 +14,7 @@ on:
         type: string
         default: ""
       first_publication:
-        description: Start a new public or private snapshot history if missing
+        description: Start any missing snapshot histories in this deployment
         type: boolean
         default: false
   pull_request:
@@ -34,11 +34,11 @@ concurrency:
 jobs:
   collect:
     name: Collect and check
-    # On a private deployment, a schedule on the wrong branch would skip both
-    # jobs. Run the hosted branch check in that case. It fails before checkout.
+    # On a private deployment, a schedule on the wrong branch would skip the
+    # local jobs. Run the hosted branch check then. It fails before checkout.
     if: >-
       github.event.repository.visibility != 'private' ||
-      vars.WSW_PRIVATE_BOARD_RUNNER == '' ||
+      (vars.WSW_PRIVATE_BOARD_RUNNER == '' && vars.WSW_PRIVATE_CATALOG_RUNNER == '') ||
       (github.event_name == 'schedule' && github.ref != 'refs/heads/Dev')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -317,4 +317,44 @@ jobs:
               print(item["id"], item["reason"])
           if report["alerts"]:
               raise SystemExit("The private board needs review. See the report on the runner.")
+          PY
+
+  private-catalogs:
+    name: Refresh local price catalogs
+    if: >-
+      github.event.repository.visibility == 'private' &&
+      vars.WSW_PRIVATE_CATALOG_RUNNER != '' &&
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/Dev'
+    runs-on: [self-hosted, linux, "${{ vars.WSW_PRIVATE_CATALOG_RUNNER }}"]
+    timeout-minutes: 15
+    steps:
+      - name: Require the exact publishing branch
+        run: test "$GITHUB_REF" = refs/heads/Dev
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the catalogs and verify the local copy
+        timeout-minutes: 12
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          FIRST_PUBLICATION: ${{ inputs.first_publication }}
+          PYTHONPATH: src
+        run: |
+          umask 077
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import os
+          from pathlib import Path
+
+          from who_serves_what import coverage
+
+          state = Path.home() / ".local/state/who-serves-what" / os.environ["GITHUB_REPOSITORY_ID"]
+          report = coverage.update(
+              state / "catalogs",
+              dry_run=os.environ["DRY_RUN"] == "true",
+              first_publication=os.environ["FIRST_PUBLICATION"] == "true",
+          )
+          for name, outcome in report["sources"].items():
+              print("-", name, outcome["status"])
+          if report["alerts"]:
+              raise SystemExit("Check the local catalog report on the runner.")
           PY

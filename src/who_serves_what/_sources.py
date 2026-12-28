@@ -85,8 +85,8 @@ def _replayable(capture):
     return isinstance(capture.get("url"), str) and isinstance(body, str)
 
 
-def saved_responses(captures):
-    """Group saved captures by address so a replay can serve them in order."""
+def saved_responses(captures, *, repeat=True):
+    """Replay captures by address in order, optionally cycling through them."""
     saved = defaultdict(list)
     for capture in captures:
         if not _replayable(capture):
@@ -94,7 +94,8 @@ def saved_responses(captures):
                 "Each saved response needs a url and either text or an error"
             )
         saved[capture["url"]].append(capture)
-    return {address: cycle(responses) for address, responses in saved.items()}
+    sequence = cycle if repeat else iter
+    return {address: sequence(responses) for address, responses in saved.items()}
 
 
 class _Captures(list):
@@ -112,8 +113,8 @@ def capturing(saved=None):
 
     # Parameters
     - `saved`: the result of `saved_responses`. It replaces the network. Each
-      address serves its saved responses in order and starts over after the
-      last one. A saved capture with an `error` fails that read again.
+      address serves its saved responses in order and by default starts over
+      after the last one. A saved capture with an `error` fails that read again.
 
     # Returns
     - The list that receives one capture per read, with the address, the
@@ -134,9 +135,8 @@ def capturing(saved=None):
 
 def _replay(address, saved):
     """Return the next saved text for an address, or the reason it cannot be read."""
-    if address not in saved:
+    if address not in saved or (capture := next(saved[address], None)) is None:
         return None, f"No saved response for {address}", utc_now()
-    capture = next(saved[address])
     retrieved_at = capture.get("retrieved_at") or utc_now()
     if "error" in capture:
         return None, capture["error"], retrieved_at

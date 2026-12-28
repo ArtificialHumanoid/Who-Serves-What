@@ -45,6 +45,7 @@
 - [Provider comparisons](#provider-comparisons)
   - [Hosted API pricing](#hosted-api-pricing)
   - [Aggregator coverage](#aggregator-coverage)
+    - [Collecting price catalogs](#collecting-price-catalogs)
   - [Eligibility](#eligibility)
   - [Cost and performance](#cost-and-performance)
 
@@ -1321,7 +1322,8 @@ that publication’s revision. The package keeps its dated readings.
 The [weekly check](#newer-benchmark-versions-and-models) compares all four
 tables with the package and looks for newer editions. The separate
 [private job](#artificial-analysis-scores) follows AA’s live coding agent
-board. [Issue #5](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/5)
+board. A second private job [checks price catalogs](#collecting-price-catalogs).
+[Issue #5](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/5)
 tracks the rollout.
 
 ### Records and evidence
@@ -1582,7 +1584,7 @@ run on December 25, 2026, and the shipped copy of the dated agent board.
 | [Benchmark Heaven’s capture of AA’s coding agent board][capture] | On demand | 4 comparisons with 16 results | 74 of the 78 agent setups in the capture |
 | [Human labels of XSTest answers][labels] | Daily | 2 comparisons with 8 results | The file with GPT-4’s answers, and in the other four files refusals of harmless prompts, answers to harmful ones, and partial refusals |
 
-The inventory also lists five sources checked `by_hand`. The [Codex
+The inventory also lists seven sources checked `by_hand`. The [Codex
 access table][daybreak-table] and [Responses API guide][daybreak-api]
 each account for 9 rules covering 3 models on December 16, 2026, and
 99 rules covering 11 models on December 22. Each rule counts once,
@@ -1627,7 +1629,9 @@ reach snapshot readers without a package release or manual transcription.
 
 Callers supply adapter prices and measurements for
 [provider comparisons](#provider-comparisons). The separate
-[catalog inventory](#aggregator-coverage) counts listings checked by hand.
+[catalog inventory](#collecting-price-catalogs) counts collected and
+manually reviewed listings. The general inventory names each available
+feed. The coverage snapshot supplies its own run history.
 
 ### Publication
 
@@ -1741,7 +1745,7 @@ The public snapshot quotes the relevant rows, cells, and counts.
   push.
 - **Withheld sources.** The public job refuses a previous snapshot with
   restricted or unknown sources before collection. Its report and staging
-  artifact are public too. The private job keeps its own history.
+  artifact are public too. Each private job keeps its own history.
 
 ### Published tables
 
@@ -1920,9 +1924,9 @@ separate private deployment.
    as a secret there. Restrict access to the authorized reader. If the
    default branch changes, the next scheduled run fails its branch check
    before checkout.
-2. Run **Refresh** manually from `Dev` with `dry_run`. Only the private
-   job runs. It skips pull requests, writes no snapshot during a dry run,
-   and sends only the status, counts, review IDs, and reasons to the
+2. Run **Refresh** manually from `Dev` with `dry_run`. Only the configured
+   private jobs run. The board job skips pull requests, writes no
+   snapshot during a dry run, and sends only the status, counts, review IDs, and reasons to the
    summary. Inspect the proposed rows on the runner with the
    [private preview](README.md#artificial-analysis-scores).
 3. Start an empty history once with `first_publication`. The job stores
@@ -1971,16 +1975,16 @@ Ever calls it an adapter, which has nothing to do with a LoRA adapter.
 | | Benchmark Heaven | Every Eval Ever | Who-Serves-What |
 | --- | --- | --- | --- |
 | Schedule | Daily at 05:17 UTC, with a dry-run option. A price watch can start another run that reads prices only | Daily at 03:17 UTC, and on demand for one source or all, with a dry-run option. Each source is due daily or weekly | Daily at 06:23 UTC and on demand. Pull requests run the public checks without publishing. A [weekly check](#newer-benchmark-versions-and-models) publishes nothing |
-| Sources | The benchmark boards and vendor reports in its registry, DesignArena’s boards, Epoch’s capability scores, usage statistics from OpenRouter and Chutes, OpenRouter’s table of its providers’ data policies, and prices from OpenRouter and 16 provider catalogs | 28 scheduled collectors for leaderboards and other published results. It lists no provider’s offers | Two host catalogs and three tables in the public job. AA’s live board in a private deployment. The weekly check reads all four tables and Every Eval Ever’s records. A maintainer checks access policies, plans, and provider terms |
+| Sources | The benchmark boards and vendor reports in its registry, DesignArena’s boards, Epoch’s capability scores, usage statistics from OpenRouter and Chutes, OpenRouter’s table of its providers’ data policies, and prices from OpenRouter and 16 provider catalogs | 28 scheduled collectors for leaderboards and other published results. It lists no provider’s offers | Two host catalogs and three tables in the public job. AA’s live board and nine price feeds in optional private jobs. The weekly check reads all four tables and Every Eval Ever’s records. A maintainer checks access policies, plans, and provider terms |
 | Evidence | Captured response bodies, each with its address, time, and hash. Each observation adds its dates and its [location in the source][observations] | Captured responses, each with its address, size, and hash, in a private dataset. For a source already hosted at a fixed revision, only the address and the revision. A public record names its source, the retrieval time, and the run that added it | The address, time, hash, location, and quoted row, cell, number, or count in each record. Only a private run stores the pages |
-| Checking a value | A program compares every number from its main sources, such as OpenRouter and AA’s coding agent board, with the captured body. A producer model and a critic model from another family review the collector of each main source with one or two example rows, each changed score of the other boards in the registry, and each vendor claim. If the review gives no usable answer, the program’s check suffices for a main source. Prices from the provider catalogs and Epoch’s scores get neither check in the repository’s code | A validator checks the format, and that each score lies within the range given for its metric. A few collectors also check a score against the source’s own counts, outputs, or logs. No step for all sources compares a score with the captured response | Every quoted location is read again in the captured page, and a second read has to agree. No model takes part |
+| Checking a value | A program compares every number from its main sources, such as OpenRouter and AA’s coding agent board, with the captured body. A producer model and a critic model from another family review the collector of each main source with one or two example rows, each changed score of the other boards in the registry, and each vendor claim. If the review gives no usable answer, the program’s check suffices for a main source. Prices from the provider catalogs and Epoch’s scores get neither check in the repository’s code | A validator checks the format, and that each score lies within the range given for its metric. A few collectors also check a score against the source’s own counts, outputs, or logs. No step for all sources compares a score with the captured response | The host and benchmark checks read each quoted location in the capture and compare two readings. The price collectors validate catalog fields and recheck withdrawals. No model takes part |
 | Reordered tables | Unique identities survive reordering. A missing identity fails unless a reviewed record withdraws it, and a duplicate fails unless its rows are unchanged | The order of a list does not matter when a record is compared with earlier ones. A record that stores its rank counts as new when the rank changes. Two records in one run that differ only in ID and retrieval time fail it | Unique identities survive reordering, and duplicates fail. A row that a host or AA’s board no longer lists counts as withdrawn after a second read. A published table that lacks a described row fails |
-| Withdrawn offers | An offer at OpenRouter is dated when still absent after a 60-second re-check. The run fails if OpenRouter loses more than 10 models or 2%, whichever is larger, or more than 5% of the endpoints. Retirements announced in advance do not count. Most collectors of a provider’s own catalog drop a missing model without a date, and keep the earlier copy if more than half of its models are missing | Does not collect offers | Dated when a second read after 60 seconds agrees. The source waits for a maintainer if it loses more than 10 offers, or more than half of them, or if no row for a lost base was read and its page still names it |
+| Withdrawn offers | An offer at OpenRouter is dated when still absent after a 60-second re-check. The run fails if OpenRouter loses more than 10 models or 2%, whichever is larger, or more than 5% of the endpoints. Retirements announced in advance do not count. Most collectors of a provider’s own catalog drop a missing model without a date, and keep the earlier copy if more than half of its models are missing | Does not collect offers | Host withdrawals are dated when a second read after 60 seconds agrees. The host waits for a maintainer if it loses more than 10 offers, or more than half of them, or if no row for a lost base was read and its page still names it |
 | Withdrawn scores | Require review, apart from a small fall in the number of AA’s results. The earlier value stays on record, and an estimate made from it is marked as no longer published | The record stays and is not marked | For AA’s board, dated when a second read agrees, with the same limits on losses. A published table fails, and its accepted scores stay |
 | Changed scores | The new observation replaces the earlier one, after a review unless it comes from a main source. A dated copy of every accepted state of the scores is kept | A new record beside the earlier one, which stays | The record takes the new value, and `history` keeps the earlier one with its evidence |
 | Version and method changes | Require review | No check covers all sources. AA’s index had version 5 in the run of December 18 and 5.1 in that of December 19, and both were published under the same name. A few collectors stop when a definition or a task set changes, and most of those are switched off. Of the scheduled ones, Terminal-Bench-Science’s accepts only release 0.1, and LM Harmony’s leaves out a task that it does not know and reports it | New AA editions, benchmark identifiers, and harness versions wait for review. Method changes that leave the recorded fields intact can go unnoticed. A published table with a new row label needs a description. The weekly check lists newer versions that Every Eval Ever names |
 | Failures | The candidate is quarantined and the accepted observation keeps its date. The run stops if OpenRouter’s models and prices or DesignArena’s boards cannot be read or are rejected, or if AA’s coding agent board cannot be read. If only the usage statistics are rejected, the run keeps their earlier copy and continues. The first failed run posts to an internal board, and a message follows the second in a row unless an automatic repair is under way | Each collector fails alone, and the workflow fails with it. A collector that accounts for every row it dropped publishes the others | The source keeps its accepted data and dates. The run fails on the first alert |
-| Publication | A pass is bound to the dataset’s hash and commit, and the deployment is checked against the expected dataset | Valid records go straight to the public dataset. A bad batch is corrected afterwards, and each record names its run for that purpose | The public job checks the revision and checksum at both the commit and branch addresses. The private job reads its local snapshot back and compares it with the accepted copy |
+| Publication | A pass is bound to the dataset’s hash and commit, and the deployment is checked against the expected dataset | Valid records go straight to the public dataset. A bad batch is corrected afterwards, and each record names its run for that purpose | The public job checks the revision and checksum at both the commit and branch addresses. Each private job reads its local snapshot back and compares it with the accepted copy |
 
 Both other projects cover far more sources. Benchmark Heaven has models review
 the collectors of its main sources and every changed score of the other boards
@@ -2000,26 +2004,26 @@ two simulated agents accepted eight scores and found no change on replay.
 
 | | Benchmark Heaven | Every Eval Ever | Who-Serves-What |
 | --- | --- | --- | --- |
-| What is listed | 320 registry entries, one for each measure that a publisher reports for a version of a benchmark, so a score and its cost have separate entries. The prices from OpenRouter and the 16 provider catalogs, the usage statistics from OpenRouter and Chutes, OpenRouter’s table of data policies, DesignArena’s boards, and Epoch’s capability scores have collectors and no entry | 53 collectors. A test fails if one is missing | Fourteen sources, including four published tables, two access policy pages, two plan sources, and three documents on provider terms. Tests check for missing collectors and unlisted manual sources |
+| What is listed | 320 registry entries, one for each measure that a publisher reports for a version of a benchmark, so a score and its cost have separate entries. The prices from OpenRouter and the 16 provider catalogs, the usage statistics from OpenRouter and Chutes, OpenRouter’s table of data policies, DesignArena’s boards, and Epoch’s capability scores have collectors and no entry | 53 collectors. A test fails if one is missing | Twenty-three sources, including nine price feeds, four published tables, two access policy pages, two plan sources, and three documents on provider terms. Tests check for missing collectors and unlisted manual sources |
 | Intended frequency | One run for all sources is scheduled each day. The committed outcomes show a second full run on each day from December 17 to 21. The collection plan marks 113 entries as daily and 68 as manual snapshots, and the report on health repeats this. Each entry says whether its publisher states a schedule, which most do not, and recommends in words when to check | Each collector is declared daily or weekly, and the scheduler reads the declaration. Of the 28 scheduled ones, 22 are daily and 6 weekly. A source can be skipped while its version is unchanged | The daily run reads the sources declared daily. Others are checked on demand or by hand |
 | Actual frequency | For a benchmark source, the last good run, the start and length of a series of failures, and the number of runs. For a provider catalog, the last good day and the start of a series of failures. A source that has failed for three days or more is reported with the days since its last good data. The time between refreshes is not calculated | A report of every run with its date and outcome, and the date and status of the last run. The time between refreshes is not calculated | The time and outcome of the latest 30 runs and the longest time without a confirmation for each collector. For access policies, plans, and provider terms, the dates of manual checks |
-| Coverage | A row for each entry in every run, with the way it is collected, the outcome, the reason, and the number and dates of its observations. An entry that no run checked appears as such | The number of records produced, unchanged, and uploaded for each run, with the model and path of each unchanged or uploaded record. When a collector drops or excludes rows, also their number, that of all source rows, and examples of the reasons for the drops | Counts of offers by deployment type, results by comparison, and access rules, models, plans, and clauses by check date, with a sentence on what is left out |
+| Coverage | A row for each entry in every run, with the way it is collected, the outcome, the reason, and the number and dates of its observations. An entry that no run checked appears as such | The number of records produced, unchanged, and uploaded for each run, with the model and path of each unchanged or uploaded record. When a collector drops or excludes rows, also their number, that of all source rows, and examples of the reasons for the drops | Counts of listings by catalog surface, offers by deployment type, results by comparison, and access rules, models, plans, and clauses by check date, with a sentence on what is left out |
 | Manual steps | 138 entries have a collector that can bring new scores. On each day from December 17 to 23, 88 to 90 of them kept their earlier scores after a failure. For 105 others, vendor reports and OpenRouter’s boards, the run compares the source with the accepted copy, and a change waits for a review. 60 are collected or reviewed by hand, 8 are readable only in a browser, and 9 are frozen or special cases. Every entry has instructions for collecting it. From AWS Bedrock, Azure, and Google Vertex AI, the run takes only the prices of models that somebody entered, so a new model is added by hand. So are details such as a provider’s country | 25 collectors are switched off, each with a reason, such as a frozen source or a file that somebody has to supply | A list of steps for each source, and a reason for each source that is not daily |
-| Where to read it | The registry and the outcomes of each published run for the benchmark sources are in the repository, with the scripts that compute the reports on health and coverage from them. For a provider catalog, the repository holds the accepted copy with its date, and no record of failures. The job’s own reports stay on its server | The schedule and the reasons are in the code. The state of each collector and the reports of its runs are in the private dataset. Workflow runs and the messages of the dataset’s commits are public | `refresh.inventory` with the published snapshot, and the summary of each run |
+| Where to read it | The registry and the outcomes of each published run for the benchmark sources are in the repository, with the scripts that compute the reports on health and coverage from them. For a provider catalog, the repository holds the accepted copy with its date, and no record of failures. The job’s own reports stay on its server | The schedule and the reasons are in the code. The state of each collector and the reports of its runs are in the private dataset. Workflow runs and the messages of the dataset’s commits are public | `refresh.inventory` with the published snapshot or the separate local coverage snapshot, and the public run summary |
 
 Benchmark Heaven gives the fullest account of one run, because every registry
 entry has a row in it. Every Eval Ever is the only one that refreshes some
 sources daily and others weekly.
 
-This project publishes its record of runs in the snapshot, and Benchmark Heaven
+This project publishes its record of public runs in the snapshot, and Benchmark Heaven
 commits the outcomes for its benchmark sources to its repository. A reader can
 therefore work out from public files how often such a source was confirmed. Every
 Eval Ever’s reports are private, but its public workflow runs show how each
 collector ended.
 
 This project’s inventory holds two host catalogs, AA’s board, four
-published tables, two access policy pages, two plan sources, and three
-documents on provider terms. A [weekly
+published tables, nine price feeds, two access policy pages, two plan
+sources, and three documents on provider terms. A [weekly
 check](#newer-benchmark-versions-and-models) of Every Eval Ever’s records looks
 for newer versions of their benchmarks.
 
@@ -2172,8 +2176,8 @@ evidence. An unchanged reading advances the confirmation date. A failure
 retains the earlier date and prices. The default comparison time is the
 latest check. After seven days, or a caller’s `stale_after` interval,
 the surface leaves current coverage. Day-only observations age by UTC day.
-These checks are separate from the scheduled collectors. Save the local
-snapshot to replay it. The public copy omits these catalogs.
+The public copy omits these catalogs. Save the local snapshot and evidence
+to replay a collection.
 
 `coverage.changes` compares the same workload across two reports. It
 separates reference additions and removals from changes in the shared
@@ -2191,6 +2195,53 @@ the aggregator.
 
 This comparison requires a baseline. A first check that failed or
 produced only a possible match leaves `last_identified` unknown.
+
+#### Collecting price catalogs
+
+The [collectors](src/who_serves_what/_catalogs.py) use the same surface
+identities as the dated examples. They read prices from the response.
+The provider schedules enter only when [comparing](README.md#refresh-price-catalogs)
+the results. These checks cover specific models, routes, and text prices.
+They do not discover every provider in each catalog.
+
+| Feed names | Evidence and limits |
+| --- | --- |
+| `openrouter_global`, `openrouter_us`, `openrouter_batch`, `openrouter_flash` | Read the [endpoints](https://openrouter.ai/docs/api/api-reference/endpoints/list-all-endpoints-for-a-model) for the exact model. Check the provider, tag, and service tier. The [Batch ID](https://openrouter.ai/api/v1/models/openai/gpt-6-luna%3Abatch/endpoints) ends in `:batch`. The US feed identifies Bedrock by `amazon-bedrock/us-east-1`. Only `google-ai-studio` identifies the standard Flash route. |
+| `benchmark_heaven` | Read the Luna family's `model.offers` rows attributed to OpenRouter. Match the original model ID and endpoint tag. Keep OpenRouter as their origin. Benchmark Heaven quotes per million tokens and OpenRouter quotes per token. |
+| `sovyron` | Reconcile the [catalog](https://sovyron.com/data/catalog.json) with its declared offer count. Check the exact slug, provider ID, model ID, region, and billing flags. An unqualified Bedrock ID cannot establish the US route. The long band has no cache prices unless the tier supplies them. |
+| `vercel` | Check the endpoint name and the boundaries of each price tier. Read Bedrock US under `inference_regions` and OpenAI Flex under `service_tiers`. The base Bedrock price stays derived. |
+| `hugging_face` | Check for the exact Luna model ID in the router's model list. This checks presence alone. |
+| `martllm` | Preserve the ambiguous Flash list price and the separate marketplace price, including whether it reflects current offers or recent purchases. |
+
+OpenRouter's [pricing overrides](https://openrouter.ai/docs/guides/overview/models)
+apply **above** `min_prompt_tokens` and inherit omitted prices. A threshold
+of 272,000 describes the same boundary as a Vercel long tier starting at
+272,001. Additional conditions or an unfamiliar tier layout require a
+parser review. Neither a provider price nor a matching number can fill
+in a missing listing. The Artificial Analysis provider page and Pareto
+Inference index remain manual. The separate AA coding agent collector
+reads benchmark results.
+
+Each read records the URL, retrieval time, and hash of the response or
+the transport error. A malformed response fails only that feed. A missing
+model or previously identified route requires two matching readings of
+the normalized listings in the same run. Replay requires both captures.
+Reordering or duplicating identical listings leaves the revision alone.
+An unchanged reading still advances its confirmation date.
+
+For an optional daily check, use the [Refresh workflow](.github/workflows/refresh.yml)
+in a private deployment with trusted writers and `Dev` as its default branch.
+Set `WSW_PRIVATE_CATALOG_RUNNER` to the unique label of a persistent Linux
+runner with Python 3.10 or newer. The job needs no API key. The workflow
+skips the public publication in this deployment. It runs the catalog job
+on the daily schedule and on dispatch from `Dev`, excluding pull requests.
+
+Preview with `dry_run`. Set `first_publication` once to start missing
+histories. Both options apply to all configured private jobs. The runner
+keeps the catalog snapshot, report, and evidence under
+`~/.local/state/who-serves-what/<repository-id>/catalogs`. Only feed
+names and statuses appear in the summary. Check the local report on
+failure and restore any lost history before the next run.
 
 ### Eligibility
 
