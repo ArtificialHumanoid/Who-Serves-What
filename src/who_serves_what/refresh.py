@@ -18,6 +18,7 @@ from . import (
     _smi,
     access,
     artificial_analysis,
+    benchmarks,
     coreweave,
     fireworks,
     plans,
@@ -227,6 +228,67 @@ def _result_records(report, cite):
             records.append(record)
     meta = {"sources": report["sources"], "editions": editions}
     return records, meta, report["review"], {}
+
+
+def _measurements(tables, captures, *, catalog):
+    """Extract scores from captured rows. A collector only describes the columns."""
+    pages = {page["url"]: page for page in captures}
+    if len(pages) != len(captures):
+        raise CollectionError("Each result page needs a distinct capture URL")
+    documents, editions, records = {}, {}, []
+
+    def captured(url):
+        address = benchmarks._address(url).partition("?")[0]
+        page = pages[address]
+        if address not in documents:
+            documents[address] = benchmarks._parse(page["text"])
+        return page, documents[address]
+
+    for table in tables:
+        edition = benchmarks._edition(table, catalog)
+        key = edition["key"]
+        if editions.setdefault(tuple(key), edition) != edition:
+            raise CollectionError("A test must use one scoring method and source")
+        page, document = captured(table.url)
+        for pointer, row in benchmarks._rows(table, document):
+            if isinstance(table.model, benchmarks.Model):
+                metadata, subject = captured(table.model.url)
+                paths = (table.model.name, table.model.revision)
+            else:
+                metadata, subject = page, document
+                paths = (f"{pointer}/{benchmarks._field(table.model)}",)
+            identity = [
+                _evidence(
+                    metadata,
+                    {"pointer": path},
+                    benchmarks._name(benchmarks._at(subject, path)),
+                )
+                for path in paths
+            ]
+            model = "@".join(entry["quote"] for entry in identity)
+            scores = benchmarks._scores(table, model, row)
+            evidence = []
+            for name, score in sorted(scores.items()):
+                place = {
+                    "pointer": f"{pointer}/{benchmarks._field(name)}",
+                    "metric": name,
+                }
+                cell = _evidence(page, place, score if score is not None else "null")
+                evidence.append({**cell, "identity": identity})
+            records.append(
+                {
+                    "key": ["measurements", *key, model],
+                    "kind": "measurements",
+                    "edition": key,
+                    "basis": "collected",
+                    "value": {"model_version": model, "scores": scores},
+                    "evidence": evidence,
+                }
+            )
+    if not records:
+        raise CollectionError("The collector returned no results")
+    meta = {"sources": {"pages": sorted(pages)}, "editions": list(editions.values())}
+    return records, meta, [], {}
 
 
 def _score_records(report, captures):
@@ -466,8 +528,7 @@ def _numbers_as_text(text):
 
 def _pointed(value, location):
     try:
-        for part in location["pointer"].split("/")[1:]:
-            value = value[int(part)] if isinstance(value, list) else value[part]
+        value = benchmarks._at(value, location["pointer"])
     except (KeyError, IndexError, TypeError, ValueError):
         return None
     return "null" if value is None else value if isinstance(value, str) else None
@@ -752,7 +813,14 @@ def _check(records, captures, editions):
     }
     documents = {}
     labels = {tuple(e["key"]): e.get("listed_as") for e in editions}
+    by_key = {tuple(e["key"]): e for e in editions}
+    receipts = {(c["url"], c["sha256"], c["retrieved_at"]) for c in captures}
     for record in records:
+        if record["kind"] == "measurements":
+            _check_measurements(
+                record, by_key[_edition(record)], receipts, bodies, documents
+            )
+            continue
         quoted = []
         for entry in record["evidence"]:
             place = entry["location"]
@@ -798,13 +866,61 @@ def _check(records, captures, editions):
                 raise CollectionError(f"No captured input for {record['key']}")
 
 
-def _collect(name, options, saved, log):
+def _check_measurements(record, edition, receipts, bodies, documents):
+    """Verify each cell alongside its model, even when two scores are equal."""
+
+    def quoted(entry):
+        text, _ = _found(entry["sha256"], entry["location"], bodies, documents)
+        receipt = entry["url"], entry["sha256"], entry["retrieved_at"]
+        if text != entry["quote"] or receipt not in receipts:
+            raise CollectionError(f"Unverified citation for {record['key']}")
+        return text
+
+    value = record["value"]
+    remaining = set(value["scores"])
+    if remaining != edition["metrics"].keys() or record["key"][1:-1] != edition["key"]:
+        raise CollectionError("Measurement group differs from its edition")
+    identity = record["evidence"][0]["identity"]
+    model = "@".join(quoted(entry) for entry in identity)
+    if model != value["model_version"] or model != record["key"][-1]:
+        raise CollectionError("Model differs from its citation")
+    rows = set()
+    if len(identity) == 1:
+        # In a shared result file, the model must come from this very row.
+        column = identity[0]
+        rows.add((column["sha256"], column["location"]["pointer"].rpartition("/")[0]))
+    elif len(identity) != 2 or identity[0]["sha256"] != identity[1]["sha256"]:
+        raise CollectionError("Expected one model metadata file")
+    for entry in record["evidence"]:
+        location = entry["location"]
+        name = location["metric"]
+        row, _, column = location["pointer"].rpartition("/")
+        rows.add((entry["sha256"], row))
+        if (
+            name not in remaining
+            or len(rows) != 1
+            or identity != entry["identity"]
+            or column != benchmarks._field(name)
+            or quoted(entry)
+            != ("null" if value["scores"][name] is None else value["scores"][name])
+        ):
+            raise CollectionError(f"No captured measurement for {record['key']}")
+        remaining.remove(name)
+    if remaining:
+        raise CollectionError(f"Missing metric evidence for {record['key']}")
+
+
+def _collect(name, options, saved, log, source):
     """Collect one source, index its records, and check them against the capture."""
-    source = _SOURCES[name]
     try:
         with capturing(saved) as captures:
             try:
-                report = source.collect(**options)
+                if name in _SOURCES:
+                    report = source.collect(**options)
+                else:
+                    report = benchmarks._invoke(
+                        source.collect, benchmarks.Table, captures, **options
+                    )
             finally:
                 log.extend(captures)
         pages = [capture for capture in captures if "error" not in capture]
@@ -830,6 +946,21 @@ def _collect(name, options, saved, log):
     except RecursionError:
         # How deep a parser goes depends on the interpreter and its stack.
         raise CollectionError("The source sent a document nested too deeply") from None
+    except (
+        OSError,
+        KeyError,
+        ValueError,
+        TypeError,
+        IndexError,
+        AttributeError,
+        ArithmeticError,
+    ) as error:
+        if name in _SOURCES:
+            raise
+        # Keep details of the caller's data out of diagnostics.
+        raise CollectionError(
+            f"Could not collect {name} ({type(error).__name__})"
+        ) from None
     return _Read(found, meta, review, lines, captures.rows)
 
 
@@ -865,12 +996,54 @@ def _method(edition):
         "credit",
         "formula",
         "higher_is_better",
+        "metrics",
         "population",
         "scale",
         "settings",
         "unit",
     )
     return {key: edition.get(key) for key in fields}
+
+
+def _proposal(previous, read, changes, added, corrected, removed):
+    """Include each caller-visible change and identify the proposal as a whole."""
+    for reason, records in (("added", added), ("removed", removed)):
+        changes.extend(
+            {"reason": reason, "key": r["key"], "value": r["value"]} for r in records
+        )
+    changes.extend(
+        {
+            "reason": "corrected",
+            "key": r["key"],
+            "changed": [earlier["value"], r["value"]],
+        }
+        for earlier, r in corrected
+        if earlier["value"] != r["value"]
+    )
+    if not changes:
+        return None
+    urls = {
+        tuple(e["key"]): e["source_url"]
+        for e in (*previous.get("editions", ()), *read.meta["editions"])
+    }
+    for event in changes:
+        if "edition" in event:
+            event["url"] = urls[tuple(event["edition"])]
+        elif "key" in event:
+            event["url"] = urls[tuple(event["key"][1:-1])]
+
+    # Reordering the same rows must not invalidate a decision. A different
+    # set of pages, readings, or methods needs a new one.
+    return _revision(
+        [
+            _revision(previous),
+            read.meta["sources"],
+            sorted((r["key"], r["value"]) for r in read.records.values()),
+            sorted(
+                (e["key"], e["source_url"], _method(e)) for e in read.meta["editions"]
+            ),
+        ]
+    )
 
 
 def _stage(name, previous, read):
@@ -918,7 +1091,8 @@ def _stage(name, previous, read):
         ]
     # The live board already ties its settings to the index edition.
     # A table's grading rules can change under an unchanged row label.
-    if before and name in published_tables._TABLES:
+    measurements = any("metrics" in e for e in read.meta["editions"])
+    if before and (name in published_tables._TABLES or measurements):
         methods = {tuple(e["key"]): _method(e) for e in previous["editions"]}
         for edition in read.meta["editions"]:
             key = tuple(edition["key"])
@@ -938,6 +1112,9 @@ def _stage(name, previous, read):
                         "changed": changed,
                     }
                 )
+    changed_methods = {
+        tuple(item["edition"]) for item in changes if item["reason"] == "method_changed"
+    }
     added, corrected, unchanged, removed, frozen = [], [], [], [], []
     for key, record in sorted(current.items()):
         accepted = old.get(key)
@@ -945,7 +1122,9 @@ def _stage(name, previous, read):
             added.append(record)
             # A row that returns is compared with the row that left.
             earlier = gone.get(key)
-        elif accepted["value"] == record["value"]:
+        elif accepted["value"] == record["value"] and not (
+            measurements and _edition(record) in changed_methods
+        ):
             # The basis and the formula are this package's words about the value.
             kept = {**accepted, "basis": record["basis"]}
             if "derivation" in record:
@@ -1054,6 +1233,8 @@ def _stage(name, previous, read):
     # needs a new approval. What a collector reports describes the source as
     # it stands, so that approval lasts while the description stays the same.
     base = previous.get("accepted_at")
+    if measurements:
+        base = _proposal(previous, read, changes, added, corrected, removed)
     review = [
         *(identified(item, None) for item in read.review),
         *(identified(item, base) for item in changes),
@@ -1118,6 +1299,7 @@ def _past(record, ended, when):
     return {
         "value": record["value"],
         "evidence": record["evidence"],
+        **({"method": record["method"]} if "method" in record else {}),
         "observed_at": record["observed_at"],
         ended: when,
     }
@@ -1126,6 +1308,18 @@ def _past(record, ended, when):
 def _accept(previous, staged, meta, now):
     """Build the next accepted data for one source, keeping every earlier value."""
     previous = previous or {"editions": [], "withdrawn": [], "frozen": []}
+    methods = {
+        tuple(e["key"]): {k: e[k] for k in ("credit", "settings", "metrics")}
+        for e in previous["editions"]
+        if "metrics" in e
+    }
+
+    def historical(record):
+        # A later method can give the same number a different meaning.
+        if record["kind"] == "measurements" and "method" not in record:
+            return {**record, "method": methods[_edition(record)]}
+        return record
+
     gone = {
         tuple(record["key"]): (group, record)
         for group in ("withdrawn", "frozen")
@@ -1140,7 +1334,10 @@ def _accept(previous, staged, meta, now):
             history = [*returned["history"], _past(returned, ended, returned[ended])]
         records.append({**record, "observed_at": now, "history": history})
     for accepted, record in staged.corrected:
-        history = [*accepted["history"], _past(accepted, "replaced_at", now)]
+        history = [
+            *accepted["history"],
+            _past(historical(accepted), "replaced_at", now),
+        ]
         records.append({**record, "observed_at": now, "history": history})
     for record in staged.removed:
         # It was frozen until now if its edition has returned without it.
@@ -1148,8 +1345,10 @@ def _accept(previous, staged, meta, now):
     kept = {"withdrawn": [], "frozen": []}
     for group, record in gone.values():
         kept[group].append(record)
-    kept["withdrawn"] += [{**r, "withdrawn_at": now} for r in staged.removed]
-    kept["frozen"] += [{**r, "frozen_at": now} for r in staged.frozen]
+    kept["withdrawn"] += [
+        {**historical(r), "withdrawn_at": now} for r in staged.removed
+    ]
+    kept["frozen"] += [{**historical(r), "frozen_at": now} for r in staged.frozen]
     for group in (records, *kept.values()):
         group.sort(key=lambda record: record["key"])
     described = {
@@ -1175,6 +1374,9 @@ def _changes(staged):
     corrected = []
     for accepted, record in staged.corrected:
         old, new = accepted["value"], record["value"]
+        if old == new:
+            # A new method needs fresh evidence even if the value stayed the same.
+            continue
         corrected.append(
             {
                 "key": record["key"],
@@ -1336,10 +1538,63 @@ def _check_wait(recheck_after):
         raise ValueError("Give recheck_after as zero seconds to one day")
 
 
+def _registry(catalog):
+    """Extend this run without changing defaults or publication eligibility."""
+    if catalog is None:
+        return _SOURCES
+    registry = dict(_SOURCES)
+    reserved = (
+        set(_ACCESS_SOURCES)
+        | set(_PLAN_SOURCES)
+        | set(terms._by_source(terms.PUBLISHED))
+        | set(_catalogs.sources())
+    )
+    for name, collect in catalog.collectors.items():
+        if name in registry or name in reserved:
+            raise ValueError(f"Source name already in use: {name}")
+        registry[name] = _Source(
+            {
+                **_unknown(name),
+                "title": name,
+                "refreshed": "on_demand",
+                "reason": "Caller-supplied collector.",
+            },
+            collect,
+            partial(_measurements, catalog=catalog),
+            "Caller-supplied data.",
+        )
+    return registry
+
+
+def _notify(name, events, prior, state, policy):
+    """Announce a proposal once, including while it awaits a decision."""
+    sent = set(prior.get("notified", ()))
+    # Neither a skipped poll nor an outage resolves a pending change.
+    retained = sent.copy() if events is None or state["status"] == "failed" else set()
+    events = events or []
+    if state["status"] == "failed":
+        events = [{"reason": "failed", "source": name, "error": state["error"]}]
+    if state["stale"]:
+        events = [*events, {"reason": "stale", "source": name}]
+    notices = []
+    for item in events:
+        if item["reason"] not in policy.notify:
+            continue
+        # Review IDs bind the entire proposal. Notifications concern one change.
+        mark = _revision({k: v for k, v in item.items() if k != "id"})[:16]
+        retained.add(mark)
+        if mark not in sent:
+            notices.append(item if "id" in item else {"id": mark, **item})
+    state["notified"] = sorted(retained)
+    return notices
+
+
 def run(
     accepted=None,
     *,
-    sources=_HOSTS,
+    sources=None,
+    catalog=None,
+    policy=None,
     approved=(),
     now=None,
     stale_after=timedelta(days=2),
@@ -1354,6 +1609,10 @@ def run(
 
     # Parameters
     - `accepted`: the last accepted snapshot, or `None` for the first run.
+    - `catalog`: an optional benchmarks.Catalog. With a catalog the default
+      sources are its collectors. Explicit names can also select built-in sources.
+    - `policy`: a benchmarks.Policy for the caller's collectors. It selects
+      review items and the events returned in report["notifications"].
     - `sources`: one source name, several names, or a mapping from each name
       to keyword arguments for its collector, such as
       `{"artificial_analysis_models": {"api_key": key}}`. The default checks CoreWeave
@@ -1392,24 +1651,33 @@ def run(
             raise ValueError("Use coverage.refresh for price coverage snapshots")
     moment = _instant(utc_now() if now is None else now)
     now = moment.isoformat()
+    registry = _registry(catalog)
+    if policy is not None and (
+        catalog is None or not isinstance(policy, benchmarks.Policy)
+    ):
+        raise ValueError("Supply a benchmarks.Policy with a caller catalog")
+    if sources is None:
+        sources = _HOSTS if catalog is None else tuple(catalog.collectors)
+    if catalog is not None and policy is None:
+        policy = benchmarks.Policy()
     if isinstance(sources, str):
         sources = (sources,)
     named = isinstance(sources, Mapping)
     chosen = dict(sources) if named else dict.fromkeys(sources)
     chosen = {name: options or {} for name, options in chosen.items()}
-    unknown = sorted(set(chosen) - set(_SOURCES))
+    unknown = sorted(set(chosen) - set(registry))
     if unknown:
         raise ValueError(f"Unknown sources {unknown}")
     for name, options in chosen.items():
         try:
-            inspect.signature(_SOURCES[name].collect).bind(**options)
+            inspect.signature(registry[name].collect).bind(**options)
         except TypeError:
             # The options may hold a key, so they are not echoed.
             raise ValueError(
                 f"The options for {name} do not fit its collector"
             ) from None
-        if _SOURCES[name].check is not None:
-            _SOURCES[name].check(**options)
+        if registry[name].check is not None:
+            registry[name].check(**options)
     if not isinstance(stale_after, timedelta):
         raise TypeError("Give stale_after as a timedelta")
     _check_wait(recheck_after)
@@ -1424,7 +1692,9 @@ def run(
         if any(_instant(state["checked_at"]) > moment for state in health.values()):
             raise ValueError("The run is dated before the accepted snapshot")
     outcomes, bodies, pending, granted = {}, {}, [], []
+    notifications = []
     for name, options in chosen.items():
+        rules = policy if name not in _SOURCES else None
         state = health.get(name, {})
         previous = data.get(name)
         waiting, kept = list(state.get("review", ())), set(state.get("approved", ()))
@@ -1434,7 +1704,7 @@ def run(
         if name == "fireworks":
             outcome.update(smi_rule=_smi.RULE, last_confirmed=state.get("confirmed_at"))
         try:
-            first = _collect(name, options, saved, log)
+            first = _collect(name, options, saved, log, registry[name])
             if "smi" in first.meta:
                 layout = first.meta["smi"]
                 outcome["smi"] = layout
@@ -1447,10 +1717,13 @@ def run(
             staged = _stage(name, previous, first)
             outcome.update(_changes(staged))
             # An approval stays in force while the same item is raised.
-            raised = {item["id"] for item in staged.review}
+            review = staged.review
+            if rules is not None:
+                review = [r for r in review if r["reason"] in rules.review]
+            raised = {item["id"] for item in review}
             allowed = sorted((approved | kept) & raised)
             outcome["approved"] = allowed
-            outcome["review"] = [r for r in staged.review if r["id"] not in allowed]
+            outcome["review"] = [r for r in review if r["id"] not in allowed]
             waiting = [item["id"] for item in outcome["review"]]
             if outcome["review"]:
                 status = "held"
@@ -1459,7 +1732,7 @@ def run(
             ):
                 if recheck_after and saved is None:
                     time.sleep(recheck_after)
-                again = _collect(name, options, saved, log)
+                again = _collect(name, options, saved, log, registry[name])
                 if first.meta.get("smi", {}).get("legend") != again.meta.get(
                     "smi", {}
                 ).get("legend"):
@@ -1493,6 +1766,8 @@ def run(
         )
         if confirmed_layout:
             health[name]["smi"] = confirmed_layout
+        if rules is not None:
+            outcome["events"] = staged.review if staged and status != "failed" else []
         pending += outcome["review"]
         granted += outcome["approved"]
         outcomes[name] = {
@@ -1509,6 +1784,16 @@ def run(
         state["stale"] = (
             confirmed_at is None or moment - _instant(confirmed_at) > stale_after
         )
+        if catalog is not None and name in catalog.collectors:
+            notifications.extend(
+                _notify(
+                    name,
+                    outcomes.get(name, {}).get("events"),
+                    accepted["health"].get(name, {}) if accepted else {},
+                    state,
+                    policy,
+                )
+            )
         if state["status"] != "current" or state["stale"]:
             alerts.append(
                 {
@@ -1546,8 +1831,11 @@ def run(
         "approved": granted,
         "unmatched": sorted(approved - set(granted)),
         "alerts": alerts,
-        "inventory": inventory(snapshot),
+        "inventory": inventory(snapshot, catalog=catalog),
     }
+    if catalog is not None:
+        report["notifications"] = notifications
+        report["source_order"] = list(outcomes)
     # The report quotes rows of both snapshots. As a copy, it can be edited
     # without changing either.
     return {"snapshot": snapshot, "report": deepcopy(report), "bodies": bodies}
@@ -1702,7 +1990,8 @@ def captured(directory):
     root = Path(directory)
     report = json.loads((root / "report.json").read_text(encoding="utf-8"))
     found = []
-    for outcome in report["sources"].values():
+    for name in report.get("source_order", report["sources"]):
+        outcome = report["sources"][name]
         for receipt in outcome["captures"]:
             capture = dict(receipt)
             if "sha256" in receipt:
@@ -1765,21 +2054,28 @@ def reports(snapshot, *, historical=False):
 def _comparisons(snapshot, kind, rebuild):
     """Rebuild each comparison that has results of one kind."""
     found = []
+    wanted = {"score", "measurements"} if kind == "score" else {kind}
     for source in snapshot["data"].values():
         rows, dates = {}, {}
         for record in (*source["records"], *source["frozen"]):
-            if record["kind"] == kind:
-                rows.setdefault(_edition(record), []).append(record["value"])
+            if record["kind"] in wanted:
+                row = record if record["kind"] == "measurements" else record["value"]
+                rows.setdefault(_edition(record), []).append(row)
                 dates.setdefault(_edition(record), []).append(record["observed_at"])
         for record in source["withdrawn"]:
-            if record["kind"] == kind:
+            if record["kind"] in wanted:
                 dates.setdefault(_edition(record), []).append(record["withdrawn_at"])
         for edition in source["editions"]:
             key = tuple(edition["key"])
             if key in rows:
                 # A published table has a date of its own, which goes first.
                 changed = {"source_date": max(dates[key])[:10]}
-                found.append(rebuild({**changed, **edition, "results": rows[key]}))
+                if "metrics" in edition:
+                    found.extend(
+                        benchmarks._evaluations({**changed, **edition}, rows[key])
+                    )
+                else:
+                    found.append(rebuild({**changed, **edition, "results": rows[key]}))
     return tuple(found)
 
 
@@ -1834,6 +2130,8 @@ def _compared(found):
         "outcome",
         "benchmark",
         "version",
+        "test",
+        "metric",
     )
     return [
         {
@@ -2025,7 +2323,7 @@ def _catalog_source(name, state, part):
     }
 
 
-def inventory(snapshot=None):
+def inventory(snapshot=None, *, catalog=None):
     """
     List every source: how often it is refreshed, what it covers, and what stays manual.
 
@@ -2075,10 +2373,11 @@ def inventory(snapshot=None):
             for name, state in sorted(snapshot["health"].items())
         ]
     found = []
+    registry = _registry(catalog)
     policies = terms._by_source(terms.PUBLISHED)
     for name in dict.fromkeys(
         (
-            *_SOURCES,
+            *registry,
             *_ACCESS_SOURCES,
             *policies,
             *_PLAN_SOURCES,
@@ -2091,7 +2390,7 @@ def inventory(snapshot=None):
         if name in _ACCESS_SOURCES or name in _PLAN_SOURCES:
             found.append(_policy_source(name))
             continue
-        known = name in _SOURCES
+        known = name in registry
         held = snapshot if name in snapshot["health"] else published_tables._SHIPPED
         state, part = held["health"].get(name, {}), held["data"].get(name)
         # Another version may store its runs and records in another shape.
@@ -2099,7 +2398,7 @@ def inventory(snapshot=None):
         found.append(
             {
                 "source": name,
-                **(_SOURCES[name].about if known else _unknown(name)),
+                **(registry[name].about if known else _unknown(name)),
                 "status": state.get("status"),
                 "confirmed_at": state.get("confirmed_at"),
                 "accepted_at": part and part["accepted_at"],

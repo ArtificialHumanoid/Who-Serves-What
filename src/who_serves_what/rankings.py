@@ -2,6 +2,7 @@
 
 from bisect import bisect_left
 from collections import defaultdict
+from copy import deepcopy
 from fractions import Fraction
 
 from ._benchmarks import (
@@ -31,34 +32,69 @@ _SCOPE_KEYS = {
 }
 
 
-def _key(field, name):
+def _key(field, name, catalog=None):
+    if catalog is not None and field == "task":
+        return catalog.task(name)
     aliases = _SCOPE_KEYS if field == "scope" else _TASK_KEYS
     return aliases.get(name, name)
 
 
-def _matches(evaluations, name, benchmark, version, *, task, view="model", scope=None):
+def _matches(
+    evaluations,
+    name,
+    benchmark,
+    version,
+    *,
+    task,
+    view="model",
+    scope=None,
+    catalog=None,
+):
     """Filter a single view in source order, preserving exact editions."""
     field = _comparison_field(view)
     wanted = None
     if name is not None or task is not None or scope is not None:
-        wanted = _key(field, _comparison_name(view, task, scope, positional=name))
+        wanted = _key(
+            field, _comparison_name(view, task, scope, positional=name), catalog
+        )
+    if catalog is not None and field == "task":
+        benchmark = catalog.benchmark(benchmark)
     for evaluation in evaluations:
-        group = _key(field, getattr(evaluation, field))
+        group = _key(field, getattr(evaluation, field), catalog)
         if wanted is not None and group != wanted:
             continue
-        if benchmark is not None and evaluation.benchmark != benchmark:
+        suite = evaluation.benchmark
+        if catalog is not None and field == "task":
+            suite = catalog.benchmark(suite)
+            if evaluation.version not in catalog.tasks.get(group, {}).get(suite, ()):
+                continue
+        if benchmark is not None and suite != benchmark:
             continue
         if version is not None and evaluation.version != version:
             continue
-        yield (group, evaluation.benchmark, evaluation.version), evaluation
+        yield (group, suite, evaluation.version), evaluation
 
 
-def _selection(view, evaluations, name, benchmark, version, *, task, scope):
+def _selection(
+    view, evaluations, name, benchmark, version, *, task, scope, test, metric, catalog
+):
     selected = {}
     in_view = (item for item in evaluations if item.view == view)
     for key, evaluation in _matches(
-        in_view, name, benchmark, version, task=task, view=view, scope=scope
+        in_view,
+        name,
+        benchmark,
+        version,
+        task=task,
+        view=view,
+        scope=scope,
+        catalog=catalog,
     ):
+        if test is not None and evaluation.test != test:
+            continue
+        if metric is not None and evaluation.metric != metric:
+            continue
+        key = (*key, evaluation.test, evaluation.metric)
         if key in selected:
             raise ValueError(f"Choose a single source and configuration for {key}")
         selected[key] = evaluation
@@ -68,18 +104,19 @@ def _selection(view, evaluations, name, benchmark, version, *, task, scope):
 class _Catalog(dict):
     """Resolve only the full names defined for this view."""
 
-    def __init__(self, view):
+    def __init__(self, view, catalog):
         super().__init__()
         self._field = _comparison_field(view)
+        self._catalog = catalog
 
     def __getitem__(self, name):
-        return super().__getitem__(_key(self._field, name))
+        return super().__getitem__(_key(self._field, name, self._catalog))
 
     def __contains__(self, name):
-        return super().__contains__(_key(self._field, name))
+        return super().__contains__(_key(self._field, name, self._catalog))
 
     def get(self, name, default=None):
-        return super().get(_key(self._field, name), default)
+        return super().get(_key(self._field, name, self._catalog), default)
 
 
 def catalog(
@@ -92,17 +129,31 @@ def catalog(
     scope=None,
     view="model",
     evaluations=PUBLISHED,
+    test=None,
+    metric=None,
+    catalog=None,
 ):
     """List matching benchmarks and versions by task or index scope.
 
     Use any combination of filters. Omitted filters include every value
     in the selected view. Full names and shorthands select the same group.
+    A caller catalog limits task results to its tracked editions and
+    resolves its aliases. Each matching edition is listed once.
     """
     selected = _selection(
-        view, evaluations, name, benchmark, version, task=task, scope=scope
+        view,
+        evaluations,
+        name,
+        benchmark,
+        version,
+        task=task,
+        scope=scope,
+        test=test,
+        metric=metric,
+        catalog=catalog,
     )
-    groups = _Catalog(view)
-    for group, suite, edition in selected:
+    groups = _Catalog(view, catalog)
+    for group, suite, edition in dict.fromkeys(key[:3] for key in selected):
         groups.setdefault(group, {}).setdefault(suite, []).append(edition)
     return groups
 
@@ -136,8 +187,8 @@ def _rank_matches(selected, reports, hosts, deployment):
     ordered = sorted(offers)
     restricted = hosts is not None or deployment is not None
     return [
-        _rank(group, evaluation, ordered, restricted)
-        for (group, _, _), evaluation in selected.items()
+        _rank(group, suite, evaluation, ordered, restricted)
+        for (group, suite, *_), evaluation in selected.items()
     ]
 
 
@@ -184,8 +235,14 @@ def leaderboards(
     hosts=None,
     deployment=None,
     evaluations=PUBLISHED,
+    test=None,
+    metric=None,
+    catalog=None,
 ):
     """Return one leaderboard per matching evaluation in source order.
+
+    With a caller catalog, pass its evaluations and use its names or aliases.
+    Each test and metric has its own ranking.
 
     Filter by any combination of task (scope for indices), benchmark, and
     version. Pass the full name or shorthand first or by keyword. With no
@@ -200,7 +257,16 @@ def leaderboards(
     the two exact score endpoints.
     """
     selected = _selection(
-        view, evaluations, name, benchmark, version, task=task, scope=scope
+        view,
+        evaluations,
+        name,
+        benchmark,
+        version,
+        task=task,
+        scope=scope,
+        test=test,
+        metric=metric,
+        catalog=catalog,
     )
     return _rank_matches(selected, reports, hosts, deployment)
 
@@ -218,15 +284,31 @@ def leaderboard(
     hosts=None,
     deployment=None,
     evaluations=PUBLISHED,
+    test=None,
+    metric=None,
+    catalog=None,
 ):
     """Return the sole matching leaderboard. Raise ValueError for zero or many."""
     selected = _selection(
-        view, evaluations, name, benchmark, version, task=task, scope=scope
+        view,
+        evaluations,
+        name,
+        benchmark,
+        version,
+        task=task,
+        scope=scope,
+        test=test,
+        metric=metric,
+        catalog=catalog,
     )
     if not selected:
         filters = (name or task or scope, benchmark, version)
+        if test is not None or metric is not None:
+            filters += (test, metric)
         raise ValueError(f"Unknown {view} evaluation {filters}")
-    for i, field in enumerate((_comparison_field(view), "benchmark", "version")):
+    for i, field in enumerate(
+        (_comparison_field(view), "benchmark", "version", "test", "metric")
+    ):
         choices = list(dict.fromkeys(key[i] for key in selected))
         if len(choices) > 1:
             raise ValueError(f"Choose a {field} from {choices} or use leaderboards()")
@@ -305,8 +387,12 @@ def _display_score(row, places):
         row["score"] = round(row["score"])
 
 
-def _rank(key, evaluation, offers, restricted):
+def _rank(key, suite, evaluation, offers, restricted):
     scores, aliases = _participants(evaluation)
+    evidence = defaultdict(list)
+    for result in evaluation.results:
+        if result.evidence is not None:
+            evidence[result.model_version, result.agent].append(result.evidence)
     versions = {model for model, _ in scores}
     matched, unranked = _match_hosts(offers, versions, aliases)
     rows = []
@@ -323,6 +409,8 @@ def _rank(key, evaluation, offers, restricted):
             "position_bounds": None,
             "hosts": matched.get(model, []),
         }
+        if (model, agent) in evidence:
+            row["evidence"] = deepcopy(evidence[model, agent])
         _score(row, values)
         rows.append(row)
 
@@ -336,6 +424,8 @@ def _rank(key, evaluation, offers, restricted):
         k: value
         for k, value in vars(evaluation).items()
         if k not in {"results", "task", "scope"}
+        and not (k in ("test", "metric") and value is None)
     }
     metadata[_comparison_field(evaluation.view)] = key
+    metadata["benchmark"] = suite
     return {**metadata, "ranked": ranked, "unranked": unranked}

@@ -11,7 +11,7 @@ from datetime import timedelta
 from fractions import Fraction
 from urllib.parse import quote
 
-from . import published_tables, rankings, rates, refresh
+from . import benchmarks, published_tables, rankings, rates, refresh
 from ._sources import CollectionError, capturing, read, saved_responses, utc_now
 
 __all__ = ["run", "summary"]
@@ -480,9 +480,115 @@ def _reread(recheck_after, replay):
     return changes, unread
 
 
-def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None):
+def _discover(catalog, task, state, now, policy, replay):
+    """Track sightings separately from accepted scores and from the EEE cursor."""
+    task = catalog.task(task)
+    if task not in catalog.tasks:
+        raise ValueError("Choose a task from the catalog")
+    if state is not None and "seen" not in state:
+        raise ValueError("Use the discovery state for this catalog")
+    if policy is not None and not isinstance(policy, benchmarks.Policy):
+        raise ValueError("Supply a benchmarks.Policy")
+    seen = {tuple(key) for key in state["seen"]} if state else set()
+    failed = {tuple(key) for key in state.get("failed", ())} if state else set()
+    tracked = catalog.tasks[task]
+    policy = policy or benchmarks.Policy()
+    saved = None if replay is None else saved_responses(replay)
+    sources, families, versions, notifications = {}, [], [], []
+    bodies = {}
+    for name, feed in catalog.feeds.items():
+        with capturing(saved) as captures:
+            try:
+                candidates = benchmarks._invoke(feed, benchmarks.Candidate, captures)
+            except CollectionError as error:
+                candidates = []
+                failure = str(error)
+                if "failed" in policy.notify and (task, name) not in failed:
+                    notifications.append(
+                        {
+                            "id": refresh._revision((task, name, "failed"))[:16],
+                            "source": name,
+                            "task": task,
+                            "reason": "failed",
+                            "error": failure,
+                        }
+                    )
+                failed.add((task, name))
+            else:
+                failure = None
+                failed.discard((task, name))
+        sources[name] = {
+            "error": failure,
+            "captures": [refresh._receipt(c) for c in captures],
+        }
+        bodies.update((c["sha256"], c["text"]) for c in captures if "text" in c)
+        for item in candidates:
+            if catalog.task(item.task) != task:
+                continue
+            suite = catalog.benchmark(item.benchmark)
+            if suite not in tracked:
+                # Group all editions, including unversioned sightings, by family.
+                reason, group, key = "new_family", families, (task, suite)
+            elif item.version is not None and item.version not in tracked[suite]:
+                reason, group, key = (
+                    "new_edition",
+                    versions,
+                    (task, suite, item.version),
+                )
+            else:
+                continue
+            if key in seen:
+                continue
+            seen.add(key)
+            entry = {
+                "id": refresh._revision(key)[:16],
+                "reason": reason,
+                "source": name,
+                "task": task,
+                "benchmark": suite,
+                "version": item.version,
+                "url": item.url,
+            }
+            group.append(entry)
+            if reason in policy.notify:
+                notifications.append(entry)
+    return {
+        "state": {
+            "seen": [list(key) for key in sorted(seen)],
+            "failed": [list(key) for key in sorted(failed)],
+        },
+        "report": {
+            "checked_at": now,
+            "task": task,
+            "families": families,
+            "versions": versions,
+            "sources": sources,
+            "notifications": notifications,
+            "alert": bool(notifications),
+        },
+        "bodies": bodies,
+    }
+
+
+def run(
+    state=None,
+    *,
+    now=None,
+    days=8,
+    pause=1,
+    recheck_after=60,
+    replay=None,
+    catalog=None,
+    task=None,
+    policy=None,
+):
     """
-    Look for newer versions, new models, and changed scores of the bundled comparisons.
+    Look for benchmark changes. With a caller catalog, read only its discovery
+    feeds for the chosen task. The report separates previously unknown families
+    from untracked versions of known benchmarks. Pass the returned state to
+    suppress repeated sightings. Use refresh.run to check the tracked scores.
+
+    Without a catalog, check the bundled comparisons as follows.
 
     Every Eval Ever collects results from many leaderboards as public records.
     A run reads each record that was added or changed since the last run. It then
@@ -525,6 +631,10 @@ def run(state=None, *, now=None, days=8, pause=1, recheck_after=60, replay=None)
       starts from the same state.
     """
     moment = refresh._instant(utc_now() if now is None else now)
+    if catalog is not None:
+        return _discover(catalog, task, state, moment.isoformat(), policy, replay)
+    if task is not None or policy is not None or (state and "seen" in state):
+        raise ValueError("Supply a catalog for a task-specific discovery run")
     if state is None or state["format"] != _FORMAT:
         state = {
             "read_to": None,
@@ -614,6 +724,23 @@ def summary(report):
     record in Every Eval Ever's store or to the page of a table.
     """
     code, counted = refresh._code, refresh._counted
+    if "families" in report:
+        lines = [f"## Benchmark discovery for {code(report['task'])}", ""]
+        for group, title in (
+            ("families", "Unknown benchmarks"),
+            ("versions", "Untracked editions"),
+        ):
+            lines += [f"### {title}", ""]
+            for item in report[group]:
+                name = code(item["benchmark"])
+                version = code(item["version"]) if item["version"] else ""
+                url = quote(item["url"], safe=":/?#=+%&")
+                lines.append(f"- {name} {version} at [{code(item['source'])}]({url})")
+            lines.append("")
+        for name, source in report["sources"].items():
+            if source["error"]:
+                lines.append(f"- Could not read {code(name)} ({code(source['error'])})")
+        return "\n".join(lines) + "\n"
     since = f" since {report['since'][:10]}" if report["since"] else ""
     records = counted(report["records"], "record")
     lines = [

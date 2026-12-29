@@ -36,6 +36,7 @@
   - [Publication](#publication)
   - [Operating the workflow](#operating-the-workflow)
   - [Published tables](#published-tables)
+  - [Caller-defined benchmarks](#caller-defined-benchmarks)
   - [Newer benchmark versions and models](#newer-benchmark-versions-and-models)
   - [Artificial Analysis scores](#artificial-analysis-scores)
   - [Refreshes at Benchmark Heaven and Every Eval Ever](#refreshes-at-benchmark-heaven-and-every-eval-ever)
@@ -119,28 +120,31 @@ An `Evaluation` records a `task` in the `model` and `agent` views or a
 `scope` in the `index` view. It retains the supplied spelling.
 [`rankings.py`](src/who_serves_what/rankings.py) resolves full names and
 shorthands separately for tasks and scopes. Lookup is case-sensitive.
-Custom names keep their exact spelling. Catalog iteration, JSON output,
-and leaderboards use one key for each pair of spellings.
+Custom names keep their exact spelling unless a [caller’s catalog](#caller-defined-benchmarks)
+supplies an alias. Catalog iteration, JSON output, and leaderboards use
+one key for each pair of spellings.
 
 Within one view, apply all supplied filters together. Task (scope for
 indices), benchmark, and version are independently optional. Omitting a
 filter or passing `None` includes every value of that field. A version
 such as `"2.1"` can occur in multiple suites. Each match keeps its own
-source, scoring rules, and participants.
+source, scoring rules, and participants. A score comparison can also name
+a test and metric. Both filters are optional. Changing the metric leaves
+the test and the participating revisions in place.
 
 The three queries share this selection rule.
 
 - `catalog` groups the matches by task or scope, then benchmark, and lists
-  the versions in source order. An empty selection returns `{}`.
+  each version once in source order. An empty selection returns `{}`.
 - `leaderboards` returns a list of independent rankings in source order.
   An empty selection returns `[]`. Omitting a version includes all matching
   editions, regardless of their publication dates.
 - `leaderboard` requires exactly one match. When several match, the error
   names a field that can narrow the selection. For a reproducible choice,
-  supply all three filters and retain the source and settings.
+  specify the edition, test, and metric and retain the source and settings.
 
-Reject duplicate matches for the same view, task or scope, benchmark, and
-version, even when the entries use different spellings. Host and deployment
+Reject duplicate matches for the same view, task or scope, benchmark,
+version, test, and metric, even when the entries use different spellings. Host and deployment
 filters apply to participants after selection. An evaluation with no
 eligible participants still has a board with an empty ranking.
 
@@ -1353,6 +1357,7 @@ yields the same records.
 | AA Intelligence Index | View, scope, index, version, AA’s model ID | `reported` |
 | AA Coding Agent Index | View, scope, index, version, AA’s row ID or the captured agent setup | `derived` |
 | Score in a vendor’s table | View, task or scope, benchmark, version, column heading | `self-reported` |
+| Measurements from a caller’s table | View, task, benchmark, version, test, exact model revision | `collected` |
 | Count of labels | Task, benchmark, version, request category, outcome, file | `measured` |
 
 `self-reported` marks a table that the vendor of one of its models published,
@@ -1834,6 +1839,73 @@ of a table that has moved and the new name of its row are such changes.
 
 OpenAI’s page differs a little on every load, so its recorded hash identifies
 the copy that the run read, and a later copy has another one.
+
+### Caller-defined benchmarks
+
+The [masking example](README.md#monitor-your-own-benchmarks) gives the
+consuming project three decisions. Which benchmarks measure its task?
+Which measurements matter for its use? Which changes deserve human review?
+The project can make those decisions without changing the package or its
+daily jobs.
+
+A [`Catalog`](src/who_serves_what/benchmarks.py) maps each task to its
+benchmarks and their tracked editions. Aliases resolve to declared names.
+The catalog also names trusted Python callbacks. Pass it to `refresh.run`
+to check its collectors or select individual sources, including built-in
+ones, with `sources`. The registry lasts for that call. Existing sources
+keep their own review and publication rules. `refresh.publication` withholds
+caller data. Keep the full snapshot, report, and captured pages private
+unless you have decided to share them.
+
+Each collector reads JSON with `benchmarks.read` and describes complete
+tables. A table fixes a test, its scoring method (`credit`), its
+`settings`, and the units, directions, and reporting precision of its
+metrics. Split incompatible datasets, subsets, or configurations into
+different tests. Include the dataset revision and scoring choices in the
+description so a change can be detected. The caller interprets the source
+and pairs files. The library extracts each score directly from the captured
+body and verifies the quoted value, the model identity, and their locations.
+Changing a parsed copy cannot supply a different score.
+
+- Each cell cites a JSON pointer, URL, retrieval time, and body hash.
+  The identity comes from the same row or from name and revision pointers
+  in a second captured file. All metrics share one record. Each ranking
+  carries the citations for the metric it uses.
+- Decimal figures are exact by default. `rounded=True` applies the
+  [last-place bounds](#exact-arithmetic-and-reporting-precision) to each
+  figure. Missing scores remain explicit. Combining metrics or choosing
+  between their winners is up to the consumer.
+- The record key excludes row position. A correction keeps the previous
+  reading with its method and citations. Even unchanged figures receive
+  fresh citations after a change of method. An empty table, an uncaptured
+  page, or inconsistent confirmation fails the source. A disappearance
+  from a complete table requires a second read before withdrawal.
+- `Policy.review` holds an entire source pending a decision. Each approval
+  names a proposal against the previous accepted data. A different value
+  or method needs a fresh decision. `Policy.notify` selects events to
+  announce once. The snapshot remembers pending notifications through an
+  outage. The report distinguishes changes proposed by a held source from
+  accepted updates and gives each source’s captures.
+
+Discovery uses `watch.run` with a task and the catalog’s feeds. A
+`Candidate` links to evidence. A known benchmark with an untracked
+version produces an edition sighting. Versions are opaque strings, so
+an untracked version can predate a tracked one. An unknown benchmark
+produces one family sighting across names resolved to the same benchmark,
+versions, and feeds for that task. A failed feed contributes no sightings.
+The caller saves the discovery state separately and decides whether to
+extend the catalog. Running discovery alone cannot accept scores.
+
+**Should masking ship with the package?** Masking personally identifiable
+information is a model task. The [PII Masking Benchmark](https://huggingface.co/datasets/piimb/pii-masking-benchmark)
+measures both successful masking and false positives. Its
+[per-model results](https://huggingface.co/datasets/piimb/pii-masking-benchmark-results/tree/main/results)
+separate model metadata from individual tests. Keep it in the example
+catalog for now. The fixtures demonstrate the trade-off with invented
+values. A bundled comparison needs a reviewed results revision, matching
+model and dataset revisions, a common test and scoring procedure, and a
+decision on redistribution. Matching any of those revisions to a hosted
+base also requires independent evidence.
 
 ### Newer benchmark versions and models
 

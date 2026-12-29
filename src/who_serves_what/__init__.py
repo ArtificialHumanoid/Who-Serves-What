@@ -3,6 +3,7 @@
 from . import (
     access,
     artificial_analysis,
+    benchmarks,
     coreweave,
     coverage,
     fireworks,
@@ -22,6 +23,7 @@ __all__ = [
     "CollectionError",
     "access",
     "artificial_analysis",
+    "benchmarks",
     "coreweave",
     "coverage",
     "fireworks",
