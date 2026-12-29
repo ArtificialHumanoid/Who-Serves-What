@@ -37,6 +37,8 @@
   - [Operating the workflow](#operating-the-workflow)
   - [Published tables](#published-tables)
   - [Caller-defined benchmarks](#caller-defined-benchmarks)
+    - [Report identity and attribution](#report-identity-and-attribution)
+    - [Text evidence and replay](#text-evidence-and-replay)
   - [Newer benchmark versions and models](#newer-benchmark-versions-and-models)
   - [Artificial Analysis scores](#artificial-analysis-scores)
   - [Refreshes at Benchmark Heaven and Every Eval Ever](#refreshes-at-benchmark-heaven-and-every-eval-ever)
@@ -116,7 +118,7 @@ for the change from `task` to `scope`.
 
 ## Selection
 
-An `Evaluation` records a `task` in the `model` and `agent` views or a
+An `Evaluation` records a `task` in the `model`, `agent`, and `participant` views or a
 `scope` in the `index` view. It retains the supplied spelling.
 [`rankings.py`](src/who_serves_what/rankings.py) resolves full names and
 shorthands separately for tasks and scopes. Lookup is case-sensitive.
@@ -1862,8 +1864,9 @@ keep their own review and publication rules. `refresh.publication` withholds
 caller data. Keep the full snapshot, report, and captured pages private
 unless you have decided to share them.
 
-Each collector reads JSON with `benchmarks.read` and describes complete
-tables. Read each page once per collection. The capture omits query
+Each collector describes complete tables. Read each page once per collection
+with `benchmarks.read` for JSON or `benchmarks.read_text` for a
+[registered parser](#text-evidence-and-replay). The capture omits query
 strings, so separate pages need distinct addresses before the `?`.
 A table fixes a test, its scoring method (`credit`), its
 `settings`, and the units, directions, and reporting precision of its
@@ -1871,24 +1874,27 @@ metrics. Split incompatible datasets, subsets, or configurations into
 different tests. Include the dataset revision and scoring choices in the
 description so a change can be detected. The caller interprets the source
 and pairs files. The library extracts each score directly from the captured
-body and verifies the quoted value, the model identity, and their locations.
+body and verifies the quoted value, the participant, and their locations.
 Changing a parsed copy cannot supply a different score.
 
-- Each cell cites a JSON pointer, URL, retrieval time, and body hash.
+- Each JSON cell cites a pointer, URL, retrieval time, and body hash.
   The identity comes from the same row or from name and revision pointers
   in a second captured file. All metrics share one record. Each ranking
   carries the citations for the metric it uses.
 - Decimal figures are exact by default. `rounded=True` applies the
   [last-place bounds](#exact-arithmetic-and-reporting-precision) to each
-  figure. Missing scores remain explicit. Combining metrics or choosing
-  between their winners is up to the consumer.
+  figure. Missing scores remain explicit. A caller can declare an
+  arithmetic mean over distinct, exact columns with the same unit and
+  direction. The snapshot stores the input names with the method. The
+  ranking computes the mean as a fraction and gives its formula and
+  ordered input citations. A missing input leaves the mean unranked.
 - The record key excludes row position. A correction keeps the previous
   reading with its method and citations. Even unchanged figures receive
   fresh citations after a change of method. An empty table, an uncaptured
   page, or inconsistent confirmation fails the source. An unreadable JSON
   page invalidates the reading even if the callback catches the error.
   A second read must confirm a disappearance from a complete table
-  before the refresh withdraws a model.
+  before the refresh withdraws a report.
 - `Policy.review` holds an entire source pending a decision. Each approval
   names a proposal against the previous accepted data. A different value
   or method needs a fresh decision. `Policy.notify` selects events to
@@ -1915,6 +1921,57 @@ values. A bundled comparison needs a reviewed results revision, matching
 model and dataset revisions, a common test and scoring procedure, and a
 decision on redistribution. Matching any of those revisions to a hosted
 base also requires independent evidence.
+
+#### Report identity and attribution
+
+The [participant view](README.md#compare-reports-and-complete-systems) answers
+which system earned each score. A collector scopes report IDs to its own
+source. Within a comparison each ID occurs once. A row field or the common
+directory of two captured files supplies the ID. The source snapshot
+identifies the publication that supplied the evidence. Use the publisher's
+commit when available. Otherwise each reading cites its score page's
+content hash. Reordering rows leaves accepted evidence in place.
+
+The display name, version, and tested configuration describe the system.
+A caller classifies it as a model, agent, pipeline, tool, or baseline.
+These details travel with the report. Changing them under a stable ID
+raises `identity_changed` even if the scores agree. Resolving a null
+model revision therefore preserves the earlier reading and its citations
+after approval. An absent required field fails collection.
+
+Model and agent queries continue to select their own evaluations.
+Participant comparisons group by source and report ID, so two runs can
+share the same exact model. A model with a known revision and citations
+can match a host's exact base ID. A model with an unspecified revision
+and every other system type have no host match in this view. Mentioning
+a model in a configuration never transfers credit. Reference rows retain
+their scores and citations under `unranked` and do not affect positions.
+
+#### Text evidence and replay
+
+The consuming project owns the [parser](README.md#read-markdown-and-notebook-tables)
+and the meaning of each column. Register trusted local Python only. The
+callback reads the supplied text and declares one bounded, delimited table.
+WSW accepts a unique header, an optional divider, one physical line per row,
+and an explicit terminating line. If a heading contains the delimiter,
+give a tuple of exact header cells, including spaces. Joining them with
+the delimiter must reproduce the entire header. Each data row must have
+the declared width. A parser cannot omit an intervening row.
+
+For Markdown, offsets refer to the original text. For a notebook, a JSON
+pointer selects a string or an array of strings. Offsets then refer to
+the decoded strings joined without a separator. The verifier reads the
+original cell at the cited one-based line and column and checks its
+zero-based, half-open character range. The quote retains punctuation,
+percent signs, emphasis, and trailing zeros. The participant and all
+scores must cite the same row, including when two scores tie.
+
+The capture records parser names and versions. Replay checks those
+versions before invoking a parser. The caller supplies the implementation.
+WSW never imports or executes code from the capture. A malformed table,
+an incomplete read, or a callback failure leaves accepted data intact and
+appears in the refresh alerts. A new parser version on a fresh page changes
+the method, so review covers both the interpretation and its evidence.
 
 ### Newer benchmark versions and models
 

@@ -102,6 +102,7 @@ class _Captures(list):
     def __init__(self):
         super().__init__()
         self.rows = {}
+        self.saved_parsers = {}
 
 
 @contextmanager
@@ -136,6 +137,9 @@ def _replay(address, saved):
     if address not in saved or (capture := next(saved[address], None)) is None:
         return None, f"No saved response for {address}", utc_now()
     retrieved_at = capture.get("retrieved_at") or utc_now()
+    current = _CAPTURES.get()
+    if "parsers" in capture and current is not None:
+        current.saved_parsers[address] = capture["parsers"]
     if "error" in capture:
         return None, capture["error"], retrieved_at
     text = capture["text"]

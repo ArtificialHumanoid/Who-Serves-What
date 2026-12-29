@@ -1739,7 +1739,7 @@ the citations for both files.
 | Event | Default review | Default notification |
 | --- | --- | --- |
 | `added`, `corrected`, `removed` | No | Yes |
-| `new_edition`, `retired_edition`, `method_changed`, `mass_withdrawal` | Yes, during refresh | Yes |
+| `new_edition`, `retired_edition`, `method_changed`, `identity_changed`, `mass_withdrawal` | Yes, during refresh | Yes |
 | `new_family`, `failed`, `stale` | Inapplicable | Yes |
 
 Set `Policy(review=..., notify=...)` independently. Each set replaces its
@@ -1748,6 +1748,122 @@ act on. Refresh also lists outstanding health problems in `report["alerts"]`
 and decisions in `report["review"]`. Your project controls scheduling,
 messages, pull requests, and publication. See [how verification and
 discovery work](DESIGN.md#caller-defined-benchmarks).
+
+#### Compare reports and complete systems
+
+Which system earned the score? Two pipelines can use the same model and
+produce different results. Use `view="participant"` to compare their runs
+alongside models, agents, tools, and baselines on a common test. Give
+detection and end-to-end replacement different `test` names.
+
+```python
+import json
+
+from who_serves_what import benchmarks, rankings, refresh
+
+url = "https://example.org/runs"
+rows = [
+    {"run": "a", "name": "Alpha", "version": "1", "setup": "base", "recall": 87},
+    {"run": "b", "name": "Alpha", "version": None, "setup": "base", "recall": 89},
+    {"run": "c", "name": "Masker", "version": "2", "setup": "Alpha@1", "recall": 92},
+    {"run": "r", "name": "Original", "version": None, "setup": "unchanged", "recall": 0},
+]
+
+def collect_runs():
+    benchmarks.read(url)
+    yield benchmarks.Table(
+        url=url, task="mask", benchmark="Example", version="1", test="detection",
+        credit="Character recall", settings="English", source_snapshot="release-7",
+        metrics={"recall": benchmarks.Metric("%", True)},
+        participants=benchmarks.Participants(
+            key="run", name="name", version="version", configuration="setup",
+            kind={"a": "model", "b": "model", "c": "pipeline", "r": "baseline"},
+            references=("r",),
+        ),
+    )
+
+project = benchmarks.Catalog(
+    tasks={"mask": {"Example": ["1"]}}, collectors={"lab": collect_runs},
+)
+page = {"url": url, "text": json.dumps({"rows": rows})}
+snapshot = refresh.run(catalog=project, replay=[page, page])["snapshot"]
+board = rankings.leaderboard(view="participant", evaluations=refresh.evaluations(snapshot))
+assert [r["participant"]["label"] for r in board["ranked"]] == [
+    "Masker 2", "Alpha (revision unspecified)", "Alpha@1",
+]
+assert board["unranked"][0]["reason"] == "reference"
+```
+
+The collector name and the cited run ID identify a report within the
+test. Keep both stable across refreshes. Set `kind="tool"`, for example,
+when all rows have the same type. The key doubles as the display name
+when you omit `name`. Only the tested model with an exact, cited revision
+can match a host. Choosing a host or deployment here can select Alpha@1.
+The pipeline keeps its own score even though its setup mentions Alpha@1.
+
+For a report with separate metadata and scores, set
+`model=benchmarks.Model(url=metadata_url, report_id=directory, configuration="/dtype")`
+and `source_snapshot=commit` on the table. Both files must share the named
+parent directory. This handles the [PII Masking Benchmark layout](https://huggingface.co/datasets/piimb/pii-masking-benchmark-results/tree/afabf2d0b147757d6099cba1282cbd4d03d61af0/results).
+A published `null` revision leaves the model unresolved. A missing field
+or unreadable file fails the refresh. Supplying the revision later raises
+`identity_changed` for review. The earlier citation remains in history.
+
+#### Read Markdown and notebook tables
+
+Register a trusted, versioned parser in your own catalog. It receives
+the captured text and the requested `Table`. This small parser expects
+one Markdown table followed by a blank line.
+
+```python
+from who_serves_what import benchmarks, rankings, refresh
+
+url = "https://example.org/results.md"
+text = "| Tool | Recall | Accuracy |\n| --- | --- | --- |\n| Masker | **90.00%** | 80.2% |\n\n"
+
+def parse(text, table):
+    header, divider, *lines = text.splitlines()
+    rows = {}
+    for number, line in enumerate(lines, 3):
+        if not line:
+            break
+        tool, recall, accuracy = (v.strip(" *%") for v in line.strip("|").split("|"))
+        rows[number] = {"Tool": tool, "Recall": recall, "Accuracy": accuracy}
+    return benchmarks.TextTable(
+        header=header, divider=divider, delimiter="|", end="", rows=rows,
+        units={"Recall": "%", "Accuracy": "%"},
+    )
+
+def collect_text():
+    benchmarks.read_text(url)
+    yield benchmarks.Table(
+        url=url, task="mask", benchmark="Example", version="1", test="replacement",
+        credit="Published percentages", settings="English", parser="results",
+        participants=benchmarks.Participants(key="Tool", kind="tool"),
+        metrics={k: benchmarks.Metric("%", True) for k in ("Recall", "Accuracy")},
+        means={"Mean": ("Recall", "Accuracy")},
+    )
+
+project = benchmarks.Catalog(
+    tasks={"mask": {"Example": ["1"]}}, collectors={"lab": collect_text},
+    parsers={"results": benchmarks.Parser("1", parse)},
+)
+result = refresh.run(catalog=project, replay=[{"url": url, "text": text}] * 2)
+board = rankings.leaderboard(
+    view="participant", metric="Mean", evaluations=refresh.evaluations(result["snapshot"]),
+)
+reading = board["ranked"][0]["evidence"][0]
+assert reading["formula"] == "arithmetic_mean"
+assert [cell["quote"] for cell in reading["inputs"]] == ["**90.00%**", "80.2%"]
+```
+
+For a notebook, point `TextTable.pointer` at the cell's source, for example
+`"/cells/0/source"`. Count lines from one in the joined cell text. WSW
+checks the claims against the captured text without running notebook code.
+See the [offline examples](tests/test_benchmark_reports.py) for notebook
+row delimiters, missing values, correction history, and parser replay.
+Keep the registered parser version available for old captures. A new
+version on a fresh read triggers a method review.
 
 ## Data handling
 

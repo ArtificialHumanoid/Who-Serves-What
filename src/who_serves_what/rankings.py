@@ -3,10 +3,12 @@
 from bisect import bisect_left
 from collections import defaultdict
 from copy import deepcopy
+from dataclasses import asdict
 from fractions import Fraction
 
 from ._benchmarks import (
     Evaluation,
+    Participant,
     Result,
     _comparison_field,
     _comparison_name,
@@ -14,7 +16,14 @@ from ._benchmarks import (
 )
 from .published_tables import _shipped
 
-__all__ = ["Evaluation", "Result", "catalog", "leaderboard", "leaderboards"]
+__all__ = [
+    "Evaluation",
+    "Participant",
+    "Result",
+    "catalog",
+    "leaderboard",
+    "leaderboards",
+]
 
 PUBLISHED = tuple(map(_evaluation, _shipped("score")))
 
@@ -159,14 +168,19 @@ def catalog(
 
 
 def _participants(evaluation):
-    scores = defaultdict(list)
+    groups = defaultdict(list)
     aliases = defaultdict(set)
     for result in evaluation.results:
-        model = result.model_version
-        scores[model, result.agent].append(result.score)
+        participant = result.participant
+        key = (
+            (participant.source, participant.report_id)
+            if participant
+            else (result.model_version, result.agent)
+        )
+        groups[key].append(result)
         for host, base_id in result.base_ids:
-            aliases[host, base_id].add(model)
-    return scores, aliases
+            aliases[host, base_id].add(result.model_version)
+    return groups, aliases
 
 
 def _rank_matches(selected, reports, hosts, deployment):
@@ -387,34 +401,49 @@ def _display_score(row, places):
         row["score"] = round(row["score"])
 
 
+def _host_version(result):
+    if result.participant and not result.evidence:
+        return None
+    return result.model_version
+
+
 def _rank(key, suite, evaluation, offers, restricted):
-    scores, aliases = _participants(evaluation)
-    evidence = defaultdict(list)
-    for result in evaluation.results:
-        if result.evidence is not None:
-            evidence[result.model_version, result.agent].append(result.evidence)
-    versions = {model for model, _ in scores}
+    groups, aliases = _participants(evaluation)
+    versions = {
+        version for r in evaluation.results if (version := _host_version(r)) is not None
+    }
     matched, unranked = _match_hosts(offers, versions, aliases)
     rows = []
-    for (model, agent), values in sorted(scores.items()):
-        if restricted and model not in matched:
+    for _, results in sorted(groups.items()):
+        model = results[0].model_version
+        participant = results[0].participant
+        hosts = matched.get(_host_version(results[0]), [])
+        if restricted and not hosts:
             continue
+        values = [r.score for r in results]
         row = {
             "model_version": model,
-            "agent": agent,
+            "agent": results[0].agent,
             "score": None,
             "score_bounds": None,
             "reported_scores": [_reported_value(value) for value in values],
             "position": None,
             "position_bounds": None,
-            "hosts": matched.get(model, []),
+            "hosts": hosts,
         }
-        if (model, agent) in evidence:
-            row["evidence"] = deepcopy(evidence[model, agent])
+        if participant:
+            row["participant"] = {**asdict(participant), "label": participant.label}
+        evidence = [r.evidence for r in results if r.evidence is not None]
+        if evidence:
+            row["evidence"] = deepcopy(evidence)
         _score(row, values)
+        if participant and participant.reference:
+            row["reason"] = "reference"
+            if row["score_bounds"] is not None:
+                _display_score(row, evaluation.display_places)
         rows.append(row)
 
-    candidates = [row for row in rows if row["score_bounds"] is not None]
+    candidates = [row for row in rows if "reason" not in row]
     ranked = _rank_ranges(candidates, "score_bounds", evaluation.higher_is_better)
     for row in candidates:
         _display_score(row, evaluation.display_places)

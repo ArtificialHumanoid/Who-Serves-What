@@ -1,4 +1,4 @@
-"""Describe a caller's benchmarks and read JSON sources under capture or replay."""
+"""Describe a caller's benchmarks and read sources under capture or replay."""
 
 import json
 import re
@@ -9,14 +9,28 @@ from fractions import Fraction
 from urllib.parse import urlsplit
 
 from . import _sources
-from ._benchmarks import Evaluation, Result
+from ._benchmarks import Evaluation, Participant, Result
+from ._text_tables import Parser, TextTable
 
-__all__ = ["Candidate", "Catalog", "Metric", "Model", "Policy", "Table", "read"]
+__all__ = [
+    "Candidate",
+    "Catalog",
+    "Metric",
+    "Model",
+    "Parser",
+    "Participants",
+    "Policy",
+    "Table",
+    "TextTable",
+    "read",
+    "read_text",
+]
 
 _CHANGES = frozenset(
     {
         "added",
         "corrected",
+        "identity_changed",
         "removed",
         "new_edition",
         "retired_edition",
@@ -32,6 +46,7 @@ class Policy:
 
     review: frozenset[str] = frozenset(
         {
+            "identity_changed",
             "new_edition",
             "retired_edition",
             "method_changed",
@@ -89,6 +104,7 @@ class Catalog:
     tasks: Mapping[str, Mapping[str, tuple[str, ...] | list[str]]]
     collectors: Mapping = field(default_factory=dict)
     feeds: Mapping = field(default_factory=dict)
+    parsers: Mapping[str, Parser] = field(default_factory=dict)
     task_aliases: Mapping[str, str] = field(default_factory=dict)
     benchmark_aliases: Mapping[str, str] = field(default_factory=dict)
 
@@ -104,6 +120,11 @@ class Catalog:
                     raise ValueError("List each version once")
         _aliases(self.task_aliases, self.tasks)
         _aliases(self.benchmark_aliases, names)
+        for name, parser in self.parsers.items():
+            if not re.fullmatch("[a-zA-Z0-9_-]+", name) or not isinstance(
+                parser, Parser
+            ):
+                raise ValueError("Register a named benchmark parser")
         for group in (self.collectors, self.feeds):
             for name, collect in group.items():
                 if not re.fullmatch("[a-zA-Z0-9_-]+", name) or not callable(collect):
@@ -139,20 +160,63 @@ class Metric:
 
 @dataclass(frozen=True, kw_only=True)
 class Model:
-    """Read name@revision from two JSON pointers in a captured metadata file."""
+    """Read a model from metadata. A report_id names the shared parent directory."""
 
     url: str
     name: str = "/name"
     revision: str = "/revision"
+    report_id: str | None = None
+    configuration: str | None = None
+
+    def __post_init__(self):
+        if self.report_id is not None and (
+            not self.revision or self.name == self.revision
+        ):
+            raise ValueError("Specify separate name and revision pointers")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Participants:
+    """Name the columns identifying a report. Assign kinds and references by key."""
+
+    key: str
+    kind: str | Mapping[str, str]
+    name: str | None = None
+    version: str | None = None
+    configuration: str | None = None
+    references: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        _name(self.key)
+        for column in (self.name, self.version, self.configuration):
+            if column is not None:
+                _name(column)
+        if isinstance(self.references, str):
+            raise TypeError("List the reference report IDs")
+        if self.version is not None and self.version in (self.name, self.key):
+            raise ValueError("Use a separate version column")
+
+    def columns(self):
+        return {
+            field: column
+            for field, column in (
+                ("report_id", self.key),
+                ("name", self.name or self.key),
+                ("version", self.version),
+                ("configuration", self.configuration),
+            )
+            if column is not None
+        }
 
 
 @dataclass(frozen=True, kw_only=True)
 class Table:
-    """One comparable test. Each metric names a field in the rows array.
+    """One comparable test. Each metric names a field in the source rows.
 
     Give the column holding the exact model version, or supply a Model when
     a file holds results for only one revision. For several files, supply
-    their common source_url as the link for the entire comparison.
+    their common source_url as the link for the entire comparison. Use
+    participants to compare reports, and parser for a registered text reader.
     """
 
     url: str
@@ -166,6 +230,10 @@ class Table:
     rows: str = "/rows"
     model: str | Model = "model_version"
     source_url: str | None = None
+    participants: Participants | None = None
+    source_snapshot: str | None = None
+    parser: str | None = None
+    means: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -196,12 +264,16 @@ def _invalid_number(value):
     raise ValueError("Expected a finite JSON number")
 
 
-def _parse(text):
+class _Number(str):
+    """Preserve the distinction between JSON numbers and identifiers."""
+
+
+def _parse(text, *, typed=False):
     # Decimal places including trailing zeroes are part of the evidence.
     return json.loads(
         text,
-        parse_float=str,
-        parse_int=str,
+        parse_float=_Number if typed else str,
+        parse_int=_Number if typed else str,
         parse_constant=_invalid_number,
         object_pairs_hook=_unique,
     )
@@ -223,9 +295,14 @@ def _invoke(callback, expected, captures, /, **options):
     return items
 
 
+def read_text(url, **options):
+    """Capture the original UTF-8 text or replay it from a saved response."""
+    return _sources.read(_address(url), **options)
+
+
 def read(url, **options):
     """Read and capture a JSON page, preserving numbers as text. Replay uses the same call."""
-    text = _sources.read(_address(url), **options)
+    text = read_text(url, **options)
     try:
         return _parse(text)
     except (ValueError, RecursionError):
@@ -258,26 +335,81 @@ def _at(page, pointer):
     return page
 
 
+def _text_document(text, pointer):
+    if pointer is None:
+        return text
+    value = _at(_parse(text, typed=True), pointer)
+    if type(value) is str:
+        return value
+    if isinstance(value, list) and all(type(line) is str for line in value):
+        return "".join(value)
+    raise ValueError("Expected a JSON string or an array of strings")
+
+
 def _edition(table, catalog):
     """Require a tracked test and declare its scoring rules once."""
     task = catalog.task(table.task)
     suite = catalog.benchmark(table.benchmark)
     if table.version not in catalog.tasks.get(task, {}).get(suite, ()):
         raise _sources.CollectionError("The collector returned an untracked edition")
-    key = ["model", task, suite, table.version, _name(table.test)]
+    view = "model"
+    if table.participants is not None:
+        if (
+            table.model != "model_version"
+            or set(table.participants.columns().values()) & table.metrics.keys()
+        ):
+            raise ValueError("Give distinct participant and measurement columns")
+        view = "participant"
+    elif isinstance(table.model, Model) and table.model.report_id is not None:
+        view = "participant"
+    elif table.source_snapshot is not None or (
+        isinstance(table.model, Model) and table.model.configuration is not None
+    ):
+        raise ValueError("Specify the report identity")
+    key = [view, task, suite, table.version, _name(table.test)]
     if (
         not table.metrics
-        or (not isinstance(table.model, Model) and _name(table.model) in table.metrics)
+        or (
+            view == "model"
+            and not isinstance(table.model, Model)
+            and _name(table.model) in table.metrics
+        )
         or not all(isinstance(metric, Metric) for metric in table.metrics.values())
     ):
         raise ValueError("Specify distinct model and measurement columns")
+    method = {}
+    if table.parser is not None:
+        parser = catalog.parsers[table.parser]
+        if table.participants is None:
+            raise ValueError("Identify the participants in the text table")
+        method["parser"] = {"name": table.parser, "version": parser.version}
+    for name, inputs in table.means.items():
+        if (
+            _name(name) in table.metrics
+            or not isinstance(inputs, (tuple, list))
+            or len(inputs) < 2
+            or len(set(inputs)) != len(inputs)
+            or len(
+                {
+                    (table.metrics[i].unit, table.metrics[i].higher_is_better)
+                    for i in inputs
+                }
+            )
+            != 1
+            or any(table.metrics[i].rounded for i in inputs)
+        ):
+            raise ValueError(
+                "Average distinct, exact columns with the same unit and direction"
+            )
+        method.setdefault("means", {})[name] = list(inputs)
     return {
+        **method,
         "key": key,
         "task": task,
         "benchmark": suite,
         "version": table.version,
         "test": table.test,
-        "view": "model",
+        "view": view,
         "source_url": _address(table.source_url or table.url).partition("?")[0],
         "credit": _name(table.credit),
         "settings": _name(table.settings),
@@ -297,37 +429,63 @@ def _rows(table, document):
         yield f"{table.rows}/{index}", row
 
 
-def _scores(table, model, row):
-    scores = {name: row[name] for name in table.metrics}
+def _scores(table, model, row, participant=None):
+    scores = {
+        name: str(row[name]) if isinstance(row[name], _Number) else row[name]
+        for name in table.metrics
+    }
     for value in scores.values():
         if value is None:
             continue
         if not isinstance(value, str):
             raise TypeError("Expected a decimal number or null")
         # Validate decimal notation and ensure the ratio can be reconstructed.
-        Result(model, value)
+        Result(model, value, participant=participant)
         Fraction(value)
     return scores
 
 
 def _evaluations(edition, records):
     """Project the same participants and evidence onto each named metric."""
-    for name, metric in sorted(edition["metrics"].items()):
+    metrics = edition["metrics"]
+    means = edition.get("means", {})
+    for name in sorted(metrics.keys() | means.keys()):
+        inputs = means.get(name)
+        metric = metrics[inputs[0] if inputs else name]
         results = []
         for record in records:
             value = record["value"]
-            score = value["scores"][name]
-            if score is not None and not metric["rounded"]:
-                score = Fraction(score)
-            (evidence,) = (
-                entry
-                for entry in record["evidence"]
-                if entry["location"]["metric"] == name
-            )
+            citations = {e["location"]["metric"]: e for e in record["evidence"]}
+            if inputs:
+                values = [value["scores"][i] for i in inputs]
+                score = (
+                    None if None in values else sum(map(Fraction, values)) / len(inputs)
+                )
+                evidence = {
+                    "formula": "arithmetic_mean",
+                    "inputs": [citations[i] for i in inputs],
+                }
+            else:
+                score = value["scores"][name]
+                if score is not None and not metric["rounded"]:
+                    score = Fraction(score)
+                evidence = citations[name]
+            participant = None
+            if "participant" in value:
+                participant = Participant(
+                    **value["participant"],
+                    source_snapshot=record["evidence"][0]["source_snapshot"],
+                )
             results.append(
-                Result(value["model_version"], score, evidence=deepcopy(evidence))
+                Result(
+                    value["model_version"],
+                    score,
+                    participant=participant,
+                    evidence=deepcopy(evidence),
+                )
             )
         yield Evaluation(
+            view=edition["view"],
             task=edition["task"],
             benchmark=edition["benchmark"],
             version=edition["version"],
@@ -340,5 +498,5 @@ def _evaluations(edition, records):
             results=tuple(results),
             unit=metric["unit"],
             higher_is_better=metric["higher_is_better"],
-            display_places=metric["display_places"],
+            display_places=None if inputs else metric["display_places"],
         )
