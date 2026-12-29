@@ -509,6 +509,18 @@ class ProviderTests(unittest.TestCase):
             },
         )
 
+    def test_exceeding_a_loading_default_needs_the_deployment_shape(self):
+        offers = {"A": report("A", deployment="dedicated", default_max_rank=8)}
+
+        def result(rank):
+            return compare(reports=offers, deployment="dedicated", rank=rank)
+
+        self.assertEqual(len(result(8)["eligible"]), 1)
+        self.assertEqual(
+            reasons(result(16)["review"]), {"A": "deployment_shape_unconfirmed"}
+        )
+        self.assertEqual(reasons(result(17)["excluded"]), {"A": "rank_out_of_range"})
+
     def test_every_requested_target_must_apply_and_rank_limits_are_inclusive(self):
         reports = {
             "A": report(

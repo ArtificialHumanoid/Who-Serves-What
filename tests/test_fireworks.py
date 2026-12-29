@@ -67,6 +67,15 @@ IMPORT_TEXT = """
 * `target_modules` - A list of target modules
 """
 
+# The upload ceiling, the default on dedicated GPUs, and the serverless
+# limit are three different facts, even when two of them happen to agree.
+IMPORT_WITH_LIMITS = IMPORT_TEXT.replace(
+    "48, inclusive",
+    "96, inclusive. Multi-LoRA deployments load adapters up to rank 32 by default, "
+    "and a deployment shape can set a different limit. "
+    "Serverless loads adapters up to rank 64.",
+)
+
 DEPLOYMENT_TEXT = """
 # Deploying trained models
 > This page covers deploying trained LoRA models, whether created on the Fireworks platform or imported, to **on-demand (dedicated) deployments**. See the guide.
@@ -491,6 +500,40 @@ class FireworksTests(unittest.TestCase):
                 "targets": None,
             },
         )
+
+    def test_import_rank_is_separate_from_the_default_and_serverless_limits(self):
+        self.docs[IMPORT] = IMPORT_WITH_LIMITS
+        result = fireworks.collect()
+        for offer in result["offerings"]:
+            if offer["deployment"] == "dedicated":
+                self.assertEqual((offer["min_rank"], offer["max_rank"]), (8, 96))
+                self.assertEqual(offer["default_max_rank"], 32)
+            else:
+                self.assertNotIn("default_max_rank", offer)
+        self.assertEqual(result["offerings"][1]["max_rank"], 64)
+        for invalid in (
+            "96, inclusive. Only some models accept external imports.",
+            "96, inclusive. The rank must also be below 16.",
+            "96, inclusive. Multi-LoRA deployments may differ.",
+        ):
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaises(fireworks.CollectionError),
+            ):
+                self.docs[IMPORT] = IMPORT_TEXT.replace("48, inclusive", invalid)
+                fireworks.collect()
+        for old, new in (
+            ("rank 32", "rank 128"),
+            ("rank 64", "rank 16"),
+            ("Must be an integer", "Must not be an integer"),
+            (
+                "Must be an integer",
+                "Must be an integer between 1 and 8, inclusive. Must be an integer",
+            ),
+        ):
+            with self.subTest(new=new), self.assertRaises(fireworks.CollectionError):
+                self.docs[IMPORT] = IMPORT_WITH_LIMITS.replace(old, new)
+                fireworks.collect()
 
     def test_new_and_withdrawn_models_follow_current_documents(self):
         for url in (GUIDE, MATRIX, TRAINING):

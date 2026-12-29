@@ -926,7 +926,11 @@ compatibility unspecified.
 - **Dedicated:** Fireworks [deploys imported adapters](https://docs.fireworks.ai/fine-tuning/deploying-loras)
   in the same way as the ones it trains. Its
   [upload rules](https://docs.fireworks.ai/models/uploading-custom-models#importing-trained-models)
-  set the rank limits. They say that only some bases accept adapters and leave
+  set the import range. When the guide also specifies a Multi-LoRA loading
+  default, `default_max_rank` records it separately. An adapter above that
+  default but within the import range needs a deployment shape that supports
+  its rank. Check the shape before relying on that offer.
+  The rules say that only some bases accept adapters and leave
   those bases unnamed, so the collector lists the bases that Fireworks
   [trains with LoRA](https://docs.fireworks.ai/fine-tuning/models#model-ids).
 

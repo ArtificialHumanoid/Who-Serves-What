@@ -2,6 +2,7 @@
 
 import json
 import re
+from typing import NamedTuple
 from urllib.parse import urlencode
 
 from . import _smi
@@ -25,8 +26,21 @@ _BASE_ID = re.compile(r"accounts/fireworks/models/[a-z0-9][a-z0-9._-]*")
 _API_FLAGS = {"serverless": "supportsServerlessLora", "dedicated": "supportsLora"}
 _RANKS = {
     "serverless": r"If you trained an adapter elsewhere,[^\n]*?rank must be between (\d+) and (\d+)\.",
-    "dedicated": r"^\* `r` - [^\n]*? an integer between (\d+) and (\d+), inclusive\s*$",
+    "dedicated": (
+        r"^\* `r` - (?:[^.\n]+\. )?Must be an integer between (\d+) and (\d+), inclusive"
+        r"(?:\.(?:\s+Multi-LoRA deployments load adapters up to rank (?P<default>\d+) by default,"
+        r" and (?:a|the) deployment shape can set a different limit\."
+        r"\s+Serverless loads adapters up to rank (?P<serverless>\d+)\.)?)?\s*$"
+    ),
 }
+
+
+class _Ranks(NamedTuple):
+    lower: int
+    upper: int
+    line: int
+    default: int | None = None
+    serverless: int | None = None
 
 
 def _rank_limits(text, deployment):
@@ -39,10 +53,17 @@ def _rank_limits(text, deployment):
     if len(bounds) != 1:
         raise CollectionError("Missing or ambiguous import rank limits")
     ((line, match),) = bounds
-    lower, upper = map(positive, match.groups())
+    lower, upper = map(positive, match.group(1, 2))
     if lower > upper:
         raise CollectionError("Invalid import rank range")
-    return lower, upper, line
+    if match.groupdict().get("default") is None:
+        return _Ranks(lower, upper, line)
+    # The upload guide can also specify separate loading limits. The default
+    # can vary with the deployment shape without changing the import range.
+    default, serverless = map(positive, match.group("default", "serverless"))
+    if not (lower <= default <= upper and lower <= serverless <= upper):
+        raise CollectionError("Loading limits disagree with the import range")
+    return _Ranks(lower, upper, line, default, serverless)
 
 
 def _serverless(guide, matrix):
@@ -53,7 +74,7 @@ def _serverless(guide, matrix):
         re.MULTILINE,
     ):
         raise CollectionError("External adapter import is no longer confirmed")
-    lower, upper, _ = _rank_limits(guide, "serverless")
+    limits = _rank_limits(guide, "serverless")
     bases = table(
         supported,
         ["Base model", "Model ID", "Max LoRA rank", "Max adapters loaded at a time"],
@@ -72,8 +93,8 @@ def _serverless(guide, matrix):
                 "base_id": base,
                 "base_name": name,
                 "adapter_support": "external",
-                "min_rank": lower,
-                "max_rank": min(upper, positive(row["Max LoRA rank"])),
+                "min_rank": limits.lower,
+                "max_rank": min(limits.upper, positive(row["Max LoRA rank"])),
                 "max_loaded_adapters": positive(row["Max adapters loaded at a time"]),
             }
         )
@@ -83,7 +104,7 @@ def _serverless(guide, matrix):
     return rows, smi
 
 
-def _dedicated(imports, deployment, training):
+def _dedicated(imports, deployment, training, serverless):
     """
     Find bases whose imported adapters can run on dedicated GPUs.
 
@@ -102,7 +123,11 @@ def _dedicated(imports, deployment, training):
         re.MULTILINE,
     ):
         raise CollectionError("Dedicated serving of imports is no longer confirmed")
-    lower, upper, _ = _rank_limits(imports, "dedicated")
+    limits = _rank_limits(imports, "dedicated")
+    if limits.serverless is not None and any(
+        row["max_rank"] > limits.serverless for row in serverless
+    ):
+        raise CollectionError("Serverless rank exceeds the upload guide's limit")
     bases = table(
         section(training, _BASES),
         ["Base model", "Model ID", "Dedicated Training"],
@@ -114,17 +139,20 @@ def _dedicated(imports, deployment, training):
         if modes != {"—"} and not modes <= {"LoRA", "full-parameter"}:
             raise CollectionError("Unknown dedicated training mode")
         if "LoRA" in modes:
-            yield {
+            offer = {
                 "host": "Fireworks",
                 "deployment": "dedicated",
                 "base_id": base,
                 "base_name": name,
                 "adapter_support": "external",
-                "min_rank": lower,
-                "max_rank": upper,
+                "min_rank": limits.lower,
+                "max_rank": limits.upper,
                 "max_loaded_adapters": None,
                 "targets": None,
             }
+            if limits.default is not None:
+                offer["default_max_rank"] = limits.default
+            yield offer
 
 
 def _api_bases(key):
@@ -213,7 +241,10 @@ def _collect(*, api_key=None):
     rows = [
         *serverless,
         *_dedicated(
-            read(_IMPORT + ".md"), read(_DEPLOYMENT + ".md"), read(_TRAINING + ".md")
+            read(_IMPORT + ".md"),
+            read(_DEPLOYMENT + ".md"),
+            read(_TRAINING + ".md"),
+            serverless,
         ),
     ]
     sources = {

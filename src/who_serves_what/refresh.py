@@ -771,9 +771,8 @@ def _check_offers(name, records, captures):
         ):
             rows[deploy] = _offer_rows(pages[bases + ".md"], heading, captures.rows)
             page = pages[rules_url + ".md"]
-            lower, upper, line = fireworks._rank_limits(page["text"], deploy)
-            ranks[deploy] = lower, upper
-            rules[deploy] = {**_receipt(page), "location": {"line": line}}
+            ranks[deploy] = fireworks._rank_limits(page["text"], deploy)
+            rules[deploy] = {**_receipt(page), "location": {"line": ranks[deploy].line}}
     for record in records:
         if record["kind"] != "offering":
             continue
@@ -792,7 +791,10 @@ def _check_offers(name, records, captures):
             if offer["upload_requirements"] != requirements:
                 raise CollectionError(f"Unconfirmed upload requirements for {base}")
         else:
-            lower, upper = ranks[deploy]
+            limits = ranks[deploy]
+            lower, upper = limits.lower, limits.upper
+            if offer.get("default_max_rank") != limits.default:
+                raise CollectionError(f"Unconfirmed default loading rank for {base}")
             if deploy == "serverless":
                 upper = min(upper, int(row["Max LoRA rank"]))
                 if offer["max_loaded_adapters"] != int(

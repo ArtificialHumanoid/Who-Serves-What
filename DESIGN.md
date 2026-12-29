@@ -1448,8 +1448,13 @@ For an offer, step 2 looks for the base ID and every field listed in
 `verified_fields` together in a quoted row. The refresh finds the ID in
 the base table’s model ID column and checks the limits against that row
 and the captured import rules. For Fireworks serverless, the lower of
-the two ceilings applies. For dedicated deployments, the base must list
-LoRA under dedicated training. The [SMI check](#reading-the-fireworks-matrix)
+the two ceilings applies. The collector also rejects a serverless offer
+that exceeds an explicit loading limit in the [upload guide][fi]. For
+dedicated deployments, the base must list LoRA under dedicated training.
+When the guide distinguishes the maximum rank at import from the default
+loading limit for Multi-LoRA, the refresh checks both against the cited
+line. A rank above that default and within the import range needs review
+of the deployment shape. The [SMI check](#reading-the-fireworks-matrix)
 also verifies the guide binding and every target’s position and status.
 
 A host’s `review` record describes an unsettled offer. It cites rows that

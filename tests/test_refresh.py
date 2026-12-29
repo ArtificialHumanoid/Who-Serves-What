@@ -228,6 +228,30 @@ class HostRefreshTests(unittest.TestCase):
         new = changed["snapshot"]["data"]["fireworks"]["records"][1]
         self.assertEqual(new["history"][0]["evidence"], old["evidence"])
 
+    def test_a_dedicated_loading_default_must_be_confirmed_and_cited(self):
+        accepted = self.first()
+        revised = {fw.IMPORT: fw.IMPORT_WITH_LIMITS}
+        result = self.run_hosts(accepted, 1, pages(revised))
+        self.assertEqual(statuses(result)["fireworks"], "updated")
+        changes = result["report"]["sources"]["fireworks"]["corrected"]
+        self.assertEqual(len(changes), 2)
+        for change in changes:
+            self.assertEqual(
+                change["changed"],
+                {
+                    "max_rank": [48, 96],
+                    "default_max_rank": [None, 32],
+                },
+            )
+            rule = change["current"]["evidence"][0]["rule"]
+            self.assertEqual(rule["sha256"], _sources.digest(fw.IMPORT_WITH_LIMITS))
+            cited = fw.IMPORT_WITH_LIMITS.splitlines()[rule["location"]["line"] - 1]
+            self.assertIn("rank 32 by default", cited)
+        different = {fw.IMPORT: fw.IMPORT_WITH_LIMITS.replace("rank 32", "rank 48")}
+        failed = self.run_hosts(accepted, 1, pages(revised, different))
+        self.assertEqual(statuses(failed)["fireworks"], "failed")
+        self.assertEqual(failed["snapshot"]["data"], accepted["data"])
+
     def test_offer_checks_use_the_captured_rules_and_the_correct_columns(self):
         def altered(source, deployment, base, values, report, captures):
             records, *rest = source.records(report, captures)
@@ -244,6 +268,7 @@ class HostRefreshTests(unittest.TestCase):
         for name, deployment, base, values in (
             ("coreweave", "serverless", "Base-v2.1", {"upload_requirements": {}}),
             ("fireworks", "dedicated", "Delta", {"min_rank": 4}),
+            ("fireworks", "dedicated", "Delta", {"default_max_rank": 32}),
             ("fireworks", "serverless", "Beta", {"max_rank": 128}),
             ("fireworks", "serverless", "Alpha", {"max_rank": 64}),
             ("fireworks", "serverless", "Alpha", {"max_loaded_adapters": 32}),
