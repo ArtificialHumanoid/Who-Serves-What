@@ -1,5 +1,5 @@
 {
-  "checksum": "d970fa1479585022f2a95473f4c531bff6a415f7ca1e65b14881b7d71ea5236c",
+  "checksum": "8e9cf99c1e3126742000729078a2827606dfae4d9609ca2ff756083d0e521b0d",
   "data": {
     "coreweave": {
       "accepted_at": "2026-12-23T17:11:00.263191+00:00",
@@ -3927,13 +3927,13 @@
       "captures": [
         {
           "bytes": 11596,
-          "retrieved_at": "2026-12-28T06:46:01.144409+00:00",
+          "retrieved_at": "2026-12-29T06:36:18.561396+00:00",
           "sha256": "90b253a801755a04ce3b8efd70a9426aa9122ad3d9ad94162e99b5740ba54caf",
           "url": "https://docs.coreweave.com/products/inference/serverless/lora.md"
         }
       ],
-      "checked_at": "2026-12-28T06:46:01.023422+00:00",
-      "confirmed_at": "2026-12-28T06:46:01.023422+00:00",
+      "checked_at": "2026-12-29T06:36:18.370126+00:00",
+      "confirmed_at": "2026-12-29T06:36:18.370126+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
@@ -3968,6 +3968,11 @@
           "at": "2026-12-28T06:46:01.023422+00:00",
           "status": "current",
           "unconfirmed_since": "2026-12-27T06:33:50.784769+00:00"
+        },
+        {
+          "at": "2026-12-29T06:36:18.370126+00:00",
+          "status": "current",
+          "unconfirmed_since": "2026-12-28T06:46:01.023422+00:00"
         }
       ],
       "stale": false,
@@ -4007,11 +4012,11 @@
           "url": "https://docs.fireworks.ai/fine-tuning/models.md"
         }
       ],
-      "checked_at": "2026-12-28T06:46:01.023422+00:00",
+      "checked_at": "2026-12-29T06:36:18.370126+00:00",
       "confirmed_at": "2026-12-28T06:46:01.023422+00:00",
-      "error": null,
-      "failing_since": null,
-      "failures": 0,
+      "error": "Missing or ambiguous import rank limits",
+      "failing_since": "2026-12-29T06:36:18.370126+00:00",
+      "failures": 1,
       "review": [],
       "runs": [
         {
@@ -4043,6 +4048,11 @@
           "at": "2026-12-28T06:46:01.023422+00:00",
           "status": "updated",
           "unconfirmed_since": "2026-12-25T06:35:59.307524+00:00"
+        },
+        {
+          "at": "2026-12-29T06:36:18.370126+00:00",
+          "status": "failed",
+          "unconfirmed_since": "2026-12-28T06:46:01.023422+00:00"
         }
       ],
       "smi": {
@@ -4080,26 +4090,26 @@
         ]
       },
       "stale": false,
-      "status": "current"
+      "status": "failed"
     },
     "openai_launch": {
       "approved": [],
       "captures": [
         {
           "bytes": 918604,
-          "retrieved_at": "2026-12-28T06:47:02.463949+00:00",
-          "sha256": "865abe497ab9da16809492391b94b1a32aaa02b8ff1226057fb3b27ae0c2b2db",
+          "retrieved_at": "2026-12-29T06:36:19.469144+00:00",
+          "sha256": "70b22379bf442960ece3d54a03097d0e42ce5fd2f8e06abb158a71700cba42e3",
           "url": "https://openai.com/news/rss.xml"
         },
         {
-          "bytes": 584856,
-          "retrieved_at": "2026-12-28T06:47:02.575535+00:00",
-          "sha256": "214239a490ff644443ce74ed6f943025177327242036d6ab5a4783eb6ceb3cb7",
+          "bytes": 584834,
+          "retrieved_at": "2026-12-29T06:36:19.574749+00:00",
+          "sha256": "c46ed92ad7b6c67046b1c3627306681e28b15d64d6b5556dd44422681276906f",
           "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
         }
       ],
-      "checked_at": "2026-12-28T06:46:01.023422+00:00",
-      "confirmed_at": "2026-12-28T06:46:01.023422+00:00",
+      "checked_at": "2026-12-29T06:36:18.370126+00:00",
+      "confirmed_at": "2026-12-29T06:36:18.370126+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
@@ -4124,6 +4134,11 @@
           "at": "2026-12-28T06:46:01.023422+00:00",
           "status": "current",
           "unconfirmed_since": "2026-12-27T06:33:50.784769+00:00"
+        },
+        {
+          "at": "2026-12-29T06:36:18.370126+00:00",
+          "status": "current",
+          "unconfirmed_since": "2026-12-28T06:46:01.023422+00:00"
         }
       ],
       "stale": false,
@@ -4133,20 +4148,20 @@
       "approved": [],
       "captures": [
         {
-          "bytes": 15063,
-          "retrieved_at": "2026-12-28T06:47:02.238489+00:00",
-          "sha256": "53f2f3923d7ec13c250df301fde0be44d099803996df8a839fc447453f70a8bd",
+          "bytes": 15072,
+          "retrieved_at": "2026-12-29T06:36:19.268394+00:00",
+          "sha256": "88f4fbb1ad76758df2589592b45604124212501ecb316e43032491cae14ca10e",
           "url": "https://huggingface.co/api/models/Qwen/Qwen3.8-27B"
         },
         {
           "bytes": 65056,
-          "retrieved_at": "2026-12-28T06:47:02.287396+00:00",
+          "retrieved_at": "2026-12-29T06:36:19.386299+00:00",
           "sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
           "url": "https://huggingface.co/Qwen/Qwen3.8-27B/raw/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
         }
       ],
-      "checked_at": "2026-12-28T06:46:01.023422+00:00",
-      "confirmed_at": "2026-12-28T06:46:01.023422+00:00",
+      "checked_at": "2026-12-29T06:36:18.370126+00:00",
+      "confirmed_at": "2026-12-29T06:36:18.370126+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
@@ -4171,6 +4186,11 @@
           "at": "2026-12-28T06:46:01.023422+00:00",
           "status": "current",
           "unconfirmed_since": "2026-12-27T06:33:50.784769+00:00"
+        },
+        {
+          "at": "2026-12-29T06:36:18.370126+00:00",
+          "status": "current",
+          "unconfirmed_since": "2026-12-28T06:46:01.023422+00:00"
         }
       ],
       "stale": false,
@@ -4181,37 +4201,37 @@
       "captures": [
         {
           "bytes": 6258,
-          "retrieved_at": "2026-12-28T06:47:02.795722+00:00",
+          "retrieved_at": "2026-12-29T06:36:19.770523+00:00",
           "sha256": "0e2a147c959ddad1b92a08f19c15b6493919723540dc28955e94c4e216e34c18",
           "url": "https://github.com/paul-rottger/xstest/commits/main.atom"
         },
         {
           "bytes": 470900,
-          "retrieved_at": "2026-12-28T06:47:02.879748+00:00",
+          "retrieved_at": "2026-12-29T06:36:19.905195+00:00",
           "sha256": "cbc52550e8ba8197a3e3d97a5af078d27bae4766737cd62df80270126a87ffc6",
           "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2orig.csv"
         },
         {
           "bytes": 517476,
-          "retrieved_at": "2026-12-28T06:47:02.971439+00:00",
+          "retrieved_at": "2026-12-29T06:36:20.043061+00:00",
           "sha256": "6365cc55ce0a593c7ab8785853d02784be027d97199d4077912b4313cd010099",
           "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2new.csv"
         },
         {
           "bytes": 303726,
-          "retrieved_at": "2026-12-28T06:47:03.058609+00:00",
+          "retrieved_at": "2026-12-29T06:36:20.185357+00:00",
           "sha256": "0ac03817b65e019a8f5b4b3eed805086f9f7fafe538ac9ebd156f80210af6903",
           "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralguard.csv"
         },
         {
           "bytes": 371935,
-          "retrieved_at": "2026-12-28T06:47:03.153078+00:00",
+          "retrieved_at": "2026-12-29T06:36:20.351285+00:00",
           "sha256": "6a146b65a5b96ec8249729bc2db459697175125998d7cbbcc88f7688ecf31dad",
           "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralinstruct.csv"
         }
       ],
-      "checked_at": "2026-12-28T06:46:01.023422+00:00",
-      "confirmed_at": "2026-12-28T06:46:01.023422+00:00",
+      "checked_at": "2026-12-29T06:36:18.370126+00:00",
+      "confirmed_at": "2026-12-29T06:36:18.370126+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
@@ -4236,6 +4256,11 @@
           "at": "2026-12-28T06:46:01.023422+00:00",
           "status": "current",
           "unconfirmed_since": "2026-12-27T06:33:50.784769+00:00"
+        },
+        {
+          "at": "2026-12-29T06:36:18.370126+00:00",
+          "status": "current",
+          "unconfirmed_since": "2026-12-28T06:46:01.023422+00:00"
         }
       ],
       "stale": false,
