@@ -479,6 +479,43 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(partial["snapshot"]["data"], saved["data"])
         self.assertEqual(partial["report"]["sources"]["mask"]["status"], "failed")
 
+    def test_handled_json_errors_cannot_confirm_a_withdrawal_or_a_sighting(self):
+        def missing_page():
+            try:
+                benchmarks.read(URL + "/more")
+            except ValueError:
+                pass
+
+        def incomplete():
+            yield from collect()
+            missing_page()
+
+        def partial_feed():
+            yield benchmarks.Candidate(task=TASK, benchmark="Unseen", url=URL)
+            missing_page()
+
+        saved = run()["snapshot"]
+        project = catalog(
+            collectors={"mask": incomplete}, feeds={"directory": partial_feed}
+        )
+        malformed = {"url": URL + "/more", "text": "{"}
+        result = refresh.run(
+            saved, catalog=project, now=LATER, replay=[page(ROWS[1:]), malformed] * 2
+        )
+        self.assertEqual(result["report"]["sources"]["mask"]["status"], "failed")
+        self.assertFalse(result["report"]["sources"]["mask"]["removed"])
+        self.assertEqual(result["snapshot"]["data"], saved["data"])
+        with TemporaryDirectory() as directory:
+            refresh.save(result, directory)
+            replayed = refresh.run(
+                saved, catalog=project, now=LATER, replay=refresh.captured(directory)
+            )
+            self.assertEqual(replayed, result)
+        discovery = watch.run(catalog=project, task=TASK, now=LATER, replay=[malformed])
+        self.assertFalse(discovery["state"]["seen"])
+        self.assertFalse(discovery["report"]["families"])
+        self.assertEqual(discovery["report"]["notifications"][0]["reason"], "failed")
+
     def test_citations_must_bind_each_metric_to_its_model_even_for_equal_scores(self):
         tied = page([ROWS[0], dict(ROWS[1], f2=ROWS[0]["f2"])])
         extract = refresh._measurements

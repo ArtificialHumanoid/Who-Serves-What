@@ -1863,7 +1863,9 @@ caller data. Keep the full snapshot, report, and captured pages private
 unless you have decided to share them.
 
 Each collector reads JSON with `benchmarks.read` and describes complete
-tables. A table fixes a test, its scoring method (`credit`), its
+tables. Read each page once per collection. The capture omits query
+strings, so separate pages need distinct addresses before the `?`.
+A table fixes a test, its scoring method (`credit`), its
 `settings`, and the units, directions, and reporting precision of its
 metrics. Split incompatible datasets, subsets, or configurations into
 different tests. Include the dataset revision and scoring choices in the
@@ -1883,8 +1885,10 @@ Changing a parsed copy cannot supply a different score.
 - The record key excludes row position. A correction keeps the previous
   reading with its method and citations. Even unchanged figures receive
   fresh citations after a change of method. An empty table, an uncaptured
-  page, or inconsistent confirmation fails the source. A disappearance
-  from a complete table requires a second read before withdrawal.
+  page, or inconsistent confirmation fails the source. An unreadable JSON
+  page invalidates the reading even if the callback catches the error.
+  A second read must confirm a disappearance from a complete table
+  before the refresh withdraws a model.
 - `Policy.review` holds an entire source pending a decision. Each approval
   names a proposal against the previous accepted data. A different value
   or method needs a fresh decision. `Policy.notify` selects events to

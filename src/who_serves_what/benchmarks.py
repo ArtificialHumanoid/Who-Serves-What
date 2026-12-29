@@ -216,7 +216,7 @@ def _invoke(callback, expected, captures, /, **options):
         raise _sources.CollectionError(
             f"Collector raised {type(error).__name__}"
         ) from None
-    if any("error" in c for c in captures):
+    if any("error" in c or c.get("invalid_json") for c in captures):
         raise _sources.CollectionError("A required page could not be read")
     if not all(isinstance(item, expected) for item in items):
         raise _sources.CollectionError(f"Expected {expected.__name__} entries")
@@ -225,7 +225,16 @@ def _invoke(callback, expected, captures, /, **options):
 
 def read(url, **options):
     """Read and capture a JSON page, preserving numbers as text. Replay uses the same call."""
-    return _parse(_sources.read(_address(url), **options))
+    text = _sources.read(_address(url), **options)
+    try:
+        return _parse(text)
+    except (ValueError, RecursionError):
+        # Keep the body for replay. A callback that catches the parse error
+        # still cannot establish an absence from a partial set of pages.
+        captures = _sources._CAPTURES.get()
+        if captures:
+            captures[-1]["invalid_json"] = True
+        raise
 
 
 def _field(name):
