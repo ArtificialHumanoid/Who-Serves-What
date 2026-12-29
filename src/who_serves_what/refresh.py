@@ -11,11 +11,13 @@ from copy import deepcopy
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import (
     _benchmarks,
     _catalogs,
     _smi,
+    _text_tables,
     access,
     artificial_analysis,
     benchmarks,
@@ -230,18 +232,114 @@ def _result_records(report, cite):
     return records, meta, report["review"], {}
 
 
-def _measurements(tables, captures, *, catalog):
+def _directory(url):
+    """Use the actual parent of a captured file as the report ID."""
+    return urlsplit(url).path.rsplit("/", 2)[-2]
+
+
+def _participant(table, source, page, cells, captured):
+    """Cite identity fields separately from the collector's classification."""
+    fields, identity = {}, []
+
+    def cite(field, capture, place, value, quote=None):
+        optional = value is None and field in ("version", "configuration")
+        if not optional and (type(value) is not str or not value.strip()):
+            raise CollectionError("Invalid participant metadata")
+        fields[field] = value
+        literal = "null" if value is None else value
+        identity.append(
+            _evidence(
+                capture, {**place, "field": field}, literal if quote is None else quote
+            )
+        )
+
+    if table.participants is not None:
+        spec = table.participants
+        for field, column in spec.columns().items():
+            value, location, quote = cells[column]
+            cite(field, page, location, value, quote)
+        key = fields["report_id"]
+        kind = spec.kind if isinstance(spec.kind, str) else spec.kind[key]
+        reference = key in spec.references
+    else:
+        spec = table.model
+        metadata, document = captured(spec.url)
+        if spec.report_id != _directory(metadata["url"]) or (
+            metadata["url"].rpartition("/")[0] != page["url"].rpartition("/")[0]
+        ):
+            raise CollectionError(
+                "Expected metadata and scores in the named report directory"
+            )
+        cite("report_id", metadata, {"directory": True}, spec.report_id)
+        for field, path in (
+            ("name", spec.name),
+            ("version", spec.revision),
+            ("configuration", spec.configuration),
+        ):
+            if path is not None:
+                cite(field, metadata, {"pointer": path}, benchmarks._at(document, path))
+        kind, reference = "model", False
+    participant = _benchmarks.Participant(
+        source=source,
+        source_snapshot=page["sha256"]
+        if table.source_snapshot is None
+        else table.source_snapshot,
+        kind=kind,
+        reference=reference,
+        **fields,
+    )
+    return participant, identity
+
+
+def _json_cells(table, document):
+    columns = _columns(table)
+    for pointer, row in benchmarks._rows(table, document):
+        yield {
+            column: (
+                row[column],
+                {"pointer": f"{pointer}/{benchmarks._field(column)}"},
+                "null" if row[column] is None else row[column],
+            )
+            for column in columns
+        }
+
+
+def _columns(table):
+    columns = set(table.metrics)
+    if table.participants is not None:
+        columns.update(table.participants.columns().values())
+    elif isinstance(table.model, str):
+        columns.add(table.model)
+    return columns
+
+
+def _measurements(tables, captures, *, catalog, source):
     """Extract scores from captured rows. A collector only describes the columns."""
     pages = {page["url"]: page for page in captures}
     if len(pages) != len(captures):
         raise CollectionError("Each result page needs a distinct capture URL")
+    pins = {}
+    for table in tables:
+        if table.source_snapshot is not None:
+            address = benchmarks._address(table.url).partition("?")[0]
+            if pins.setdefault(address, table.source_snapshot) != table.source_snapshot:
+                raise CollectionError("A page can have only one source snapshot")
+        if table.parser is not None:
+            page = pages[benchmarks._address(table.url).partition("?")[0]]
+            page.setdefault("parsers", {})[table.parser] = catalog.parsers[
+                table.parser
+            ].version
+    for address, expected in captures.saved_parsers.items():
+        if pages[address].get("parsers") != expected:
+            pages[address]["parsers"] = expected
+            raise CollectionError("The parser version differs from the saved capture")
     documents, editions, records = {}, {}, []
 
     def captured(url):
         address = benchmarks._address(url).partition("?")[0]
         page = pages[address]
         if address not in documents:
-            documents[address] = benchmarks._parse(page["text"])
+            documents[address] = benchmarks._parse(page["text"], typed=True)
         return page, documents[address]
 
     for table in tables:
@@ -249,45 +347,70 @@ def _measurements(tables, captures, *, catalog):
         key = edition["key"]
         if editions.setdefault(tuple(key), edition) != edition:
             raise CollectionError("A test must use one scoring method and source")
-        page, document = captured(table.url)
-        for pointer, row in benchmarks._rows(table, document):
-            if isinstance(table.model, benchmarks.Model):
-                metadata, subject = captured(table.model.url)
-                paths = (table.model.name, table.model.revision)
-            else:
-                metadata, subject = page, document
-                paths = (f"{pointer}/{benchmarks._field(table.model)}",)
-            identity = [
-                _evidence(
-                    metadata,
-                    {"pointer": path},
-                    benchmarks._name(benchmarks._at(subject, path)),
+        if table.parser is None:
+            page, document = captured(table.url)
+            rows = _json_cells(table, document)
+        else:
+            page = pages[benchmarks._address(table.url).partition("?")[0]]
+            parser = catalog.parsers[table.parser]
+            parsed = parser(page["text"], table)
+            text = benchmarks._text_document(page["text"], parsed.pointer)
+            rows = _text_tables._Document(text).rows(parsed, table)
+        for cells in rows:
+            participant = None
+            value, provenance = {}, {}
+            if table.parser is not None:
+                provenance["parser"] = edition["parser"]
+            if edition["view"] == "participant":
+                participant, identity = _participant(
+                    table, source, page, cells, captured
                 )
-                for path in paths
-            ]
-            model = "@".join(entry["quote"] for entry in identity)
-            scores = benchmarks._scores(table, model, row)
+                model = participant.model_version
+                report_id = participant.report_id
+                details = vars(participant).copy()
+                provenance["source"] = participant.source
+                provenance["participant_kind"] = participant.kind
+                provenance["source_snapshot"] = details.pop("source_snapshot")
+                value["participant"] = details
+            else:
+                if isinstance(table.model, benchmarks.Model):
+                    metadata, subject = captured(table.model.url)
+                    paths = (table.model.name, table.model.revision)
+                else:
+                    metadata, subject = page, document
+                    paths = (cells[table.model][1]["pointer"],)
+                identity = [
+                    _evidence(
+                        metadata,
+                        {"pointer": path},
+                        benchmarks._name(benchmarks._at(subject, path)),
+                    )
+                    for path in paths
+                ]
+                model = report_id = "@".join(entry["quote"] for entry in identity)
+            scores = benchmarks._scores(
+                table, model, {k: c[0] for k, c in cells.items()}, participant
+            )
             evidence = []
-            for name, score in sorted(scores.items()):
-                place = {
-                    "pointer": f"{pointer}/{benchmarks._field(name)}",
-                    "metric": name,
-                }
-                cell = _evidence(page, place, score if score is not None else "null")
-                evidence.append({**cell, "identity": identity})
+            for name in sorted(scores):
+                place = {**cells[name][1], "metric": name}
+                cell = _evidence(page, place, cells[name][2])
+                evidence.append({**cell, **provenance, "identity": identity})
             records.append(
                 {
-                    "key": ["measurements", *key, model],
+                    "key": ["measurements", *key, report_id],
                     "kind": "measurements",
                     "edition": key,
                     "basis": "collected",
-                    "value": {"model_version": model, "scores": scores},
+                    "value": {**value, "model_version": model, "scores": scores},
                     "evidence": evidence,
                 }
             )
     if not records:
         raise CollectionError("The collector returned no results")
     meta = {"sources": {"pages": sorted(pages)}, "editions": list(editions.values())}
+    if pins:
+        meta["sources"]["snapshots"] = pins
     return records, meta, [], {}
 
 
@@ -868,43 +991,114 @@ def _check(records, captures, editions):
                 raise CollectionError(f"No captured input for {record['key']}")
 
 
+def _measurement_value(entry, receipts, bodies, documents):
+    """Recover the typed value from a receipt, preserving a published null."""
+    url, sha = entry["url"], entry["sha256"]
+    if (url, sha, entry["retrieved_at"]) not in receipts or sha not in bodies:
+        raise CollectionError("Unverified capture")
+    place, quote = entry["location"], entry["quote"]
+    if "start" in place:
+        pointer = place.get("pointer")
+        key = (sha, "text", pointer)
+        if key not in documents:
+            text = benchmarks._text_document(bodies[sha], pointer)
+            documents[key] = _text_tables._Document(text)
+        return documents[key].verify(place, quote)
+    if place.get("directory"):
+        value = _directory(url)
+    else:
+        if sha not in documents:
+            documents[sha] = benchmarks._parse(bodies[sha])
+        value = benchmarks._at(documents[sha], place["pointer"])
+    if quote != ("null" if value is None else value):
+        raise CollectionError("Unverified measurement citation")
+    return value
+
+
+def _position(entry):
+    place = entry["location"]
+    if "start" in place:
+        return entry["url"], place.get("pointer"), place["header_line"], place["line"]
+    return entry["url"], place["pointer"].rpartition("/")[0]
+
+
+def _identity_rows(record, identity, quoted):
+    """Bind the identity to its row or to a separate metadata file."""
+    value = record["value"]
+    if "participant" not in value:
+        model = "@".join(quoted(entry) for entry in identity)
+        if model != value["model_version"] or model != record["key"][-1]:
+            raise CollectionError("Model differs from its citation")
+        if len(identity) == 1:
+            return {_position(identity[0])}
+        if len(identity) != 2 or identity[0]["url"] != identity[1]["url"]:
+            raise CollectionError("Expected one model metadata file")
+        return set()
+
+    details = value["participant"]
+    participant = _benchmarks.Participant(
+        **details, source_snapshot=record["evidence"][0]["source_snapshot"]
+    )
+    if (
+        participant.report_id != record["key"][-1]
+        or participant.model_version != value["model_version"]
+    ):
+        raise CollectionError("Report identity differs from the tested participant")
+    fields = {entry["location"]["field"]: quoted(entry) for entry in identity}
+    if len(fields) != len(identity) or any(
+        fields.get(name) != details[name]
+        for name in ("report_id", "name", "version", "configuration")
+    ):
+        raise CollectionError("Participant differs from its citation")
+    if not identity[0]["location"].get("directory"):
+        return {_position(c) for c in identity}
+    url = identity[0]["url"]
+    if (
+        "version" not in fields
+        or any(c["url"] != url for c in identity)
+        or any(
+            c["url"].rpartition("/")[0] != url.rpartition("/")[0]
+            for c in record["evidence"]
+        )
+    ):
+        raise CollectionError("Inconsistent report metadata")
+    return set()
+
+
 def _check_measurements(record, edition, receipts, bodies, documents):
-    """Verify each cell alongside its model, even when two scores are equal."""
-
-    def quoted(entry):
-        text, _ = _found(entry["sha256"], entry["location"], bodies, documents)
-        receipt = entry["url"], entry["sha256"], entry["retrieved_at"]
-        if text != entry["quote"] or receipt not in receipts:
-            raise CollectionError(f"Unverified citation for {record['key']}")
-        return text
-
+    """Verify each cell alongside its participant, even when two scores are equal."""
+    quoted = partial(
+        _measurement_value, receipts=receipts, bodies=bodies, documents=documents
+    )
     value = record["value"]
     remaining = set(value["scores"])
-    if remaining != edition["metrics"].keys() or record["key"][1:-1] != edition["key"]:
+    if (
+        remaining != edition["metrics"].keys()
+        or record["key"][1:-1] != edition["key"]
+        or ("participant" in value) != (edition["view"] == "participant")
+    ):
         raise CollectionError("Measurement group differs from its edition")
-    identity = record["evidence"][0]["identity"]
-    model = "@".join(quoted(entry) for entry in identity)
-    if model != value["model_version"] or model != record["key"][-1]:
-        raise CollectionError("Model differs from its citation")
-    rows = set()
-    if len(identity) == 1:
-        # In a shared result file, the model must come from this very row.
-        column = identity[0]
-        rows.add((column["sha256"], column["location"]["pointer"].rpartition("/")[0]))
-    elif len(identity) != 2 or identity[0]["sha256"] != identity[1]["sha256"]:
-        raise CollectionError("Expected one model metadata file")
+    first = record["evidence"][0]
+    rows = _identity_rows(record, first["identity"], quoted)
     for entry in record["evidence"]:
         location = entry["location"]
         name = location["metric"]
-        row, _, column = location["pointer"].rpartition("/")
-        rows.add((entry["sha256"], row))
+        rows.add(_position(entry))
+        if "parser" in edition:
+            if (
+                entry.get("parser") != edition["parser"]
+                or location["unit"] != edition["metrics"][name]["unit"]
+                or location["heading"] != name
+            ):
+                raise CollectionError("Unexpected parser, unit, or column")
+        elif location["pointer"].rpartition("/")[2] != benchmarks._field(name):
+            raise CollectionError("Unexpected measurement column")
         if (
             name not in remaining
             or len(rows) != 1
-            or identity != entry["identity"]
-            or column != benchmarks._field(name)
-            or quoted(entry)
-            != ("null" if value["scores"][name] is None else value["scores"][name])
+            or first["identity"] != entry["identity"]
+            or first.get("source_snapshot") != entry.get("source_snapshot")
+            or quoted(entry) != value["scores"][name]
         ):
             raise CollectionError(f"No captured measurement for {record['key']}")
         remaining.remove(name)
@@ -925,7 +1119,12 @@ def _collect(name, options, saved, log, source):
                     )
             finally:
                 log.extend(captures)
-        pages = [capture for capture in captures if "error" not in capture]
+        # _invoke already rejected a partial collection from a caller.
+        pages = (
+            captures
+            if name not in _SOURCES
+            else [capture for capture in captures if "error" not in capture]
+        )
         records, meta, review, lines = source.records(report, pages)
         try:
             # Whatever is accepted has to survive storage as UTF-8.
@@ -1004,7 +1203,10 @@ def _method(edition):
         "settings",
         "unit",
     )
-    return {key: edition.get(key) for key in fields}
+    # Keep approval IDs stable for existing JSON tables.
+    return {key: edition.get(key) for key in fields} | {
+        key: edition[key] for key in ("means", "parser") if key in edition
+    }
 
 
 def _proposal(previous, read, changes, added, corrected, removed):
@@ -1021,6 +1223,10 @@ def _proposal(previous, read, changes, added, corrected, removed):
         }
         for earlier, r in corrected
         if earlier["value"] != r["value"]
+        and (
+            "participant" not in r["value"]
+            or earlier["value"]["scores"] != r["value"]["scores"]
+        )
     )
     if not changes:
         return None
@@ -1101,10 +1307,11 @@ def _stage(name, previous, read):
             if key not in methods or key not in after:
                 continue
             prior = methods[key]
+            method = _method(edition)
             changed = {
-                field: [prior[field], value]
-                for field, value in _method(edition).items()
-                if prior[field] != value
+                field: [prior.get(field), method.get(field)]
+                for field in sorted(prior.keys() | method.keys())
+                if prior.get(field) != method.get(field)
             }
             if changed:
                 changes.append(
@@ -1137,6 +1344,19 @@ def _stage(name, previous, read):
         else:
             corrected.append((accepted, record))
             earlier = accepted
+        if (
+            earlier is not None
+            and "participant" in record["value"]
+            and earlier["value"]["participant"] != record["value"]["participant"]
+        ):
+            changes.append(
+                {
+                    "reason": "identity_changed",
+                    "key": list(key),
+                    "from": earlier["value"]["participant"],
+                    "to": record["value"]["participant"],
+                }
+            )
         if earlier is not None and earlier.get("label") != record.get("label"):
             changes.append(
                 {
@@ -1311,7 +1531,11 @@ def _accept(previous, staged, meta, now):
     """Build the next accepted data for one source, keeping every earlier value."""
     previous = previous or {"editions": [], "withdrawn": [], "frozen": []}
     methods = {
-        tuple(e["key"]): {k: e[k] for k in ("credit", "settings", "metrics")}
+        tuple(e["key"]): {
+            k: e[k]
+            for k in ("credit", "settings", "metrics", "parser", "means")
+            if k in e
+        }
         for e in previous["editions"]
         if "metrics" in e
     }
@@ -1562,7 +1786,7 @@ def _registry(catalog):
                 "reason": "Caller-supplied collector.",
             },
             collect,
-            partial(_measurements, catalog=catalog),
+            partial(_measurements, catalog=catalog, source=name),
             "Caller-supplied data.",
         )
     return registry

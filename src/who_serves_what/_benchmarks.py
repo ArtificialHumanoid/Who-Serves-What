@@ -14,18 +14,67 @@ def _native_fraction(value: Fraction) -> Fraction:
     return Fraction(int(value.numerator), int(value.denominator))
 
 
+@dataclass(frozen=True, kw_only=True)
+class Participant:
+    """The system tested in one source's report, independent of its score."""
+
+    source: str
+    report_id: str
+    source_snapshot: str
+    kind: str
+    name: str
+    version: str | None = None
+    configuration: str | None = None
+    reference: bool = False
+
+    def __post_init__(self):
+        if self.kind not in ("model", "agent", "pipeline", "tool", "baseline"):
+            raise ValueError("Unknown participant type")
+        for value in (self.source, self.report_id, self.source_snapshot, self.name):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError("Specify the source, snapshot, report ID, and name")
+        for value in (self.version, self.configuration):
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise ValueError("Expected a version or configuration as text")
+        if type(self.reference) is not bool:
+            raise ValueError("Specify reference status as a boolean")
+        if self.model_version and ("@" in self.name or "@" in self.version):
+            raise ValueError("Ambiguous model name or revision")
+
+    @property
+    def model_version(self):
+        if self.kind == "model" and self.version is not None:
+            return f"{self.name}@{self.version}"
+        return None
+
+    @property
+    def label(self):
+        if self.kind == "model":
+            return self.model_version or f"{self.name} (revision unspecified)"
+        return self.name if self.version is None else f"{self.name} {self.version}"
+
+
 @dataclass(frozen=True)
 class Result:
     """Supply a point score or a decimal string rounded to its last place."""
 
-    model_version: str
+    model_version: str | None
     score: int | Fraction | float | str | None
     agent: str | None = None
     base_ids: tuple[tuple[str, str], ...] = ()
     evidence: dict | None = field(default=None, hash=False, kw_only=True)
+    participant: Participant | None = field(default=None, kw_only=True)
 
     def __post_init__(self):
-        if not isinstance(self.model_version, str) or not self.model_version.strip():
+        if self.participant is not None:
+            if (
+                not isinstance(self.participant, Participant)
+                or self.model_version != self.participant.model_version
+                or self.agent is not None
+                or self.base_ids
+            ):
+                raise ValueError("A report can identify only its tested participant")
+        elif not isinstance(self.model_version, str) or not self.model_version.strip():
             raise ValueError("Each result needs an exact model version")
         if self.agent is not None and (
             not isinstance(self.agent, str) or not self.agent.strip()
@@ -48,9 +97,9 @@ class Result:
 def _comparison_field(view):
     if view == "index":
         return "scope"
-    if view in ("model", "agent"):
+    if view in ("model", "agent", "participant"):
         return "task"
-    raise ValueError("Choose the model, agent, or index view")
+    raise ValueError("Choose the model, agent, participant, or index view")
 
 
 def _comparison_name(view, task, scope, *, positional=None):
@@ -98,7 +147,17 @@ class Evaluation:
             type(self.display_places) is not int or self.display_places < 0
         ):
             raise ValueError("Specify a nonnegative number of decimal places")
-        subjects = {"agent" if row.agent else "model" for row in self.results}
+        reports = set()
+        subjects = set()
+        for row in self.results:
+            if row.participant is None:
+                subjects.add("agent" if row.agent else "model")
+                continue
+            key = (row.participant.source, row.participant.report_id)
+            if self.view != "participant" or key in reports:
+                raise ValueError("Use each report once in a participant comparison")
+            reports.add(key)
+            subjects.add("participant")
         if len(subjects) > 1:
             raise ValueError("Compare models and complete agents separately")
         if self.view != "index" and subjects and self.view not in subjects:
