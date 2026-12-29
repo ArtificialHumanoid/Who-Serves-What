@@ -1941,11 +1941,13 @@ after approval. An absent required field fails collection.
 
 Model and agent queries continue to select their own evaluations.
 Participant comparisons group by source and report ID, so two runs can
-share the same exact model. A model with a known revision and citations
-can match a host's exact base ID. A model with an unspecified revision
-and every other system type have no host match in this view. Mentioning
-a model in a configuration never transfers credit. Reference rows retain
-their scores and citations under `unranked` and do not affect positions.
+share the same exact model. A model can match a host's exact base ID
+when its citations identify the same source, snapshot, report, model,
+and revision. For a mean this applies to every input. Models with an
+unspecified revision and other system types have no host match in this
+view. Mentioning a model in a configuration never transfers credit.
+Reference rows retain their scores and citations under `unranked` and
+do not affect positions.
 
 #### Text evidence and replay
 
@@ -1956,15 +1958,18 @@ WSW accepts a unique header, an optional divider, one physical line per row,
 and an explicit terminating line. If a heading contains the delimiter,
 give a tuple of exact header cells, including spaces. Joining them with
 the delimiter must reproduce the entire header. Each data row must have
-the declared width. A parser cannot omit an intervening row.
+the declared width. A parser cannot omit an intervening row. A blank
+terminator followed by another apparent score row fails the read, since
+the gap could otherwise cause a false withdrawal.
 
 For Markdown, offsets refer to the original text. For a notebook, a JSON
 pointer selects a string or an array of strings. Offsets then refer to
 the decoded strings joined without a separator. The verifier reads the
 original cell at the cited one-based line and column and checks its
-zero-based, half-open character range. The quote retains punctuation,
-percent signs, emphasis, and trailing zeros. The participant and all
-scores must cite the same row, including when two scores tie.
+zero-based, half-open character range. Only LF, CR, and CRLF start new
+lines. The quote retains punctuation, percent signs, emphasis, and
+trailing zeros. The participant and all scores must cite the same row,
+including when two scores tie.
 
 The capture records parser names and versions. Replay checks those
 versions before invoking a parser. The caller supplies the implementation.

@@ -368,6 +368,8 @@ def _measurements(tables, captures, *, catalog, source):
                 model = participant.model_version
                 report_id = participant.report_id
                 details = vars(participant).copy()
+                provenance["source"] = participant.source
+                provenance["participant_kind"] = participant.kind
                 provenance["source_snapshot"] = details.pop("source_snapshot")
                 value["participant"] = details
             else:

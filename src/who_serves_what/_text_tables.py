@@ -1,10 +1,11 @@
 """Bind a caller's table readings to distinct rows and complete cells of captured text."""
 
+import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from itertools import accumulate
+from dataclasses import dataclass, replace
 
-from ._sources import CollectionError, capturing
+from ._benchmarks import _DECIMAL
+from ._sources import CollectionError, capturing, page_lines
 
 
 @dataclass(frozen=True)
@@ -28,9 +29,19 @@ class Parser:
             # collector so they are recorded and can be replayed offline.
             with capturing({}) as attempts:
                 result = self.parse(text, table)
+                # Materialize lazy mappings before the offline guard and
+                # callback exception handling end.
+                if isinstance(result, TextTable):
+                    result = replace(
+                        result,
+                        rows={n: dict(row) for n, row in result.rows.items()},
+                        units=dict(result.units),
+                    )
         except Exception as error:  # noqa: BLE001 - protect private callback arguments
             raise CollectionError(f"Parser raised {type(error).__name__}") from None
-        if attempts or not isinstance(result, TextTable):
+        if attempts:
+            raise CollectionError("A parser attempted a separate read")
+        if not isinstance(result, TextTable):
             raise CollectionError("Expected a TextTable")
         return result
 
@@ -114,9 +125,39 @@ class _Document:
     """Index a captured text once and re-read any cited line and character range."""
 
     def __init__(self, text):
-        lines = text.splitlines(keepends=True)
-        self.lines = [line.rstrip("\r\n") for line in lines]
-        self.starts = list(accumulate(map(len, lines), initial=0))
+        # Use the same physical lines as the other evidence readers. A
+        # final line break completes its line without adding a blank row.
+        self.lines = page_lines(text)
+        if not self.lines[-1]:
+            self.lines.pop()
+        self.starts = []
+        offset = 0
+        for line in self.lines:
+            self.starts.append(offset)
+            offset += len(line)
+            offset += 2 if text.startswith("\r\n", offset) else 1
+
+    def _continues(self, last, spec, headings):
+        """A blank line followed by another score row is an ambiguous boundary."""
+        i = last + 1
+        while i < len(self.lines) and not self.lines[i].strip():
+            i += 1
+        if i == len(self.lines) or spec.delimiter not in self.lines[i]:
+            return False
+        if i + 1 < len(self.lines) and self.lines[i + 1] == spec.divider:
+            return False  # A separate table starts with its own header.
+        try:
+            cells = _columns(self.lines[i], spec.delimiter, spec.prefix, spec.suffix)
+        except CollectionError:
+            return False
+        if len(cells) != len(headings):
+            return False
+        for heading, (raw, _) in zip(headings, cells, strict=True):
+            if heading in spec.units:
+                value = _value(raw, None, spec.units[heading])
+                if value is None or re.fullmatch("-?" + _DECIMAL, value):
+                    return True
+        return False
 
     def rows(self, spec, table):
         declared = list(spec.header) if isinstance(spec.header, tuple) else None
@@ -136,6 +177,8 @@ class _Document:
                 raise CollectionError("Invalid table divider")
             first += 1
         last = self.lines.index(spec.end, first)
+        if not spec.end.strip() and self._continues(last, spec, headings):
+            raise CollectionError("Possible data row after a blank table terminator")
         if first == last or set(spec.rows) != set(range(first + 1, last + 1)):
             raise CollectionError("Expected a reading for every row")
         for i in range(first, last):

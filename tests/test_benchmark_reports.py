@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from collections import UserDict
 from copy import deepcopy
 from dataclasses import replace
 from fractions import Fraction
@@ -162,6 +163,44 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(past["evidence"][0]["source_snapshot"], "s1")
         self.assertEqual(report["evidence"][0]["source_snapshot"], "s2")
         self.assertEqual(past["evidence"][0]["identity"][-1]["quote"], "null")
+
+    def test_host_match_requires_the_cited_report_and_revision(self):
+        row = {"run": "a", "name": "Alpha", "revision": "v1", "recall": "90"}
+        original = check(*reports([row]))["snapshot"]
+        (evaluation,) = refresh.evaluations(original)
+        (result,) = evaluation.results
+        for other in (
+            dict(row, run="b"),
+            dict(row, name="Beta"),
+            dict(row, revision=None),
+            dict(row, revision="v2"),
+        ):
+            with self.subTest(other=other):
+                other_snapshot = check(*reports([other]))["snapshot"]
+                (other_evaluation,) = refresh.evaluations(other_snapshot)
+                mismatch = replace(
+                    result, evidence=other_evaluation.results[0].evidence
+                )
+                selection = replace(evaluation, results=(mismatch,))
+                filtered = rankings.leaderboard(
+                    view="participant",
+                    reports=REPORTS,
+                    hosts="Example",
+                    evaluations=[selection],
+                )
+                self.assertFalse(filtered["ranked"])
+        for evidence in (
+            {"quote": "90"},
+            {**result.evidence, "source": "another"},
+            {**result.evidence, "source_snapshot": "earlier"},
+        ):
+            modified = replace(
+                evaluation, results=(replace(result, evidence=evidence),)
+            )
+            rows = rankings.leaderboard(
+                view="participant", reports=REPORTS, evaluations=[modified]
+            )["ranked"]
+            self.assertFalse(rows[0]["hosts"])
 
     def test_metadata_report_id_is_bound_to_both_pages_and_null_is_explicit(self):
         folder = URL + "/s1/run-a/"
@@ -408,6 +447,120 @@ def text_catalog(parse=parse_markdown, version="v1"):
 
 
 class TextTests(unittest.TestCase):
+    def test_host_match_checks_every_input_of_a_text_mean(self):
+        header = "System,Revision,Recall,Accuracy"
+        text = header + '\n"Alpha","v1",92,84\nEND\n'
+
+        def parse(text, table):
+            return benchmarks.TextTable(
+                header=header,
+                delimiter=",",
+                end="END",
+                rows={
+                    2: {
+                        "System": "Alpha",
+                        "Revision": "v1",
+                        "Recall": "92",
+                        "Accuracy": "84",
+                    }
+                },
+                units={"Recall": "%", "Accuracy": "%"},
+            )
+
+        project = text_catalog(parse)
+
+        def collect():
+            (item,) = project.collectors["lab"]()
+            yield replace(
+                item,
+                participants=benchmarks.Participants(
+                    key="System", kind="model", version="Revision"
+                ),
+            )
+
+        snapshot = check(
+            replace(project, collectors={"lab": collect}), [capture(text)]
+        )["snapshot"]
+        evaluations = refresh.evaluations(snapshot)
+        options = {
+            "view": "participant",
+            "reports": REPORTS,
+            "deployment": "serverless",
+            "metric": "Mean",
+        }
+        (row,) = rankings.leaderboard(evaluations=evaluations, **options)["ranked"]
+        self.assertEqual(row["hosts"], [OFFER])
+        mean = next(e for e in evaluations if e.metric == "Mean")
+        mean.results[0].evidence["inputs"][1]["identity"] = []
+        self.assertFalse(
+            rankings.leaderboard(evaluations=evaluations, **options)["ranked"]
+        )
+
+    def test_blank_line_cannot_withdraw_a_row_still_in_the_capture(self):
+        project = text_catalog()
+        original = check(project, [capture(markdown())])["snapshot"]
+        for gap in ("\r\n", "\r\n  \r\n"):
+            with self.subTest(gap=gap):
+                split = markdown().replace(BETA, gap + BETA)
+                result = check(project, [capture(split)], original)
+                self.assertEqual(status(result), "failed")
+                self.assertFalse(result["report"]["sources"]["lab"]["removed"])
+                self.assertEqual(result["snapshot"]["data"], original["data"])
+
+        # An adjacent, separately headed table can have the same width.
+        other = "| Year | 2025 | 2026 |\r\n" + RULE + "\r\n| Total | 30 | 32 |"
+        shorter = markdown().replace(BETA + "\r\n", "").replace("More text", other)
+        removed = check(project, [capture(shorter)], original)
+        self.assertEqual(status(removed), "updated")
+        (withdrawn,) = removed["snapshot"]["data"]["lab"]["withdrawn"]
+        self.assertEqual(withdrawn["value"]["participant"]["name"], "Careful")
+
+    def test_citations_use_physical_lines_and_exact_offsets(self):
+        for mark in ("\u2028", "\x0c", "\x85"):
+            with self.subTest(mark=mark):
+                joined = markdown().replace(ALPHA + "\r\n", ALPHA + mark)
+                self.assertEqual(
+                    status(check(text_catalog(), [capture(joined)])), "failed"
+                )
+        for ending in ("\n", "\r", "\r\n"):
+            with self.subTest(ending=ending):
+                text = markdown().replace("\r\n", ending)
+                result = check(text_catalog(), [capture(text)])
+                rows = board(result["snapshot"], metric="Accuracy")["ranked"]
+                for row in rows:
+                    (citation,) = row["evidence"]
+                    place = citation["location"]
+                    self.assertEqual(
+                        place["line"], 4 if row["participant"]["name"] == "Quick" else 5
+                    )
+                    self.assertEqual(
+                        text[place["start"] : place["end"]], citation["quote"]
+                    )
+        # A newline completing the last data row is not a blank terminator.
+        partial = markdown().removesuffix("\r\nMore text")
+        self.assertEqual(status(check(text_catalog(), [capture(partial)])), "failed")
+
+    def test_lazy_row_access_stays_in_the_parser_failure_and_replay_boundary(self):
+        class DelayedRow(UserDict):
+            def __getitem__(self, column):
+                benchmarks.read_text(URL + "/other")
+                return super().__getitem__(column)
+
+        def deferred(text, table):
+            parsed = parse_markdown(text, table)
+            parsed.rows[4] = DelayedRow(parsed.rows[4])
+            return parsed
+
+        page = capture(markdown())
+        initial = check(text_catalog(), [page])["snapshot"]
+        with patch(
+            "who_serves_what._sources._fetch", return_value=("untracked", None)
+        ) as network:
+            result = check(text_catalog(deferred), [page], initial)
+            network.assert_not_called()
+        self.assertEqual(status(result), "failed")
+        self.assertEqual(result["snapshot"]["data"], initial["data"])
+
     def test_parser_cannot_fetch_an_extra_page_during_offline_replay(self):
         def broken(text, table):
             try:

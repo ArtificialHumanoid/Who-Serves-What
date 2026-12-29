@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import asdict
 from fractions import Fraction
 
+from . import _text_tables
 from ._benchmarks import (
     Evaluation,
     Participant,
@@ -401,23 +402,60 @@ def _display_score(row, places):
         row["score"] = round(row["score"])
 
 
+def _cites_model(citation, participant):
+    """Check that a supplied citation still belongs to this model report."""
+    try:
+        if (
+            citation["source"] != participant.source
+            or citation["source_snapshot"] != participant.source_snapshot
+            or citation["participant_kind"] != "model"
+        ):
+            return False
+        fields = {}
+        for item in citation["identity"]:
+            location = item["location"]
+            field = location["field"]
+            value = item["quote"]
+            if field in fields or not isinstance(value, str):
+                return False
+            if "start" in location:
+                value = _text_tables._value(value, field, None)
+            fields[field] = value
+        return (
+            fields["report_id"] == participant.report_id
+            and fields["name"] == participant.name
+            and fields["version"] == participant.version
+        )
+    except (KeyError, TypeError):
+        return False
+
+
 def _host_version(result):
-    if result.participant and not result.evidence:
+    if result.participant is None or result.model_version is None:
+        return result.model_version
+    evidence = result.evidence
+    if not isinstance(evidence, dict):
+        return None
+    cells = evidence.get("inputs", [evidence])
+    if (
+        not isinstance(cells, list)
+        or not cells
+        or not all(_cites_model(cell, result.participant) for cell in cells)
+    ):
         return None
     return result.model_version
 
 
 def _rank(key, suite, evaluation, offers, restricted):
     groups, aliases = _participants(evaluation)
-    versions = {
-        version for r in evaluation.results if (version := _host_version(r)) is not None
-    }
+    host_versions = {k: _host_version(items[0]) for k, items in groups.items()}
+    versions = set(host_versions.values()) - {None}
     matched, unranked = _match_hosts(offers, versions, aliases)
     rows = []
-    for _, results in sorted(groups.items()):
+    for group, results in sorted(groups.items()):
         model = results[0].model_version
         participant = results[0].participant
-        hosts = matched.get(_host_version(results[0]), [])
+        hosts = matched.get(host_versions[group], [])
         if restricted and not hosts:
             continue
         values = [r.score for r in results]
