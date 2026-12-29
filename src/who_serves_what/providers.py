@@ -138,6 +138,9 @@ def _compatibility(offer, rank, targets):
         return "review", dict(offer, reason="import_unverified")
     if lower is None or upper is None:
         return "review", dict(offer, reason="unknown_rank")
+    default = offer.get("default_max_rank")
+    if default is not None and rank > default:
+        return "review", dict(offer, reason="deployment_shape_unconfirmed")
     if missing:
         return "review", dict(offer, reason="unknown_target", target=missing)
     return "eligible", offer

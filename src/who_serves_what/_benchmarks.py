@@ -1,7 +1,7 @@
 """Describe results and comparisons. Each evaluation is one set of comparable results."""
 
 import re
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from fractions import Fraction
 from math import isfinite
 
@@ -22,6 +22,7 @@ class Result:
     score: int | Fraction | float | str | None
     agent: str | None = None
     base_ids: tuple[tuple[str, str], ...] = ()
+    evidence: dict | None = field(default=None, hash=False, kw_only=True)
 
     def __post_init__(self):
         if not isinstance(self.model_version, str) or not self.model_version.strip():
@@ -83,9 +84,14 @@ class Evaluation:
     higher_is_better: bool = True
     view: str = "model"
     display_places: int | None = None
+    test: str | None = None
+    metric: str | None = None
 
     def __post_init__(self):
         _comparison_name(self.view, self.task, self.scope)
+        for name in (self.test, self.metric):
+            if name is not None and (not isinstance(name, str) or not name.strip()):
+                raise ValueError("Use nonempty names for tests and metrics")
         if type(self.higher_is_better) is not bool:
             raise ValueError("Specify the score direction as True or False")
         if self.display_places is not None and (

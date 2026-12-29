@@ -27,7 +27,8 @@ compares the three projects.
 A [daily refresh](#read-the-published-snapshot) checks both host catalogs,
 Qwen’s model card, OpenAI’s launch table, and XSTest’s answer labels. Each
 accepted correction keeps the previous value and the evidence for both.
-You can also [refresh price catalogs](#refresh-price-catalogs) locally.
+You can also [refresh price catalogs](#refresh-price-catalogs) and
+[monitor your own benchmarks](#monitor-your-own-benchmarks) locally.
 The bundled comparisons still work offline.
 
 For example, a host can offer your exact base model and still reject your
@@ -925,7 +926,11 @@ compatibility unspecified.
 - **Dedicated:** Fireworks [deploys imported adapters](https://docs.fireworks.ai/fine-tuning/deploying-loras)
   in the same way as the ones it trains. Its
   [upload rules](https://docs.fireworks.ai/models/uploading-custom-models#importing-trained-models)
-  set the rank limits. They say that only some bases accept adapters and leave
+  set the import range. When the guide also specifies a Multi-LoRA loading
+  default, `default_max_rank` records it separately. An adapter above that
+  default but within the import range needs a deployment shape that supports
+  its rank. Check the shape before relying on that offer.
+  The rules say that only some bases accept adapters and leave
   those bases unnamed, so the collector lists the bases that Fireworks
   [trains with LoRA](https://docs.fireworks.ai/fine-tuning/models#model-ids).
 
@@ -1420,6 +1425,10 @@ trigger a stale-data alert. Discovery never changes a ranking by itself.
 [DESIGN.md](DESIGN.md#newer-benchmark-versions-and-models) says how names are
 compared and what the check cannot see.
 
+For a task of your own, [register a catalog and discovery feeds](#monitor-your-own-benchmarks).
+You can track new editions of known benchmarks and discover other benchmarks
+for that task even if the package ships no results for it.
+
 ### See how each source is tracked
 
 `refresh.inventory` lists every source with how often it is refreshed, what it
@@ -1612,6 +1621,133 @@ from the source. Use `None` for a missing score. For complete agents, set
 For a composite, set `view="index"`, supply `Evaluation.scope`, and leave
 `Evaluation.task` unset. Use the full scope name, shorthand, or a custom
 string. Each index compares models or complete agents separately.
+
+### Monitor your own benchmarks
+
+Suppose you need to mask personally identifiable information. On the same
+test, you might want the highest masking F₂ or the lowest false positive rate.
+The [PII Masking Benchmark](https://huggingface.co/datasets/piimb/pii-masking-benchmark)
+reports both. This offline example uses fictional revisions, scores, and
+editions. Your project supplies the collectors and decides what to track.
+
+```python
+import json
+
+from who_serves_what import benchmarks, rankings, refresh, watch
+
+task = "Mask personally identifiable information"
+suite = "PII Masking Benchmark"
+url = "https://example.org/masking"
+directory = "https://example.org/benchmarks"
+
+def collect():
+    page = benchmarks.read(url)
+    yield benchmarks.Table(
+        url=url, task="pii", benchmark="piimb", version=page["version"],
+        test="ai4privacy-en", credit=page["method"], settings="Sentence masking",
+        metrics={
+            "f2": benchmarks.Metric("proportion", higher_is_better=True),
+            "fpr": benchmarks.Metric("proportion", higher_is_better=False, rounded=True),
+        },
+    )
+
+def discover():
+    for entry in benchmarks.read(directory):
+        yield benchmarks.Candidate(**entry)
+
+project = benchmarks.Catalog(
+    tasks={task: {suite: ("0.3",)}},
+    task_aliases={"pii": task}, benchmark_aliases={"piimb": suite},
+    collectors={"mask": collect}, feeds={"directory": discover},
+)
+policy = benchmarks.Policy(notify={"corrected", "method_changed", "new_edition", "new_family"})
+
+def reading(rows, method="Characters"):
+    data = {"version": "0.3", "method": method, "rows": rows}
+    return {"url": url, "text": json.dumps(data)}
+
+def check(previous, page):
+    # Each proposed change needs two independent reads for acceptance.
+    return refresh.run(previous, catalog=project, policy=policy, replay=[page, page])
+
+rows = [
+    {"model_version": "Alpha@1", "f2": "0.9210", "fpr": "0.042"},
+    {"model_version": "Beta@7", "f2": "0.83", "fpr": "0.010"},
+]
+snapshot = check(None, reading(rows))["snapshot"]
+for metric in ("f2", "fpr"):
+    board = rankings.leaderboard(
+        "pii", "piimb", "0.3", test="ai4privacy-en", metric=metric,
+        catalog=project, evaluations=refresh.evaluations(snapshot),
+    )
+    winner = board["ranked"][0]
+    print(metric, winner["model_version"], winner["evidence"][0]["location"])
+```
+
+Alpha@1 leads on F₂ and Beta@7 on false positive rate. Each metric uses
+the same model revisions. `rounded=True` preserves the uncertainty in the
+last reported place. `display_places` changes only the displayed score.
+A JSON `null` leaves that model unranked on that metric. An absent column
+fails the read. Use `rankings.leaderboards` to get all matching rankings.
+
+```python
+reordered = check(snapshot, reading(rows[::-1]))
+assert not reordered["report"]["notifications"]
+revised = [{**rows[0], "f2": "0.7450"}, rows[1]]
+correction = check(reordered["snapshot"], reading(revised))
+change, = correction["report"]["sources"]["mask"]["corrected"]
+print(change["previous"]["evidence"], change["current"]["evidence"])
+
+held = check(correction["snapshot"], reading(revised, "Exact spans"))
+item, = held["report"]["review"]
+assert item["reason"] == "method_changed"
+assert held["snapshot"]["data"] == correction["snapshot"]["data"]
+```
+
+Pass the returned snapshot to the next run, including after a hold or
+failure. After inspecting a proposal, pass `approved=item["id"]` to
+`refresh.run` to approve it. The source must confirm the change again.
+Use [save and replay](#replay-a-saved-run) to retain the pages locally.
+
+Discovery has its own state. An unfamiliar family and an untracked edition
+of a known benchmark appear in separate lists.
+
+```python
+feed = {"url": directory, "text": json.dumps([
+    {"task": "pii", "benchmark": "piimb", "version": "0.4", "url": url + "/next"},
+    {"task": "pii", "benchmark": "Redaction", "url": url + "/redaction"},
+])}
+options = {"task": "pii", "catalog": project, "policy": policy, "replay": [feed]}
+found = watch.run(**options)
+print(found["report"]["versions"], found["report"]["families"])
+assert not watch.run(found["state"], **options)["report"]["notifications"]
+```
+
+Save `found["state"]` as JSON to remember sightings. To track a candidate,
+add it to your catalog and teach a collector to read its results. For live
+collection, use your source URLs and omit `replay`. `benchmarks.read`
+captures JSON and returns numbers as text. Each `Table` names the array
+of results by JSON pointer (`rows="/rows"`) and the column with the exact
+revision (`model="model_version"`).
+
+For [per-model files](https://huggingface.co/datasets/piimb/pii-masking-benchmark-results/tree/main/results),
+read both files and use `model=benchmarks.Model(url=metadata_url)`,
+`rows="/scores/test"`, and a common `source_url` for the comparison.
+The [offline tests](tests/test_benchmarks.py) show this layout and verify
+the citations for both files.
+
+| Event | Default review | Default notification |
+| --- | --- | --- |
+| `added`, `corrected`, `removed` | No | Yes |
+| `new_edition`, `retired_edition`, `method_changed`, `mass_withdrawal` | Yes, during refresh | Yes |
+| `new_family`, `failed`, `stale` | Inapplicable | Yes |
+
+Set `Policy(review=..., notify=...)` independently. Each set replaces its
+default. Both runs return `report["notifications"]` for your workflow to
+act on. Refresh also lists outstanding health problems in `report["alerts"]`
+and decisions in `report["review"]`. Your project controls scheduling,
+messages, pull requests, and publication. See [how verification and
+discovery work](DESIGN.md#caller-defined-benchmarks).
 
 ## Data handling
 
