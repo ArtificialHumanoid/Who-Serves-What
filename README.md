@@ -15,7 +15,13 @@ For hosted models, [compare API prices](#compare-api-prices),
 [check access requirements](#check-model-access)
 by provider, product, model version, and tier. You can also
 [look up provider terms](#check-provider-terms) for the intended use.
-It offers a Python alternative to
+
+Use [SQLite](DESIGN.md#provider-comparisons-in-sql) to query prices,
+performance, plans, access conditions, and terms together. For example,
+[filter a leaderboard by cost and latency](DESIGN.md#matching-a-workload-to-a-leaderboard)
+for a particular adapter and workload.
+
+Who-Serves-What offers a Python alternative to
 [Benchmark Heaven’s provider explorer](https://benchmarkheaven.com/provider-explorer)
 for choosing a host by adapter compatibility, which the explorer does not cover.
 [Benchmark Heaven](https://benchmarkheaven.com/) compares model performance
@@ -216,6 +222,9 @@ match](DESIGN.md#artificial-analysis-scores) connects a particular release
 and reasoning setting to a host’s base ID. The score describes the original
 model at that setting. You still need to check the [adapter’s rank and
 targets](#interpret-the-result) and measure how it changes the result.
+To rank just the bases with a compatible offering, use the
+[SQL example](DESIGN.md#selecting-competitors-before-ranking) with the
+scores and host reports above.
 
 This example reads AA once and writes no files. For a verified history,
 use the [private refresh](#artificial-analysis-scores). Without a key,

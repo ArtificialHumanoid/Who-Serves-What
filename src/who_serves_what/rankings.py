@@ -86,7 +86,17 @@ def _matches(
 
 
 def _selection(
-    view, evaluations, name, benchmark, version, *, task, scope, test, metric, catalog
+    view="model",
+    evaluations=PUBLISHED,
+    name=None,
+    benchmark=None,
+    version=None,
+    *,
+    task=None,
+    scope=None,
+    test=None,
+    metric=None,
+    catalog=None,
 ):
     selected = {}
     in_view = (item for item in evaluations if item.view == view)
@@ -201,10 +211,13 @@ def _rank_matches(selected, reports, hosts, deployment):
     }
     ordered = sorted(offers)
     restricted = hosts is not None or deployment is not None
-    return [
-        _rank(group, suite, evaluation, ordered, restricted)
-        for (group, suite, *_), evaluation in selected.items()
-    ]
+    boards = []
+    for (group, suite, *_), evaluation in selected.items():
+        metadata, entries, unmatched = _prepare(
+            group, suite, evaluation, ordered, restricted
+        )
+        boards.append(_finish(metadata, [row for row, _ in entries], unmatched))
+    return boards
 
 
 def _match_hosts(offers, versions, aliases):
@@ -446,12 +459,13 @@ def _host_version(result):
     return result.model_version
 
 
-def _rank(key, suite, evaluation, offers, restricted):
+def _prepare(key, suite, evaluation, offers, restricted):
+    """Resolve identities and combine observations before selecting competitors."""
     groups, aliases = _participants(evaluation)
     host_versions = {k: _host_version(items[0]) for k, items in groups.items()}
     versions = set(host_versions.values()) - {None}
     matched, unranked = _match_hosts(offers, versions, aliases)
-    rows = []
+    entries = []
     for group, results in sorted(groups.items()):
         model = results[0].model_version
         participant = results[0].participant
@@ -477,15 +491,7 @@ def _rank(key, suite, evaluation, offers, restricted):
         _score(row, values)
         if participant and participant.reference:
             row["reason"] = "reference"
-            if row["score_bounds"] is not None:
-                _display_score(row, evaluation.display_places)
-        rows.append(row)
-
-    candidates = [row for row in rows if "reason" not in row]
-    ranked = _rank_ranges(candidates, "score_bounds", evaluation.higher_is_better)
-    for row in candidates:
-        _display_score(row, evaluation.display_places)
-    unranked.extend(row for row in rows if "reason" in row)
+        entries.append((row, results))
 
     metadata = {
         k: value
@@ -495,4 +501,16 @@ def _rank(key, suite, evaluation, offers, restricted):
     }
     metadata[_comparison_field(evaluation.view)] = key
     metadata["benchmark"] = suite
+    return metadata, entries, unranked
+
+
+def _finish(metadata, rows, unranked):
+    """Rank one selected population using exact bounds, then format the scores."""
+    candidates = [row for row in rows if "reason" not in row]
+    ranked = _rank_ranges(candidates, "score_bounds", metadata["higher_is_better"])
+    for row in rows:
+        if row["score_bounds"] is not None:
+            _display_score(row, metadata["display_places"])
+        if "reason" in row:
+            unranked.append(row)
     return {**metadata, "ranked": ranked, "unranked": unranked}
