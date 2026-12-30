@@ -2892,8 +2892,8 @@ def _clipped(text):
     text = str(text)
     if len(text) <= _LONGEST_QUOTE:
         return _code(text)
-    left = len(text) - _LONGEST_QUOTE
-    return f"{_code(text[:_LONGEST_QUOTE])} and {left} more characters"
+    left = _counted(len(text) - _LONGEST_QUOTE, "more character")
+    return f"{_code(text[:_LONGEST_QUOTE])} and {left}"
 
 
 def _joined(entries, separator=", "):
@@ -2948,8 +2948,8 @@ def _sized(receipt):
         return f"could not be read, {_clipped(receipt.get('error'))}"
     size = receipt.get("bytes")
     # A stored report can hold anything here. Only a count needs no quoting.
-    size = size if type(size) is int else _clipped(size)
-    return f"{size} bytes {_code(str(receipt['sha256'])[:12])}"
+    size = _counted(size, "byte") if type(size) is int else f"{_clipped(size)} bytes"
+    return f"{size} {_code(str(receipt['sha256'])[:12])}"
 
 
 def _each(receipts):
@@ -3011,7 +3011,8 @@ def alert_comment(report, snapshot, *, run_url=None):
     that was not read then, and the addresses read then and not in this run.
     Every read of the run counts, so a page that a second read contradicts
     shows both reads. A page is shown by its size and the start of its hash.
-    The result is empty when the run raised no alert.
+    An alert for a source that the run did not collect only says so. The
+    result is empty when the run raised no alert.
 
     Whatever a source controls is quoted as code, as in `summary`. A long
     value is cut and a long list is counted. Lines beyond the length that a

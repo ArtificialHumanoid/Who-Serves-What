@@ -2042,17 +2042,18 @@ The public snapshot quotes the relevant rows, cells, and counts.
 - **Record of alerts.** A deployment can name an issue by its number in the
   repository variable `WSW_ALERT_ISSUE`. A publishing run whose hosted
   collection raises an alert then comments on that issue before it fails.
-  The comment gives the run with its attempt, and each source with its
-  state, its error, and the ids of the items that await review. For a source
-  that an earlier run confirmed, it compares the pages of this run, by
-  address, with those of the last confirmed read. It lists the pages whose
-  content differs, with each read when the run read a page twice, the pages
-  at an address that was not read then, and the addresses that were read
-  then and not in this run. A page is shown by its size and the start of its
-  hash. [`refresh.alert_comment`](src/who_serves_what/refresh.py) writes the
-  text. It quotes as code whatever a source controls, cuts a long value,
-  counts the rest of a long list, and leaves out the lines beyond the length
-  that a comment can have. Only the alert job can write to issues. A pull
+  The comment gives the address of the run, with the attempt that collected,
+  and each source with its state, its error, and the ids of the items that
+  await review. For a source that an earlier run confirmed, it compares the
+  pages of this run, by address, with those of the last confirmed read. It
+  lists the pages whose content differs, with each distinct content when the
+  run read a page more than once, the pages at an address that was not read
+  then, and the addresses that were read then and not in this run. A page is
+  shown by its size and the start of its hash.
+  [`refresh.alert_comment`](src/who_serves_what/refresh.py) writes the text.
+  It quotes as code whatever a source controls, cuts a long value, counts
+  the rest of a long list, and leaves out the lines beyond the length that
+  a comment can have. Only the alert job can write to issues. A pull
   request, a dry run, a run from another branch, and a deployment without
   the variable leave no comment. Neither do the private jobs, whose reports
   stay on their runner. If the comment cannot be written, the run still
