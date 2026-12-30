@@ -19,10 +19,22 @@ def _present(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def _validate_route(model_version, deployment):
+    if not _present(model_version) or deployment not in ("serverless", "dedicated"):
+        raise ValueError(
+            "Specify an exact version and serverless or dedicated deployment"
+        )
+
+
 def _validate_adapter(adapter_version, rank, targets):
     """Check the version and rank and freeze the targets in a stable order."""
     if not _present(adapter_version):
         raise ValueError("Specify an exact adapter version")
+    return _shape(rank, targets)
+
+
+def _shape(rank, targets):
+    """Validate the constraints a host can check before weights are chosen."""
     if type(rank) is not int or rank < 1:
         raise ValueError("Use a positive integer for the adapter rank")
     names = (targets,) if isinstance(targets, str) else tuple(targets)
@@ -146,47 +158,65 @@ def _compatibility(offer, rank, targets):
     return "eligible", offer
 
 
+def _routes(host, report, base=None, deployment=None):
+    """Group distinct offers and pending checks for each route in one report."""
+    if not _present(host):
+        raise ValueError("Use exact host names and base IDs")
+    routes, excluded = {}, []
+    for offer in report["offerings"]:
+        if offer["host"] != host:
+            raise ValueError("Report key must match the offering's host")
+        if base is not None and offer["base_id"] != base:
+            excluded.append(dict(offer, reason="different_version"))
+        elif deployment is not None and offer["deployment"] != deployment:
+            excluded.append(dict(offer, reason="different_deployment"))
+        else:
+            key = offer["base_id"], offer["deployment"]
+            matches, _ = routes.setdefault(key, ([], []))
+            if offer not in matches:
+                matches.append(offer)
+    for item in report.get("review", ()):
+        if item.get("host", host) != host:
+            raise ValueError("Report key must match the review item's host")
+        if base is not None and item["base_id"] != base:
+            continue
+        if deployment is not None and item["deployment"] != deployment:
+            continue
+        key = item["base_id"], item["deployment"]
+        _, pending = routes.setdefault(key, ([], []))
+        pending.append(dict(item, host=host))
+    return routes, excluded
+
+
+def _decision(matches, pending, rank, targets):
+    """Give a collector's review precedence over all offers for the same route."""
+    if pending:
+        return "review", pending
+    if len(matches) > 1:
+        route = {k: matches[0][k] for k in ("host", "base_id", "deployment")}
+        return "review", [dict(route, reason="conflicting_offers")]
+    if rank is None:
+        return None, matches
+    group, offer = _compatibility(matches[0], rank, targets)
+    return group, [offer]
+
+
 def _select(reports, model_version, base_ids, deployment, rank, targets):
     """Select at most one route per host. Collector review rows may omit the host."""
     groups = {"eligible": [], "excluded": [], "review": [], "report_metadata": {}}
     for host, report in sorted(reports.items()):
         base = base_ids.get(host, model_version)
-        if not _present(host) or not _present(base):
+        if not _present(base):
             raise ValueError("Use exact host names and base IDs")
         groups["report_metadata"][host] = {
             "checked_at": report.get("checked_at"),
             "sources": report.get("sources"),
         }
-        matches = []
-        for offer in report["offerings"]:
-            if offer["host"] != host:
-                raise ValueError("Report key must match the offering's host")
-            if offer["base_id"] != base:
-                groups["excluded"].append(dict(offer, reason="different_version"))
-            elif offer["deployment"] != deployment:
-                groups["excluded"].append(dict(offer, reason="different_deployment"))
-            elif offer not in matches:
-                matches.append(offer)
-        pending = []
-        for item in report.get("review", ()):
-            if item.get("host", host) != host:
-                raise ValueError("Report key must match the review item's host")
-            if item["base_id"] == base and item["deployment"] == deployment:
-                pending.append(dict(item, host=host))
-        if pending:
-            groups["review"].extend(pending)
-        elif len(matches) > 1:
-            groups["review"].append(
-                {
-                    "host": host,
-                    "base_id": base,
-                    "deployment": deployment,
-                    "reason": "conflicting_offers",
-                }
-            )
-        elif matches:
-            group, offer = _compatibility(matches[0], rank, targets)
-            groups[group].append(offer)
+        routes, excluded = _routes(host, report, base, deployment)
+        groups["excluded"].extend(excluded)
+        for matches, pending in routes.values():
+            group, decisions = _decision(matches, pending, rank, targets)
+            groups[group].extend(decisions)
     # A subsequent refresh of the input reports must not change this comparison.
     return deepcopy(groups)
 
@@ -312,10 +342,7 @@ def compare(
     The JSON-compatible result separates incompatible and unresolved offers
     from the ranked and unranked rows for each metric.
     """
-    if not _present(model_version) or deployment not in ("serverless", "dedicated"):
-        raise ValueError(
-            "Specify an exact version and serverless or dedicated deployment"
-        )
+    _validate_route(model_version, deployment)
     targets = _validate_adapter(adapter_version, rank, targets)
     if not isinstance(workload, Workload):
         raise TypeError("Supply a Workload")

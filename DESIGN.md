@@ -5,6 +5,13 @@
 - [Task names](#task-names)
   - [Assigning benchmarks to tasks](#assigning-benchmarks-to-tasks)
 - [Comparison scopes](#comparison-scopes)
+- [Relational model and SQL](#relational-model-and-sql)
+  - [Relations and keys](#relations-and-keys)
+  - [Selecting competitors before ranking](#selecting-competitors-before-ranking)
+  - [Provider comparisons in SQL](#provider-comparisons-in-sql)
+    - [Hosted quotes and bills](#hosted-quotes-and-bills)
+    - [Matching a workload to a leaderboard](#matching-a-workload-to-a-leaderboard)
+    - [Plans, access, and terms](#plans-access-and-terms)
 - [Selection](#selection)
 - [Exact arithmetic and reporting precision](#exact-arithmetic-and-reporting-precision)
 - [Score sources](#score-sources)
@@ -115,6 +122,289 @@ questions together. For an agent whose sole job is to produce mergeable
 changes, inspect the `patches` results in the `agent` view. See
 [how to migrate existing index queries](README.md#migrate-existing-index-queries)
 for the change from `task` to `scope`.
+
+## Relational model and SQL
+
+Which base model scores highest among those a host can serve with a
+rank-32 LoRA adapter? A benchmark measures a participant. A host lists a
+base under its own ID. One revision can have many hosts, and one host can
+serve many revisions. Joining a score to every listing before ranking
+would let the number of hosts change a rival’s position.
+
+Use [`sql.snapshot`](src/who_serves_what/sql.py) to compose these queries
+in SQLite. Python resolves identities, [checks compatibility](#eligibility),
+and [ranks the selected participants](#exact-arithmetic-and-reporting-precision).
+Both interfaces call the same functions for those decisions. SQL supplies
+selection, projection, joins, and grouping without a separate query language
+or a database service.
+
+### Relations and keys
+
+A snapshot represents one [selection](#selection) of evaluations and one
+set of host reports. Its integer IDs are local to that snapshot. Keep the
+input evaluations and reports to reproduce a query. The score’s publication
+date and the host’s last check can differ.
+
+| Relation | What identifies a row | What it records |
+| --- | --- | --- |
+| `evaluations` | `evaluation_id` | One view, task or scope, benchmark, version, test, and metric with its scoring rules, settings, and source. |
+| `catalog` | View, task or scope, benchmark, and version | The distinct editions represented in the selection. Order by `first_evaluation` for source order. |
+| `results` | `result_id` | One competitor or reference within an evaluation, with combined score bounds or a reason the score cannot compete. |
+| `participants` | `result_id` | The [source and report ID](#report-identity-and-attribution), snapshot, and tested system for a participant comparison. |
+| `observations` | `result_id`, `ordinal` | One original score and its evidence, preserving missing values and the precision of rounded reports. |
+| `aliases` | `result_id`, host, and base ID | An explicit claim that the host uses this ID for the revision. |
+| `hosts` | Host | The report’s sources and check time. |
+| `routes` | `route_id`, unique for each host, base ID, and deployment | Whether the host listed the base and the outcome of any adapter check. |
+| `offerings`, `targets` | `offering_id`, then target within that offering | Each distinct offer for a route, its rank limits, and the support reported for each target. |
+| `reviews` | `route_id`, `ordinal` | One collector review item with its reason and evidence, including cases with no listing. |
+| `requirements` | Target | The requested LoRA rank for each required target. |
+| `matches` | `result_id`, `route_id` | A listing resolved to the tested revision in this evaluation. |
+| `unmatched` | `evaluation_id`, `route_id` | A listed base with no unique revision in that comparison. |
+| `eligible_offerings` | `result_id`, `route_id` | The matches that pass every requested adapter check. |
+
+Resolve each listing against the complete evaluation before filtering
+competitors. An exact base ID or a host-specific alias must identify one
+revision. Removing a competitor must never turn an ambiguous ID into a
+match. The model and agent views group observations by revision and
+agent within the evaluation. The participant view groups by source and
+report ID, so two runs on the same revision can earn different scores.
+
+A route can be listed and still need review. Check every requested target
+on the **same offering**. This is relational division. Combining attention
+support on one route with expert support on another would admit an
+adapter neither can serve.
+`routes.status` distinguishes `eligible`, `excluded`, and `review`.
+Without a rank and targets, an unchecked route has SQL `NULL` status and
+`eligible_offerings` is empty. Use `matches` for availability alone.
+
+### Selecting competitors before ranking
+
+In the bundled Terminal-Bench 2.1 results, Qwen3.8-27B scores 73% and
+Qwen3.6-27B scores 63.4%. Suppose two fictional hosts list the former
+with a maximum LoRA rank of 16. Only North lists the latter, which it
+can serve up to rank 32. Qwen3.8-27B leads the available models and
+occupies just one position. Requiring rank 32 puts Qwen3.6-27B first.
+
+The first query is a *semijoin*. It keeps a competitor if at least one
+route qualifies. The second also returns the qualifying routes.
+
+```python
+from who_serves_what import sql
+
+def report(host, limits):
+    return {"offerings": [
+        dict(host=host, base_id=base, deployment="serverless",
+             adapter_support="external", min_rank=1, max_rank=limit,
+             targets={"Attention": "supported"})
+        for base, limit in limits.items()
+    ]}
+
+newer, older = "Qwen/Qwen3.8-27B", "Qwen/Qwen3.6-27B"
+reports = {
+    "North": report("North", {newer: 16, older: 32}),
+    "South": report("South", {newer: 16}),
+}
+with sql.snapshot(task="terminal", benchmark="Terminal-Bench", version="2.1",
+                  reports=reports, rank=32, targets=["Attention"]) as data:
+    (available,) = data.leaderboards("""
+        SELECT result_id FROM results AS r
+        WHERE EXISTS (
+            SELECT 1 FROM matches JOIN routes USING (route_id)
+            WHERE matches.result_id = r.result_id AND deployment = ?
+        )
+    """, ("serverless",))
+    (compatible,) = data.leaderboards("""
+        SELECT result_id, route_id FROM eligible_offerings
+        WHERE deployment = :deployment
+    """, {"deployment": "serverless"})
+    assert available["ranked"][0]["model_version"] == newer
+    assert compatible["ranked"][0]["model_version"] == older
+```
+
+Pass the mapping from [`refresh.reports`](README.md#read-the-published-snapshot)
+for collected offers. To repeat the [index comparison](README.md#compare-across-tasks),
+supply `view="index"`, `scope="general"`, and `evaluations=scores` in
+place of the task, benchmark, and version. The score belongs to the tested
+base configuration. Establishing the adapted model’s performance requires
+a measurement with those weights.
+
+Use `data.db.execute` for arbitrary reads. For a leaderboard select
+`result_id` alone for scores or add `route_id` as the second column to
+attach just those routes. A left join may supply a null route. Repeated
+pairs count once. Each selected evaluation keeps its own board, even
+when the query selects no competitors. Inspect unresolved listings in
+`unmatched` separately.
+
+The `score_low` and `score_high` columns use rational text and an exact
+SQLite collation. Bind thresholds as strings such as `"2/3"`. Use
+`score_low >= ?` to require a minimum score with certainty. A SQL sort
+of either endpoint alone cannot resolve overlapping intervals.
+`leaderboards` computes positions and their bounds after selection.
+
+The context manager opens a private in-memory database, enables
+`query_only` after loading, and closes it on exit. Run trusted SQL and
+bind variable values as parameters. The snapshot makes no network requests.
+
+### Provider comparisons in SQL
+
+A snapshot can compare several workloads, delivery windows, or policy
+dates. Give each comparison a name and the keyword arguments for the
+corresponding Python call. Each call runs once while loading the snapshot.
+Omit an argument to leave its tables empty. Use `evaluations=()` to query
+providers alone.
+
+| Argument to `sql.snapshot` | Python call | Where to start |
+| --- | --- | --- |
+| `pricing` | [`pricing.compare`](#hosted-api-pricing) | `api_prices` has one row per comparison and hosted API offer. |
+| `workloads` | [`providers.compare`](#cost-and-performance) | `workload_metrics` has one row per comparison, eligible route, and metric. Supply `reports`, `rank`, and `targets` once on the snapshot. |
+| `plans` | [`plans.catalog`](#free-and-paid-plans) | `plans` groups the readings for each provider, product, and plan name within the comparison. |
+| `access` | [`access.compare`](#model-access) | `access_decisions` applies the supplied conditions to each provider, product, model revision, access tier, and path. |
+| `terms` | [`terms.compare`](#provider-terms) | `terms` records each applicable clause or gap in the evidence for the requested use. |
+
+The `comparison` column identifies the call within its own table family.
+Reusing a name across families establishes no relationship between the
+offers. Join on the relevant identities and restrict each comparison
+explicitly. The `outcome` column names the Python result group. Inspect
+`reason` before interpreting a missing price, position, or decision.
+
+#### Hosted quotes and bills
+
+Compare the same prompt under two delivery deadlines. The example uses
+the [bundled price schedules](README.md#compare-api-prices). Both
+synchronous offers tied for first place survive the query.
+
+```python
+from who_serves_what import pricing, sql
+
+request = {
+    "model_version": "gpt-6-luna",
+    "requests": [pricing.Request(10_000, 1_000)],
+    "quotes": pricing.LUNA,
+}
+with sql.snapshot(evaluations=(), pricing={
+    "now": request,
+    "overnight": dict(request, max_batch_hours=24),
+}) as data:
+    winners = data.db.execute("""
+        SELECT comparison, provider, tier, total FROM api_prices
+        WHERE outcome = 'ranked' AND position = 1
+        ORDER BY comparison, provider
+    """).fetchall()
+    assert winners == [
+        ("now", "Amazon Bedrock", "Standard", "3/2000"),
+        ("now", "OpenAI", "Standard", "3/2000"),
+        ("overnight", "OpenAI", "Batch", "3/4000"),
+    ]
+```
+
+`api_comparisons` stores the requested model, currency, and filters.
+Use `price_id` to find each schedule in `api_quotes` and `quote_id` for
+its context bands in `api_rates`. Conflicting quotes remain separate.
+Join `api_bills` to `api_requests` by `request_id` to see which band and
+charges applied to each prompt. An unused component costs zero. A missing
+required rate leaves the total null. Compare amounts with rational text
+as for score bounds above. The API price alone establishes no adapter
+support.
+
+#### Matching a workload to a leaderboard
+
+Which bases still qualify at a cost of at most $0.002 per request and a
+median time to first token of at most 100 ms? Continue the
+[fictional North and South example](#selecting-competitors-before-ranking)
+with one quote and one measurement for North.
+
+```python
+from who_serves_what import providers
+
+route = ("North", older, "serverless")
+load = providers.Workload(900, 100, settings="warm")
+source = {
+    "adapter_version": "summary-v2", "rank": 32, "targets": ["Attention"],
+    "source_url": "https://example.org/north", "source_date": "2026-10-01",
+}
+quote = providers.Price(
+    input_rate=1, output_rate=5, per_tokens=1_000_000,
+    adapter_charge="0.0001", currency="USD", settings=load.settings, **source,
+)
+timing = providers.Measurement(
+    value="80.0", unit="ms", statistic="p50", workload=load, **source,
+)
+short = {
+    "model_version": older, "deployment": "serverless",
+    "adapter_version": source["adapter_version"], "workload": load,
+    "prices": {route: quote}, "latency": {route: timing},
+}
+with sql.snapshot(task="terminal", version="2.1", reports=reports,
+                  rank=32, targets=["Attention"], workloads={"short": short}) as data:
+    (board,) = data.leaderboards("""
+        SELECT m.result_id, m.route_id FROM workload_matches AS m
+        JOIN workload_metrics AS c USING (comparison, route_id)
+        JOIN workload_metrics AS t USING (comparison, route_id)
+        WHERE m.comparison = 'short'
+          AND c.metric = 'cost' AND c.unit = 'USD' AND c.score_high <= ?
+          AND t.metric = 'latency' AND t.statistic = 'p50' AND t.score_high <= ?
+    """, ("0.002", "100"))
+    assert board["ranked"][0]["model_version"] == older
+```
+
+`workloads` holds the request and adapter revision. `workload_routes`
+records eligibility, exclusions, and reviews. `workload_matches` connects
+an eligible route to a competitor only when the comparison and benchmark
+also agree on the exact model revision. Matching the host alone could
+combine a cheap deployment with a faster one or transfer a measurement
+to different weights.
+
+The metric bounds, position bounds, evidence, and cost calculation belong
+to the original comparison. A SQL filter leaves those positions intact.
+`data.leaderboards` recomputes benchmark positions among the selected
+competitors. Checking the upper bounds allows a route with an uncertain
+position to qualify if every feasible value meets the limits.
+
+#### Plans, access, and terms
+
+Keep the date and product of each lookup. A free data plan, access to a
+model, and a clause about benchmarking answer independent questions.
+
+```python
+from who_serves_what import access, sql
+
+with sql.snapshot(
+    evaluations=(),
+    plans={"cache": {"features": ["context_caching"], "as_of": "2026-12-27"}},
+    access={"project": {"conditions": access.Conditions(path="project"),
+                        "product": "Responses API", "as_of": "2026-12-22"}},
+    terms={"test": {"provider": "Fireworks", "product": "Inference API",
+                    "deployment": "serverless", "use": "benchmarking",
+                    "as_of": "2026-12-24T19:47:30Z"}},
+) as data:
+    assert data.db.execute("""
+        SELECT provider, name FROM plans
+        WHERE comparison = 'cache' AND outcome = 'providers'
+    """).fetchall() == [("Google", "Paid")]
+    assert data.db.execute("""
+        SELECT count(*) FROM access_decisions
+        WHERE comparison = 'project' AND outcome = 'review'
+    """).fetchone()[0] > 0
+    assert data.db.execute("""
+        SELECT status FROM terms
+        WHERE comparison = 'test' AND outcome = 'results' AND role = 'host'
+    """).fetchall() == [("restricted",)]
+```
+
+- `plan_queries` records the requested features, volume, and cutoff.
+  Join `plan_sources` and `plan_offers` to `plans` by `plan_id`. Require
+  all features on one `offer_id` in `plan_features`. Conflicting readings
+  stay in `plan_sources` with their original observations.
+- `access_queries` and `access_conditions` retain the filters and supplied
+  facts. A null fact means unknown. Follow `decision_id` to `access_rules`
+  and `rule_id` to `access_requirements` in `ordinal` order.
+- `term_queries` identifies the requested provider, product, deployment,
+  use, intermediary, governing parties, and cutoff. `terms.provider`
+  identifies the party whose document was read. Match the action and
+  inspect conditions and exceptions. A clause can retain its original
+  `status` while the comparison places it in `review`. Join `term_checks`
+  by comparison, source, and check time to distinguish the last verified
+  reading from a later failed attempt.
 
 ## Selection
 

@@ -14,6 +14,7 @@ from . import (
     rankings,
     rates,
     refresh,
+    sql,
     terms,
     watch,
 )
@@ -34,6 +35,7 @@ __all__ = [
     "rankings",
     "rates",
     "refresh",
+    "sql",
     "terms",
     "watch",
 ]
