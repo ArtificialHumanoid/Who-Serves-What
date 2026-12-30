@@ -1825,9 +1825,15 @@ class HostRefreshTests(unittest.TestCase):
             ('say "hi" \\ there', '`say \\"hi\\" \\\\ there`'),
             (" padded ", "`  padded  `"),
             ("", "` `"),
+            # GitHub reads no delimiter of more than 80 backticks. A text that
+            # would need a longer one has its backticks spelled out instead.
+            ("`" * 79, "`" * 80 + " " + "`" * 79 + " " + "`" * 80),
+            ("`" * 80 + " @someone", "`" + "\\u0060" * 80 + " @someone`"),
+            ("a`b " + "`" * 200, "`a\\u0060b " + "\\u0060" * 200 + "`"),
         ]:
             with self.subTest(text=text):
                 self.assertEqual(refresh._code(text), shown)
+                self.assertLessEqual(len(shown) - len(shown.lstrip("`")), 80)
         # A label that differs only by a no-break space shows the difference.
         self.assertEqual(
             refresh._shown({"from": "Beta 2", "to": "Beta\u00a02"}),

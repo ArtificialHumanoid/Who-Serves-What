@@ -88,6 +88,8 @@ _STATE = frozenset(
 _MOST_REMOVED = 10
 # A comment on an alert lists up to this many pages of a source and counts the rest.
 _MOST_PAGES = 20
+# GitHub reads no code span whose delimiter has more backticks than this.
+_LONGEST_FENCE = 80
 _LONGEST_WAIT = 24 * 60 * 60
 _CHANGES = ("added", "corrected", "removed", "frozen")
 # The fields that the evidence of a result has to state.
@@ -2661,7 +2663,12 @@ def _span(text):
         for char in text
     )
     text = text or " "
-    fence = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
+    longest = max(map(len, re.findall("`+", text)), default=0)
+    if longest >= _LONGEST_FENCE:
+        # The delimiter has to be longer than every run of backticks in the
+        # text. Beyond the longest one that is read, the text would be markup.
+        text, longest = text.replace("`", "\\u0060"), 0
+    fence = "`" * (longest + 1)
     # Markdown removes one space from each end when both ends have one.
     edges = text[0] in "` " or text[-1] in "` "
     pad = " " if edges and text.strip(" ") else ""
