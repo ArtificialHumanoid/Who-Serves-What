@@ -2040,24 +2040,33 @@ The public snapshot quotes the relevant rows, cells, and counts.
   Actions turned on. After the workflow is disabled and enabled again, the
   notice goes to whoever enabled it.
 - **Record of alerts.** A deployment can name an issue by its number in the
-  repository variable `WSW_ALERT_ISSUE`. A publishing run that raises an
-  alert then comments on that issue before it fails. The comment gives the
-  run, each source with its state and error, the items that await review,
-  and the pages whose size or hash differs from the source’s last confirmed
-  read, with the pages that the run did not reach.
-  [`refresh.alert_comment`](src/who_serves_what/refresh.py) writes the text
-  and quotes as code whatever a source controls. Only the alert job can write
-  to issues. A pull request, a dry run, a run from another branch, and a
-  deployment without the variable leave no comment. If the comment cannot be
-  written, the run still fails, so the notification does not depend on it.
-  Running the alert job again adds a second comment.
+  repository variable `WSW_ALERT_ISSUE`. A publishing run whose hosted
+  collection raises an alert then comments on that issue before it fails.
+  The comment gives the run with its attempt, and each source with its
+  state, its error, and the ids of the items that await review. For a source
+  that an earlier run confirmed, it compares the pages of this run, by
+  address, with those of the last confirmed read. It lists the pages whose
+  content differs, with each read when the run read a page twice, the pages
+  at an address that was not read then, and the addresses that were read
+  then and not in this run. A page is shown by its size and the start of its
+  hash. [`refresh.alert_comment`](src/who_serves_what/refresh.py) writes the
+  text. It quotes as code whatever a source controls, cuts a long value,
+  counts the rest of a long list, and leaves out the lines beyond the length
+  that a comment can have. Only the alert job can write to issues. A pull
+  request, a dry run, a run from another branch, and a deployment without
+  the variable leave no comment. Neither do the private jobs, whose reports
+  stay on their runner. If the comment cannot be written, the run still
+  fails, so the notification does not depend on it. Running the alert job
+  again adds a second comment.
 - **Time limits.** A read waits up to 20 seconds for each part of a response,
   so a host that keeps sending slowly holds up the whole run. The collecting
   step stops after 20 minutes, the read-back after 20, and the two steps that
   read or write the `snapshots` branch after 2. A step that reaches its limit
-  fails the run. If GitHub cancels a job instead, for example because its
-  runner stalled, the run ends as cancelled, and a notice for failed runs only
-  does not cover it.
+  fails the run. The steps that describe and record an alert are the
+  exception. One of them that reaches its limit, of 2 minutes or 1, only
+  leaves the comment out. If GitHub cancels a job instead, for example
+  because its runner stalled, the run ends as cancelled, and a notice for
+  failed runs only does not cover it.
 - **Hand-over.** GitHub [does not always list a new artifact at
   once][gh-artifact], so the publishing job looks for it twice, a minute
   apart. If both fail, nothing is published. Run the failed job again. A
@@ -2569,10 +2578,11 @@ for newer versions of their benchmarks.
   package. The public snapshot can carry corrections in the meantime.
 - The private jobs still need verification with live AA keys. The project
   has no written permission to distribute either board.
-- An alert is a failed workflow run, with a [comment on an
-  issue](#operating-the-workflow) where a deployment names one. No issue is
-  opened, a source that recovers leaves no record there, and nothing outside
-  GitHub notices a schedule that stopped.
+- An alert is a failed workflow run. The hosted collection also leaves a
+  [comment on an issue](#operating-the-workflow) where a deployment names
+  one, and the private jobs leave none. No issue is opened, a source that
+  recovers leaves no record there, and nothing outside GitHub notices a
+  schedule that stopped.
 - A change to an import rule can leave the quoted row unchanged. The
   rule citation identifies the relevant version and location, but the
   public snapshot omits the prose. An older record can lack this citation

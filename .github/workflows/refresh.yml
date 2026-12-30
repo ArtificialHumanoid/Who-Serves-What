@@ -114,14 +114,16 @@ jobs:
             echo "checksum=$checksum"
             echo "alerts=$alerts"
           } >> "$GITHUB_OUTPUT"
-      # The alert job posts this text. A fault here must not stop the publication.
+      # The alert job posts this text. Neither a fault nor a delay here may
+      # stop the publication, so this step only leaves the text out.
       - name: Describe the alert for its record
         if: steps.refresh.outputs.alerts == 'true'
         continue-on-error: true
         timeout-minutes: 2
         env:
           PYTHONPATH: src
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # A run that is started again keeps its address, so name the attempt.
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           python - <<'PY'
           import json
