@@ -114,6 +114,28 @@ jobs:
             echo "checksum=$checksum"
             echo "alerts=$alerts"
           } >> "$GITHUB_OUTPUT"
+      # The alert job posts this text. A fault here must not stop the publication.
+      - name: Describe the alert for its record
+        if: steps.refresh.outputs.alerts == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          PYTHONPATH: src
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          from who_serves_what import refresh
+
+          report = json.loads(Path("refreshed/report.json").read_text(encoding="utf-8"))
+          text = refresh.alert_comment(
+              report, refresh.load("refreshed"), run_url=os.environ["RUN_URL"]
+          )
+          Path("refreshed/alert.md").write_text(text, encoding="utf-8")
+          PY
       - name: Keep the report and the staged snapshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -123,6 +145,7 @@ jobs:
             refreshed/report.json
             refreshed/snapshot.json
             refreshed/publication.json
+            refreshed/alert.md
           if-no-files-found: error
           retention-days: 90
 
@@ -261,7 +284,43 @@ jobs:
     if: always() && needs.collect.outputs.alerts == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      # Only this job can write to issues. It adds one comment per alert.
+      issues: write
     steps:
+      # A publishing run records its alert on the issue that WSW_ALERT_ISSUE
+      # names. Neither step may keep the last one from failing the run.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        id: record
+        if: >-
+          vars.WSW_ALERT_ISSUE != '' &&
+          github.event_name != 'pull_request' && github.ref == 'refs/heads/Dev' && !inputs.dry_run
+        continue-on-error: true
+        # A step that reaches its limit fails. A job that reaches its own is
+        # cancelled, and then no notice for failed runs would go out.
+        timeout-minutes: 1
+        with:
+          name: refresh
+          path: refreshed
+      - name: Record the alert on its issue
+        if: steps.record.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ vars.WSW_ALERT_ISSUE }}
+        run: |
+          # The condition above compares the names without regard to case.
+          test "$GITHUB_REF" = refs/heads/Dev
+          case "$ISSUE" in
+            "" | *[!0-9]*)
+              echo "::warning::WSW_ALERT_ISSUE has to be the number of an issue."
+              exit 1
+              ;;
+          esac
+          # The collecting job leaves no text when it could not describe the alert.
+          test -s refreshed/alert.md
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file refreshed/alert.md
       - name: Fail the run so that GitHub sends its notification
         run: |
           echo "::error::A source failed, went stale, or awaits review. See the run summary."

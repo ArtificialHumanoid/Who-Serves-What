@@ -86,6 +86,8 @@ _STATE = frozenset(
 )
 # More removals than this in one run wait for a maintainer.
 _MOST_REMOVED = 10
+# A comment on an alert lists up to this many pages of a source and counts the rest.
+_MOST_PAGES = 20
 _LONGEST_WAIT = 24 * 60 * 60
 _CHANGES = ("added", "corrected", "removed", "frozen")
 # The fields that the evidence of a result has to state.
@@ -2870,4 +2872,94 @@ def summary(report):
             "| --- | --- | --- | --- | --- | --- | --- |",
             *map(_source_row, report["inventory"]),
         ]
+    return "\n".join(lines) + "\n"
+
+
+def _latest(receipts):
+    """Index the reads of one source by address, keeping the last read of each."""
+    return {receipt["url"]: receipt for receipt in receipts}
+
+
+def _content(receipt):
+    """Identify what one read returned: a page by its hash, a failure by its error."""
+    return receipt.get("sha256"), receipt.get("error")
+
+
+def _sized(receipt):
+    """Describe one read by its size and the start of its hash, or by its failure."""
+    if "sha256" not in receipt:
+        return f"could not be read, {_code(receipt.get('error'))}"
+    size = receipt.get("bytes")
+    # A stored report can hold anything here. Only a count needs no quoting.
+    size = size if type(size) is int else _shown(size)
+    return f"{size} bytes {_code(str(receipt['sha256'])[:12])}"
+
+
+def _page_changes(before, after):
+    """Compare a source's reads with those of its last confirmation, by address."""
+    changed = [
+        f"{_code(url)}: "
+        + (f"{_sized(before[url])} → " if url in before else "first read, ")
+        + _sized(read)
+        for url, read in after.items()
+        if url not in before or _content(before[url]) != _content(read)
+    ]
+    lines = []
+    if changed:
+        lines.append("  - Changed since the last confirmed read:")
+        lines += [f"    - {row}" for row in changed[:_MOST_PAGES]]
+        if len(changed) > _MOST_PAGES:
+            lines.append(f"    - and {len(changed) - _MOST_PAGES} more")
+    elif after:
+        lines.append(
+            "  - Every page that this run read matches the last confirmed read."
+        )
+    if missed := [url for url in before if url not in after]:
+        listed = ", ".join(map(_code, missed[:_MOST_PAGES]))
+        if len(missed) > _MOST_PAGES:
+            listed += f", and {len(missed) - _MOST_PAGES} more"
+        lines.append(f"  - Not read in this run: {listed}")
+    return lines
+
+
+def alert_comment(report, snapshot, *, run_url=None):
+    """
+    Describe a run's alerts in Markdown, for a comment where alerts are recorded.
+
+    Each alert names its source, its state, the error, the items that await
+    review, and the pages that differ from the source's last confirmed read.
+    A page is identified by its size and the start of its hash. The result is
+    empty when the run raised no alert.
+
+    Whatever a source controls is quoted as code, as in `summary`.
+
+    # Parameters
+    - `report`: the report of a run.
+    - `snapshot`: the snapshot that the same run returned. Its `health` keeps
+      the reads of each source's last confirmation.
+    - `run_url`: the address where the run can be inspected.
+    """
+    if not report["alerts"]:
+        return ""
+    lines = [f"### Refresh at {report['checked_at']} needs a maintainer", ""]
+    if run_url:
+        lines += [f"Run: {run_url}", ""]
+    for alert in report["alerts"]:
+        name = alert["source"]
+        state = ("stale, " if alert["stale"] else "") + alert["status"]
+        lines.append(
+            f"- {name if name in _SOURCES else _code(name)}: {state}. "
+            f"Last confirmed {alert['confirmed_at'] or 'never'}, "
+            f"{_counted(alert['failures'], 'unconfirmed run')}."
+        )
+        if alert["error"]:
+            lines.append(f"  - Error: {_code(alert['error'])}")
+        if alert["review"]:
+            marks = ", ".join(map(_code, alert["review"]))
+            lines.append(f"  - Awaiting review: {marks}")
+        outcome = report["sources"].get(name)
+        confirmed = snapshot["health"].get(name, {}).get("captures")
+        # Without a confirmed read there is nothing to compare this run with.
+        if outcome is not None and confirmed:
+            lines += _page_changes(_latest(confirmed), _latest(outcome["captures"]))
     return "\n".join(lines) + "\n"

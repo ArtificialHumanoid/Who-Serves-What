@@ -2039,6 +2039,18 @@ The public snapshot quotes the relevant rows, cells, and counts.
   started a manual run, if that person has notifications for GitHub
   Actions turned on. After the workflow is disabled and enabled again, the
   notice goes to whoever enabled it.
+- **Record of alerts.** A deployment can name an issue by its number in the
+  repository variable `WSW_ALERT_ISSUE`. A publishing run that raises an
+  alert then comments on that issue before it fails. The comment gives the
+  run, each source with its state and error, the items that await review,
+  and the pages whose size or hash differs from the source’s last confirmed
+  read, with the pages that the run did not reach.
+  [`refresh.alert_comment`](src/who_serves_what/refresh.py) writes the text
+  and quotes as code whatever a source controls. Only the alert job can write
+  to issues. A pull request, a dry run, a run from another branch, and a
+  deployment without the variable leave no comment. If the comment cannot be
+  written, the run still fails, so the notification does not depend on it.
+  Running the alert job again adds a second comment.
 - **Time limits.** A read waits up to 20 seconds for each part of a response,
   so a host that keeps sending slowly holds up the whole run. The collecting
   step stops after 20 minutes, the read-back after 20, and the two steps that
@@ -2557,8 +2569,10 @@ for newer versions of their benchmarks.
   package. The public snapshot can carry corrections in the meantime.
 - The private jobs still need verification with live AA keys. The project
   has no written permission to distribute either board.
-- An alert is a failed workflow run. No issue or message is opened, and
-  nothing outside GitHub notices a schedule that stopped.
+- An alert is a failed workflow run, with a [comment on an
+  issue](#operating-the-workflow) where a deployment names one. No issue is
+  opened, a source that recovers leaves no record there, and nothing outside
+  GitHub notices a schedule that stopped.
 - A change to an import rule can leave the quoted row unchanged. The
   rule citation identifies the relevant version and location, but the
   public snapshot omits the prose. An older record can lack this citation

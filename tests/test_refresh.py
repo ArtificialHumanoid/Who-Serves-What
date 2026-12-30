@@ -1834,6 +1834,325 @@ class HostRefreshTests(unittest.TestCase):
             '`{"from": "Beta 2", "to": "Beta\\u00a02"}`',
         )
 
+    def alert_comment(self, result):
+        text = refresh.alert_comment(
+            result["report"], result["snapshot"], run_url="https://example.org/runs/1"
+        )
+        when = result["report"]["checked_at"]
+        self.assertEqual(
+            text.splitlines()[:4],
+            [
+                f"### Refresh at {when} needs a maintainer",
+                "",
+                "Run: https://example.org/runs/1",
+                "",
+            ],
+        )
+        self.assertTrue(text.endswith("\n"))
+        return text.splitlines()[4:]
+
+    def test_an_alert_comment_names_the_error_and_the_pages_that_changed(self):
+        accepted = self.first()
+        renamed = cw.GUIDE_TEXT.replace("Maximum LoRA Rank", "Training Rank")
+        failed = self.run_hosts(accepted, 1, pages({cw.GUIDE: renamed}))
+        (alert,) = failed["report"]["alerts"]
+        self.assertEqual((alert["source"], alert["status"]), ("coreweave", "failed"))
+
+        def read(text):
+            return f"{len(text.encode())} bytes `{_sources.digest(text)[:12]}`"
+
+        self.assertEqual(
+            self.alert_comment(failed),
+            [
+                f"- coreweave: failed. Last confirmed {DAY[0]}, 1 unconfirmed run.",
+                f"  - Error: {refresh._code(alert['error'])}",
+                "  - Changed since the last confirmed read:",
+                f"    - `{cw.GUIDE}.md`: {read(cw.GUIDE_TEXT)} → {read(renamed)}",
+            ],
+        )
+        # Without the address of a run, the comment starts with the alerts.
+        bare = refresh.alert_comment(failed["report"], failed["snapshot"])
+        self.assertEqual(
+            bare.splitlines()[:3],
+            [
+                f"### Refresh at {DAY[1]} needs a maintainer",
+                "",
+                f"- coreweave: failed. Last confirmed {DAY[0]}, 1 unconfirmed run.",
+            ],
+        )
+        # A run without an alert leaves nothing to record.
+        current = self.run_hosts(accepted, 1)
+        self.assertEqual(current["report"]["alerts"], [])
+        self.assertEqual(
+            refresh.alert_comment(current["report"], current["snapshot"]), ""
+        )
+
+    def test_an_alert_comment_tells_a_failed_read_from_a_page_not_read(self):
+        accepted = self.first()
+        guide, matrix = cw.GUIDE + ".md", fw.MATRIX + ".md"
+        unread = [f"`{page}.md`" for page in (fw.IMPORT, fw.DEPLOYMENT, fw.TRAINING)]
+
+        def read(text):
+            return f"{len(text.encode())} bytes `{_sources.digest(text)[:12]}`"
+
+        # The CoreWeave guide cannot be read, as when its host is down.
+        unavailable = [page for page in pages() if page["url"] != guide]
+        outage = self.run_hosts(accepted, 1, unavailable)
+        error = refresh._code(outage["report"]["alerts"][0]["error"])
+        self.assertEqual(
+            self.alert_comment(outage),
+            [
+                f"- coreweave: failed. Last confirmed {DAY[0]}, 1 unconfirmed run.",
+                f"  - Error: {error}",
+                "  - Changed since the last confirmed read:",
+                f"    - `{guide}`: {read(cw.GUIDE_TEXT)} → could not be read, {error}",
+            ],
+        )
+
+        # The Fireworks reader stops at the matrix, before its other pages.
+        emptied = "# Nothing here\n"
+        stopped = self.run_hosts(accepted, 1, pages({fw.MATRIX: emptied}))
+        error = refresh._code(stopped["report"]["alerts"][0]["error"])
+        self.assertEqual(
+            self.alert_comment(stopped),
+            [
+                f"- fireworks: failed. Last confirmed {DAY[0]}, 1 unconfirmed run.",
+                f"  - Error: {error}",
+                "  - Changed since the last confirmed read:",
+                f"    - `{matrix}`: {read(fw.MATRIX_TEXT)} → {read(emptied)}",
+                "  - Not read in this run: " + ", ".join(unread),
+            ],
+        )
+
+        # A second failed run counts on, and still compares with the last confirmation.
+        again = self.run_hosts(stopped["snapshot"], 2, pages({fw.MATRIX: emptied}))
+        self.assertEqual(
+            self.alert_comment(again)[0],
+            f"- fireworks: failed. Last confirmed {DAY[0]}, 2 unconfirmed runs.",
+        )
+        self.assertEqual(self.alert_comment(again)[1:], self.alert_comment(stopped)[1:])
+
+    def test_an_alert_comment_lists_what_awaits_review(self):
+        grown = cw.GUIDE_TEXT.replace(cw.SECOND, cw.SECOND + "\n" + NEW)
+        cut = cw.GUIDE_TEXT.replace(cw.SECOND + "\n", "")
+        accepted = self.run_hosts(saved=pages({cw.GUIDE: grown}))["snapshot"]
+        held = self.run_hosts(accepted, 1, pages({cw.GUIDE: cut}))
+        (item,) = held["report"]["review"]
+
+        def read(text):
+            return f"{len(text.encode())} bytes `{_sources.digest(text)[:12]}`"
+
+        changed = [
+            f"  - Awaiting review: `{item['id']}`",
+            "  - Changed since the last confirmed read:",
+            f"    - `{cw.GUIDE}.md`: {read(grown)} → {read(cut)}",
+        ]
+        self.assertEqual(
+            self.alert_comment(held),
+            [
+                f"- coreweave: held. Last confirmed {DAY[0]}, 1 unconfirmed run.",
+                *changed,
+            ],
+        )
+        # Two days later the source is also stale.
+        later = self.run_hosts(held["snapshot"], 4, pages({cw.GUIDE: cut}))
+        self.assertEqual(
+            self.alert_comment(later),
+            [
+                f"- coreweave: stale, held. Last confirmed {DAY[0]}, 2 unconfirmed runs.",
+                *changed,
+            ],
+        )
+
+    def test_an_alert_comment_says_when_no_page_changed(self):
+        accepted = self.first()
+        renamed = cw.GUIDE_TEXT.replace("Maximum LoRA Rank", "Training Rank")
+        failed = self.run_hosts(accepted, 1, pages({cw.GUIDE: renamed}))
+        # The same pages as at the last confirmation, as after a change to a reader.
+        report = deepcopy(failed["report"])
+        report["sources"]["coreweave"]["captures"] = deepcopy(
+            accepted["health"]["coreweave"]["captures"]
+        )
+        self.assertEqual(
+            refresh.alert_comment(report, failed["snapshot"]).splitlines()[-1],
+            "  - Every page that this run read matches the last confirmed read.",
+        )
+        # A source that no run has confirmed has nothing to compare with.
+        first = self.run_hosts(saved=pages({cw.GUIDE: renamed}))
+        self.assertEqual(
+            self.alert_comment(first)[:2],
+            [
+                "- coreweave: stale, failed. Last confirmed never, 1 unconfirmed run.",
+                f"  - Error: {refresh._code(first['report']['alerts'][0]['error'])}",
+            ],
+        )
+        self.assertEqual(len(self.alert_comment(first)), 2)
+
+    def test_an_alert_comment_quotes_whatever_a_page_controls(self):
+        markup = "[docs](https://example.org) ![x](https://example.org/x.png) @someone `tick` |\n# Heading"
+        quoted = refresh._code(markup)
+        self.assertEqual(quoted[:2] + quoted[-2:], "````")
+        self.assertNotIn("\n", quoted)
+        url = f"https://example.org/{markup}"
+        report = {
+            "checked_at": DAY[1],
+            "alerts": [
+                {
+                    "source": markup,
+                    "status": "failed",
+                    "stale": False,
+                    "confirmed_at": DAY[0],
+                    "failing_since": DAY[1],
+                    "failures": 1,
+                    "error": markup,
+                    "review": [markup],
+                }
+            ],
+            "sources": {
+                markup: {
+                    "captures": [
+                        {"url": url, "retrieved_at": DAY[1], "error": markup},
+                        {
+                            "url": "https://example.org/new",
+                            "retrieved_at": DAY[1],
+                            "sha256": markup,
+                            "bytes": markup,
+                        },
+                    ]
+                }
+            },
+        }
+        confirmed = {"url": url, "retrieved_at": DAY[0], "sha256": "0" * 64, "bytes": 5}
+        snapshot = {"health": {markup: {"captures": [confirmed]}}}
+        self.assertEqual(
+            refresh.alert_comment(report, snapshot).splitlines(),
+            [
+                f"### Refresh at {DAY[1]} needs a maintainer",
+                "",
+                f"- {quoted}: failed. Last confirmed {DAY[0]}, 1 unconfirmed run.",
+                f"  - Error: {quoted}",
+                f"  - Awaiting review: {quoted}",
+                "  - Changed since the last confirmed read:",
+                (
+                    f"    - {refresh._code(url)}: 5 bytes `000000000000` → "
+                    f"could not be read, {quoted}"
+                ),
+                (
+                    "    - `https://example.org/new`: first read, "
+                    f"{refresh._shown(markup)} bytes {refresh._code(markup[:12])}"
+                ),
+            ],
+        )
+
+    def test_an_alert_comment_counts_the_pages_beyond_its_limit(self):
+        most = refresh._MOST_PAGES
+
+        def receipts(count, content):
+            return [
+                {
+                    "url": f"https://example.org/{n}",
+                    "retrieved_at": DAY[0],
+                    "sha256": content * 64,
+                    "bytes": 1,
+                }
+                for n in range(count)
+            ]
+
+        report = {
+            "checked_at": DAY[1],
+            "alerts": [
+                {
+                    "source": "coreweave",
+                    "status": "failed",
+                    "stale": False,
+                    "confirmed_at": DAY[0],
+                    "failing_since": DAY[1],
+                    "failures": 1,
+                    "error": "Changed",
+                    "review": [],
+                }
+            ],
+            "sources": {"coreweave": {"captures": receipts(most + 3, "b")}},
+        }
+        earlier = receipts(most + 3, "a") + [
+            {**receipt, "url": receipt["url"] + "/gone"}
+            for receipt in receipts(most + 2, "a")
+        ]
+        snapshot = {"health": {"coreweave": {"captures": earlier}}}
+        lines = refresh.alert_comment(report, snapshot).splitlines()
+        self.assertEqual(lines[4], "  - Changed since the last confirmed read:")
+        self.assertEqual(
+            lines[5 : 5 + most + 1],
+            [
+                f"    - `https://example.org/{n}`: 1 bytes `aaaaaaaaaaaa` → "
+                "1 bytes `bbbbbbbbbbbb`"
+                for n in range(most)
+            ]
+            + ["    - and 3 more"],
+        )
+        (missed,) = lines[5 + most + 1 :]
+        self.assertEqual(missed.count("/gone`"), most)
+        self.assertTrue(missed.endswith(", and 2 more"))
+
+    def test_only_the_alert_job_writes_to_issues_and_it_still_fails_the_run(self):
+        workflow = Path(__file__).parents[1] / ".github" / "workflows" / "refresh.yml"
+        public, private = workflow.read_text(encoding="utf-8").split(
+            "\n  private-board:\n"
+        )
+        others, alert = public.split("\n  alert:\n")
+        self.assertNotIn("issues:", others + private)
+        self.assertIn("    permissions:\n", alert)
+        self.assertIn("      issues: write\n", alert)
+        self.assertNotIn("contents:", alert)
+        self.assertIn("needs.collect.outputs.alerts == 'true'", alert)
+        download, comment, fail = alert.split("\n      - ")[1:]
+
+        # Only a publishing run of a deployment that names an issue comments.
+        for condition in (
+            "vars.WSW_ALERT_ISSUE != ''",
+            "github.event_name != 'pull_request'",
+            "github.ref == 'refs/heads/Dev'",
+            "!inputs.dry_run",
+        ):
+            self.assertIn(condition, download)
+        self.assertIn("uses: actions/download-artifact@", download)
+        self.assertIn("if: steps.record.outcome == 'success'", comment)
+        self.assertIn('test "$GITHUB_REF" = refs/heads/Dev', comment)
+        self.assertIn("test -s refreshed/alert.md", comment)
+        self.assertIn(
+            'gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" '
+            "--body-file refreshed/alert.md",
+            comment,
+        )
+        self.assertEqual(public.count("github.token"), 1)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", comment)
+
+        # Neither step can keep the last one from failing the run, or outlast the job.
+        for step in (download, comment):
+            self.assertIn("continue-on-error: true", step)
+            self.assertIn("timeout-minutes: 1\n", step)
+        self.assertIn("timeout-minutes: 5\n", alert.split("\n      - ")[0])
+        self.assertTrue(
+            fail.startswith("name: Fail the run so that GitHub sends its notification")
+        )
+        self.assertNotIn("if:", fail)
+        self.assertNotIn("continue-on-error", fail)
+        self.assertIn("exit 1", fail)
+
+        # The collecting job describes the alert after it has set its outputs,
+        # in a step that cannot stop the publication.
+        collect = others.split("\n  collect:\n")[1].split("\n  publish:\n")[0]
+        staged, describe, upload = collect.split("\n      - name: ")[-3:]
+        self.assertTrue(staged.startswith("Collect, check the evidence, and stage"))
+        self.assertNotIn("alert_comment", staged)
+        self.assertTrue(describe.startswith("Describe the alert for its record"))
+        self.assertIn("if: steps.refresh.outputs.alerts == 'true'", describe)
+        self.assertIn("continue-on-error: true", describe)
+        self.assertIn("refresh.alert_comment(", describe)
+        self.assertIn('refresh.load("refreshed")', describe)
+        self.assertIn('Path("refreshed/alert.md").write_text(', describe)
+        self.assertIn("refreshed/alert.md\n", upload)
+
     def test_an_edited_report_leaves_both_snapshots_as_they_were(self):
         accepted = self.first()
         changed = cw.GUIDE_TEXT.replace(cw.FIRST, RAISED).replace(cw.SECOND, NEW)
