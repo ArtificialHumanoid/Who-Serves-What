@@ -1344,6 +1344,14 @@ the separate [coding agent snapshot](#artificial-analysis-scores).
 `snapshot["health"]` also shows whether the latest run failed or is waiting
 for review.
 
+When a run raises an alert, `refresh.alert_comment(report, snapshot)`
+describes it in Markdown, from the report and the snapshot that the same run
+returned: each source with its state and error, the ids of the items that
+await review, and how the pages that the run read differ from the source’s
+last confirmed read. The workflow can post that text on an issue of your
+choice, as [DESIGN.md](DESIGN.md#operating-the-workflow) describes under
+**Record of alerts**.
+
 The schedule is GitHub’s, and no other service watches it. A run can start
 late or not at all, and the dates in the snapshot are the only sign that a
 refresh was missed. [DESIGN.md](DESIGN.md#operating-the-workflow) covers

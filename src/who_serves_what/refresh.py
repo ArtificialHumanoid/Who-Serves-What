@@ -43,6 +43,7 @@ from ._sources import (
 
 __all__ = [
     "PUBLISHED_URL",
+    "alert_comment",
     "bundled",
     "captured",
     "daily",
@@ -86,6 +87,14 @@ _STATE = frozenset(
 )
 # More removals than this in one run wait for a maintainer.
 _MOST_REMOVED = 10
+# Each list in a comment on an alert names up to this many entries and counts
+# the rest, and each quoted value keeps up to this many characters.
+_MOST_LISTED = 20
+_LONGEST_QUOTE = 200
+# GitHub limits the length of a comment. A text of this many bytes is below it.
+_LONGEST_COMMENT = 60_000
+# GitHub reads no code span whose delimiter has more backticks than this.
+_LONGEST_FENCE = 80
 _LONGEST_WAIT = 24 * 60 * 60
 _CHANGES = ("added", "corrected", "removed", "frozen")
 # The fields that the evidence of a result has to state.
@@ -2659,7 +2668,12 @@ def _span(text):
         for char in text
     )
     text = text or " "
-    fence = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
+    longest = max(map(len, re.findall("`+", text)), default=0)
+    if longest >= _LONGEST_FENCE:
+        # The delimiter has to be longer than every run of backticks in the
+        # text. Beyond the longest one that is read, the text would be markup.
+        text, longest = text.replace("`", "\\u0060"), 0
+    fence = "`" * (longest + 1)
     # Markdown removes one space from each end when both ends have one.
     edges = text[0] in "` " or text[-1] in "` "
     pad = " " if edges and text.strip(" ") else ""
@@ -2871,3 +2885,171 @@ def summary(report):
             *map(_source_row, report["inventory"]),
         ]
     return "\n".join(lines) + "\n"
+
+
+def _clipped(text):
+    """Quote text that a source controls, up to the length that a comment keeps."""
+    text = str(text)
+    if len(text) <= _LONGEST_QUOTE:
+        return _code(text)
+    left = _counted(len(text) - _LONGEST_QUOTE, "more character")
+    return f"{_code(text[:_LONGEST_QUOTE])} and {left}"
+
+
+def _joined(entries, separator=", "):
+    """Join the first entries of a list for a comment and count the rest."""
+    text = separator.join(entries[:_MOST_LISTED])
+    if len(entries) > _MOST_LISTED:
+        text += f", and {len(entries) - _MOST_LISTED} more"
+    return text
+
+
+def _itemized(heading, entries):
+    """List the first entries under a heading of a comment and count the rest."""
+    if not entries:
+        return []
+    lines = [f"  - {heading}", *(f"    - {entry}" for entry in entries[:_MOST_LISTED])]
+    if len(entries) > _MOST_LISTED:
+        lines.append(f"    - and {len(entries) - _MOST_LISTED} more")
+    return lines
+
+
+def _fitted(lines):
+    """Join the lines of a comment, leaving out the last ones beyond its size."""
+    kept, size = [], 0
+    for line in lines:
+        size += len(line.encode(errors="replace")) + 1
+        if size > _LONGEST_COMMENT:
+            left = _counted(len(lines) - len(kept), "more line")
+            kept += ["", f"{left} did not fit this comment."]
+            break
+        kept.append(line)
+    return "\n".join(kept) + "\n"
+
+
+def _by_address(receipts):
+    """Group the reads of one source by address, in the order of each first read."""
+    found = {}
+    for receipt in receipts:
+        found.setdefault(receipt["url"], []).append(receipt)
+    return found
+
+
+def _content(receipt):
+    """Identify what one read returned: a page by its hash, a failure by its error."""
+    if "sha256" in receipt:
+        return "page", str(receipt["sha256"])
+    return "failure", str(receipt.get("error"))
+
+
+def _sized(receipt):
+    """Describe one read by its size and the start of its hash, or by its failure."""
+    if "sha256" not in receipt:
+        return f"could not be read, {_clipped(receipt.get('error'))}"
+    size = receipt.get("bytes")
+    # A stored report can hold anything here. Only a count needs no quoting.
+    size = _counted(size, "byte") if type(size) is int else f"{_clipped(size)} bytes"
+    return f"{size} {_code(str(receipt['sha256'])[:12])}"
+
+
+def _each(receipts):
+    """Describe the reads of one address, each content once, in the order read."""
+    distinct = {}
+    for receipt in receipts:
+        distinct.setdefault(_content(receipt), receipt)
+    return _joined(list(map(_sized, distinct.values())), ", then ")
+
+
+def _page_changes(confirmed, reads):
+    """Compare the reads of a run with those of its source's last confirmation."""
+    before, after = _by_address(confirmed), _by_address(reads)
+    # A source that names a revision in its addresses moves every page at
+    # once. A page that kept its content is then told from one that changed.
+    held = {}
+    for url, receipts in before.items():
+        if url not in after:
+            for receipt in receipts:
+                if "sha256" in receipt:
+                    held.setdefault(_content(receipt), url)
+    differ, fresh = [], []
+    for url, receipts in after.items():
+        if url in before:
+            # Every read counts, so a change that a second read took back shows.
+            known = set(map(_content, before[url]))
+            if not known.issuperset(map(_content, receipts)):
+                differ.append(
+                    f"{_clipped(url)}: {_each(before[url])} → {_each(receipts)}"
+                )
+            continue
+        row = f"{_clipped(url)}: {_each(receipts)}"
+        origins = {held.get(_content(receipt)) for receipt in receipts}
+        if len(origins) == 1 and None not in origins:
+            (origin,) = origins
+            row += f", the content of {_clipped(origin)} at the last confirmation"
+        fresh.append(row)
+    lines = _itemized("Differ from the last confirmed read:", differ)
+    lines += _itemized("Not read at the last confirmation:", fresh)
+    if after and not differ and not fresh:
+        lines.append(
+            "  - Every page that this run read matches the last confirmed read."
+        )
+    if unread := [_clipped(url) for url in before if url not in after]:
+        lines.append(
+            f"  - Read at the last confirmation, not in this run: {_joined(unread)}"
+        )
+    return lines
+
+
+def alert_comment(report, snapshot, *, run_url=None):
+    """
+    Describe a run's alerts in Markdown, for a comment where alerts are recorded.
+
+    Each alert names its source, its state, its error, and the ids of the
+    items that await review. For a source that an earlier run confirmed, it
+    then compares the run's pages, by address, with those of the last
+    confirmed read: the pages whose content differs, the pages at an address
+    that was not read then, and the addresses read then and not in this run.
+    Every read of the run counts, so a page that a second read contradicts
+    shows both reads. A page is shown by its size and the start of its hash.
+    An alert for a source that the run did not collect only says so. The
+    result is empty when the run raised no alert.
+
+    Whatever a source controls is quoted as code, as in `summary`. A long
+    value is cut and a long list is counted. Lines beyond the length that a
+    comment can have are left out, and the last line then says how many.
+
+    # Parameters
+    - `report`: the report of a run.
+    - `snapshot`: the snapshot that the same run returned. Its `health` keeps
+      the reads of each source's last confirmation. The snapshot of a later
+      run would compare with a later confirmation.
+    - `run_url`: the address where the run can be inspected.
+    """
+    if not report["alerts"]:
+        return ""
+    lines = [f"### Refresh at {report['checked_at']} needs a maintainer", ""]
+    if run_url:
+        lines += [f"Run: {run_url}", ""]
+    for alert in report["alerts"]:
+        name = alert["source"]
+        state = ("stale, " if alert["stale"] else "") + alert["status"]
+        lines.append(
+            f"- {name if name in _SOURCES else _clipped(name)}: {state}. "
+            f"Last confirmed {alert['confirmed_at'] or 'never'}, "
+            f"{_counted(alert['failures'], 'unconfirmed run')}."
+        )
+        if alert["error"]:
+            lines.append(f"  - Error: {_clipped(alert['error'])}")
+        if alert["review"]:
+            marks = _joined(list(map(_clipped, alert["review"])))
+            lines.append(f"  - Awaiting review: {marks}")
+        outcome = report["sources"].get(name)
+        if outcome is None:
+            # The alert then repeats what an earlier run found.
+            lines.append("  - Not collected in this run.")
+            continue
+        confirmed = snapshot["health"].get(name, {}).get("captures")
+        # Without a confirmed read there is nothing to compare this run with.
+        if confirmed:
+            lines += _page_changes(confirmed, outcome["captures"])
+    return _fitted(lines)
