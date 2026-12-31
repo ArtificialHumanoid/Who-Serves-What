@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 from . import _smi
 from ._sources import (
     CollectionError,
+    digest,
     outside_code,
     positive,
     read,
@@ -24,13 +25,22 @@ _BASES = "## Model IDs"
 _API = "https://api.fireworks.ai/v1/accounts/fireworks/models"
 _BASE_ID = re.compile(r"accounts/fireworks/models/[a-z0-9][a-z0-9._-]*")
 _API_FLAGS = {"serverless": "supportsServerlessLora", "dedicated": "supportsLora"}
+# Reviewed notes after the dedicated deployment statements. Both point to
+# serverless support for selected bases. The second also explains billing.
+_UPLOAD_NOTE = "6e505e2100b2d78e7238ba4599624b7603dbe456143c8df79d339e6fb83d70d4"
+_DEPLOYMENT_NOTE = "3b6d5c02ccea8a9274dc0212e24f200b0fe37ebecf4acebe97e8a1340060dde0"
 _RANKS = {
-    "serverless": r"If you trained an adapter elsewhere,[^\n]*?rank must be between (\d+) and (\d+)\.",
+    "serverless": (
+        r"If you trained an adapter elsewhere, import it as a (?:Hugging Face )?PEFT folder\. "
+        r"(?:The|The folder needs `adapter_config\.json` and `adapter_model\.safetensors`, and the) "
+        r"rank must be between (\d+) and (\d+)\."
+    ),
     "dedicated": (
-        r"^\* `r` - (?:[^.\n]+\. )?Must be an integer between (\d+) and (\d+), inclusive"
-        r"(?:\.(?:\s+Multi-LoRA deployments load adapters up to rank (?P<default>\d+) by default,"
+        r"[-+*] `r` - (?:The (?:number of LoRA ranks|LoRA rank)\. )?"
+        r"Must be an integer between (\d+) and (\d+), inclusive"
+        r"(?:\.(?: Multi-LoRA deployments load adapters up to rank (?P<default>\d+) by default,"
         r" and (?:a|the) deployment shape can set a different limit\."
-        r"\s+Serverless loads adapters up to rank (?P<serverless>\d+)\.)?)?\s*$"
+        r" Serverless loads adapters up to rank (?P<serverless>\d+)\.)?)?"
     ),
 }
 
@@ -39,39 +49,94 @@ class _Ranks(NamedTuple):
     lower: int
     upper: int
     line: int
+    end_line: int
     default: int | None = None
     serverless: int | None = None
 
 
+def _paragraphs(lines, *, quoted=False):
+    """Keep each rule with its continuations and original line range."""
+    start, end, item_indent, words = 0, 0, None, []
+    for number, line in enumerate(lines, 1):
+        if quoted:
+            line = line.removeprefix(">")
+        if not line.strip():
+            continue
+        bullet = re.match(r"^ {0,3}([-+*])[ \t]", line)
+        indent = bullet.start(1) if bullet else None
+        heading = re.match(r"^#{1,6}[ \t]", line)
+        # Deeper bullets and indented paragraphs can qualify the current rule.
+        sibling = indent is not None and indent <= (item_indent or 0)
+        continued = item_indent is not None and line.startswith((" ", "\t"))
+        if words and (sibling or heading or (number > end + 1 and not continued)):
+            yield start, end, " ".join(words)
+            words = []
+        if not words:
+            if heading or line.startswith(("    ", "\t")):
+                continue
+            start, item_indent = number, indent
+        end = number
+        words.extend(line.split())
+    if words:
+        yield start, end, " ".join(words)
+
+
 def _rank_limits(text, deployment):
-    """Locate the import rule outside examples, preserving its line number."""
-    bounds = [
-        (line, match)
-        for line, prose in enumerate(outside_code(text), 1)
-        for match in re.finditer(_RANKS[deployment], prose)
-    ]
-    if len(bounds) != 1:
+    """Require one complete, reviewed import rule outside examples."""
+    bounds = []
+    quoted = deployment == "serverless"
+    for start, end, prose in _paragraphs(outside_code(text), quoted=quoted):
+        if quoted:
+            if "If you trained an adapter elsewhere," not in prose:
+                continue
+        elif not re.match(r"[-+*] `r`", prose):
+            continue
+        bounds.append((start, end, re.fullmatch(_RANKS[deployment], prose)))
+    if len(bounds) != 1 or not bounds[0][2]:
         raise CollectionError("Missing or ambiguous import rank limits")
-    ((line, match),) = bounds
+    ((line, end, match),) = bounds
     lower, upper = map(positive, match.group(1, 2))
     if lower > upper:
         raise CollectionError("Invalid import rank range")
     if match.groupdict().get("default") is None:
-        return _Ranks(lower, upper, line)
+        return _Ranks(lower, upper, line, end)
     # The upload guide can also specify separate loading limits. The default
     # can vary with the deployment shape without changing the import range.
     default, serverless = map(positive, match.group("default", "serverless"))
     if not (lower <= default <= upper and lower <= serverless <= upper):
         raise CollectionError("Loading limits disagree with the import range")
-    return _Ranks(lower, upper, line, default, serverless)
+    return _Ranks(lower, upper, line, end, default, serverless)
+
+
+def _confirms(lines, subject, claim, *notes):
+    """Require one complete statement, followed only by a reviewed note."""
+    statement = subject + claim
+    found = False
+    for _, _, prose in _paragraphs(lines, quoted=True):
+        # Keep the link label. A different destination cannot erase a qualifier.
+        text = re.sub(
+            r"(?<!!)\[([^\[\]]+)\]\((?:https://docs\.fireworks\.ai/|#)[^()\s]+\)",
+            r"\1",
+            prose,
+        ).replace("**", "")
+        # A second statement can contradict the first without repeating it.
+        if subject not in text:
+            continue
+        if found or not text.startswith(statement):
+            return False
+        note = text[len(statement) :].strip()
+        if note and digest(note) not in notes:
+            return False
+        found = True
+    return found
 
 
 def _serverless(guide, matrix):
     supported = section(guide, _smi.SUPPORTED)
-    if not re.search(
-        r"^You can load any compatible adapter, whether you trained it on Fireworks or elsewhere",
-        supported,
-        re.MULTILINE,
+    if not _confirms(
+        supported.split("\n"),
+        "You can load any compatible adapter",
+        ", whether you trained it on Fireworks or elsewhere and imported it.",
     ):
         raise CollectionError("External adapter import is no longer confirmed")
     limits = _rank_limits(guide, "serverless")
@@ -112,15 +177,19 @@ def _dedicated(imports, deployment, training, serverless):
     same way. Its guides name the bases only in a training table, so a base
     missing from that table may still accept adapters.
     """
-    if not re.search(
-        r"^> Uploaded LoRA adapters can be deployed to on-demand \(dedicated\) deployments\.",
-        section(imports, "## Importing trained models"),
-        re.MULTILINE,
-    ) or not re.search(
-        r"^> This page covers deploying trained LoRA models, whether created on the "
-        r"Fireworks platform or imported, to \*\*on-demand \(dedicated\) deployments\*\*\.",
-        "\n".join(outside_code(deployment)),
-        re.MULTILINE,
+    if not _confirms(
+        section(imports, "## Importing trained models").split("\n"),
+        "Uploaded LoRA adapters",
+        " can be deployed to on-demand (dedicated) deployments.",
+        digest("Some can also be served on serverless."),
+        _UPLOAD_NOTE,
+    ) or not _confirms(
+        outside_code(deployment),
+        "This page covers deploying trained LoRA models",
+        ", whether created on the Fireworks platform or imported, "
+        "to on-demand (dedicated) deployments.",
+        digest("See the guide."),
+        _DEPLOYMENT_NOTE,
     ):
         raise CollectionError("Dedicated serving of imports is no longer confirmed")
     limits = _rank_limits(imports, "dedicated")
