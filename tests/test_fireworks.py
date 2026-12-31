@@ -535,6 +535,92 @@ class FireworksTests(unittest.TestCase):
                 self.docs[IMPORT] = IMPORT_WITH_LIMITS.replace(old, new)
                 fireworks.collect()
 
+    def test_wrapping_an_import_rule_cannot_hide_a_limit_or_a_condition(self):
+        self.docs[IMPORT] = IMPORT_WITH_LIMITS
+        expected = fireworks.collect()["offerings"]
+        for marker in ("*", "-", "+"):
+            with self.subTest(marker=marker):
+                self.docs[IMPORT] = (
+                    IMPORT_WITH_LIMITS.replace("* `r`", marker + "  `r`")
+                    .replace("inclusive. Multi-", "inclusive.\n  Multi-")
+                    .replace("Serverless loads", "Serverless\n  loads")
+                )
+                self.docs[GUIDE] = GUIDE_TEXT.replace("The rank", "\n> The   rank")
+                self.assertEqual(fireworks.collect()["offerings"], expected)
+
+        self.docs[IMPORT] = IMPORT_WITH_LIMITS.replace(
+            "inclusive. ", "inclusive.\n\n  "
+        )
+        self.docs[GUIDE] = GUIDE_TEXT.replace("elsewhere and", "elsewhere\n and")
+        self.assertEqual(fireworks.collect()["offerings"], expected)
+
+        self.docs.update({GUIDE: GUIDE_TEXT, IMPORT: IMPORT_TEXT})
+        for url, rule in (
+            (IMPORT, IMPORT_WITH_LIMITS.replace("* `r`", "    * `r`")),
+            (IMPORT, IMPORT_TEXT.replace("inclusive", "inclusive.\n\n  In beta.")),
+            (IMPORT, IMPORT_TEXT.replace("inclusive", "inclusive.\n  Only on Alpha.")),
+            (IMPORT, IMPORT_WITH_LIMITS.replace("rank 64.", "rank 64.\n  In beta.")),
+            (
+                IMPORT,
+                IMPORT_TEXT.replace("The number of LoRA ranks.", "For Beta only."),
+            ),
+            (
+                IMPORT,
+                IMPORT_TEXT.replace("inclusive", "inclusive.\n* `r` - See below."),
+            ),
+            (GUIDE, GUIDE_TEXT.replace("and 64.", "and 64. Only on Alpha.")),
+            (GUIDE, GUIDE_TEXT.replace("and 64.", "and 64.\n> Except on Beta.")),
+            (GUIDE, GUIDE_TEXT.replace("The rank", "For Alpha only, the rank")),
+            (GUIDE, GUIDE_TEXT.replace("elsewhere and", "elsewhere only on Alpha and")),
+            (
+                GUIDE,
+                GUIDE_TEXT.replace("elsewhere and", "elsewhere\n except on Beta and"),
+            ),
+        ):
+            with (
+                self.subTest(url=url, rule=rule),
+                patch.dict(self.docs, {url: rule}),
+                self.assertRaises(fireworks.CollectionError),
+            ):
+                fireworks.collect()
+
+    def test_the_import_statements_can_wrap_but_cannot_restrict_which_bases_qualify(
+        self,
+    ):
+        expected = fireworks.collect()["offerings"]
+        self.docs[GUIDE] = GUIDE_TEXT.replace("[imported it](#import)", "imported it")
+        self.docs[IMPORT] = IMPORT_TEXT.replace(
+            "deployed to on-demand", "deployed to\n> on-demand"
+        )
+        self.docs[DEPLOYMENT] = DEPLOYMENT_TEXT.replace(
+            "imported, to **on-demand (dedicated) deployments**. See the guide.",
+            "imported, to on-demand (dedicated) deployments.\n> See the [guide](#guide).",
+        )
+        self.assertEqual(fireworks.collect()["offerings"], expected)
+        for url, rule in (
+            (IMPORT, IMPORT_TEXT.replace("Some can", "Only on Alpha. Some can")),
+            (DEPLOYMENT, DEPLOYMENT_TEXT.replace("See", "\n> Except on Delta. See")),
+            (DEPLOYMENT, DEPLOYMENT_TEXT * 2),
+            (
+                IMPORT,
+                IMPORT_TEXT + "\n> Uploaded LoRA adapters cannot be deployed on Delta.",
+            ),
+            (
+                GUIDE,
+                GUIDE_TEXT.replace(
+                    "## Get started",
+                    "You can load any compatible adapter only if trained on Fireworks."
+                    "\n\n## Get started",
+                ),
+            ),
+        ):
+            with (
+                self.subTest(url=url, rule=rule),
+                patch.dict(self.docs, {url: rule}),
+                self.assertRaises(fireworks.CollectionError),
+            ):
+                fireworks.collect()
+
     def test_new_and_withdrawn_models_follow_current_documents(self):
         for url in (GUIDE, MATRIX, TRAINING):
             text = self.docs[url].replace("Alpha", "Gamma").replace("/alpha", "/gamma")

@@ -33,6 +33,7 @@
   - [Changes to host tables](#changes-to-host-tables)
     - [Reading the Fireworks matrix](#reading-the-fireworks-matrix)
     - [Deciding whether to accept a reading](#deciding-whether-to-accept-a-reading)
+    - [Reviewing changes to Fireworks documentation](#reviewing-changes-to-fireworks-documentation)
 - [Provider terms](#provider-terms)
 - [Automated refreshes](#automated-refreshes)
   - [Records and evidence](#records-and-evidence)
@@ -1522,6 +1523,48 @@ also exercise split tables, changes of meaning, and missing or misplaced
 evidence. On December 27, 2026, both readers returned the same offers
 from one set of Fireworks captures. A fresh reading verified 42 cells.
 
+#### Reviewing changes to Fireworks documentation
+
+Keep the checks on meaning. Accept a different layout when it gives one
+unambiguous reading of the same facts. Require review when the text that
+establishes adapter eligibility, the meaning of a mark, or a rank limit
+acquires an unfamiliar condition. A second fetch can confirm the text
+without catching a mistaken interpretation.
+
+For example, the [upload guide][fi] can put the default loading limit
+on a new line after the import range. Reading only the first line would
+lose the warning that a higher rank needs a deployment shape check.
+The [reader](src/who_serves_what/fireworks.py) checks the whole `r` list
+item, including indented continuations, and the rank paragraph in the
+[serverless guide][fs]. It folds whitespace and accepts alternative
+Markdown bullets. A multiline rank citation spans `line` through
+`end_line`, inclusive.
+
+For each statement about serving imported adapters, check the rest of
+the paragraph too. The upload and [deployment][fd] guides can follow
+the statement with a reviewed note about serverless support. Keep link
+labels, ignore bold formatting, and check the normalized note against
+the reviewed text. A new qualification or a second statement with the
+same opening requires review.
+
+The seven scheduled [reports from December 24 through 30, 2026](https://github.com/ArtificialHumanoid/Who-Serves-What/issues/33)
+give a first measurement. The first run establishes the baseline. Three
+of the six later runs saw a change, five page changes in all. Three runs
+failed during two stops.
+
+| First rejection | What changed | Failed runs | Hours to merge | Hours to confirmation |
+| --- | --- | ---: | ---: | ---: |
+| [Dec 26](https://github.com/ArtificialHumanoid/Who-Serves-What/actions/runs/51909931600) | The matrix swapped rows and columns. | 2 | [37.9](https://github.com/ArtificialHumanoid/Who-Serves-What/pull/20) | [48.2](https://github.com/ArtificialHumanoid/Who-Serves-What/actions/runs/52242078791) |
+| [Dec 29](https://github.com/ArtificialHumanoid/Who-Serves-What/actions/runs/52465690466) | The guide distinguished import, default loading, and serverless limits. | 1 | [7.3](https://github.com/ArtificialHumanoid/Who-Serves-What/pull/27) | [24.0](https://github.com/ArtificialHumanoid/Who-Serves-What/actions/runs/52695927790) |
+
+The December 30 reading corrected rank limits on 36 records and adapter
+counts on seven. It also accepted a change to the training page without
+stopping. One week gives little basis for estimating how often a change
+is harmless. Use the
+[run history](#tracking-by-source) and the [alert record](#operating-the-workflow)
+to investigate repeated stops. For each proposed relaxation, test both
+an equivalent rendering and a similar edit that changes eligibility.
+
 ## Provider terms
 
 [`terms.compare`](src/who_serves_what/terms.py) answers the question in
@@ -1745,7 +1788,7 @@ that exceeds an explicit loading limit in the [upload guide][fi]. For
 dedicated deployments, the base must list LoRA under dedicated training.
 When the guide distinguishes the maximum rank at import from the default
 loading limit for Multi-LoRA, the refresh checks both against the cited
-line. A rank above that default and within the import range needs review
+lines. A rank above that default and within the import range needs review
 of the deployment shape. The [SMI check](#reading-the-fireworks-matrix)
 also verifies the guide binding and every target’s position and status.
 
@@ -1936,6 +1979,37 @@ source that has never been confirmed waits since its first run. A scheduled run
 that never started, or that ended before it published, has no entry and shows as
 a longer gap. The time since the last run is not counted, so compare
 `confirmed_at` with today’s date.
+
+**Fireworks documentation.** The inventory’s `runs["documentation"]`
+counts only runs with page tracking. Each address gets a baseline on
+its first successful fetch. A run is comparable if it read at least one
+page with a baseline. `changed` counts runs with a new hash and
+`page_changes` counts addresses that changed, once per run. Either pass
+can show a difference. The last successful fetch at each address becomes
+the next baseline, even when the collector stops early. Unread pages
+keep theirs. A failed fetch supplies no hash.
+
+These observations live in `health`, separate from confirmed evidence.
+An older snapshot can supply initial hashes if its last run confirmed
+the source. The [alert comment](#operating-the-workflow) still compares
+against the last **confirmed** reading, so it continues to show an
+unresolved change even when the count stays put.
+
+`rejected` counts failed runs in which every fetch returned a documentation
+page. This includes failures of the evidence check or the second read.
+A hold, a network error, or a failure on a run that also queried List
+Models cannot start a stop. The first rejection starts one, and the next
+`current` or `updated` run ends it. `stops` includes stops spanning the
+start of the 30-run window. `changed_at_start` lists the pages that changed
+at the first rejection. An empty list means no observed change, and
+`None` means that comparison is unavailable. A concurrent change alone
+cannot establish a cause.
+
+Measure both delays from the first rejected run’s `checked_at`. The
+next confirmation supplies `recovery_hours`. Only a separately verified
+fix time supplies `fix_hours`, as in the [archived report example](README.md#see-how-each-source-is-tracked).
+Each stays `None` until its endpoint is known. Hours are rounded to one
+decimal place.
 
 **Coverage.** `covers` counts the accepted records, so a withdrawn offer or a
 retired edition no longer counts. A base that is unsettled for both deployment

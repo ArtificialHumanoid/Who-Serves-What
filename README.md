@@ -1252,8 +1252,8 @@ for record in result["snapshot"]["data"]["fireworks"]["records"]:
   deployment type. Each entry gives the page’s address, the retrieval time,
   the SHA-256 of the page, the line, and the quoted row. `verified_fields`
   names the values that the row states. For new and corrected offers,
-  the base row’s `rule` cites CoreWeave’s upload requirements or the line
-  that sets Fireworks’ rank limits. Fireworks serverless records also cite
+  the base row’s `rule` cites CoreWeave’s upload requirements or the lines
+  that set Fireworks’ rank limits. Fireworks serverless records also cite
   the matrix header, row, and column for each target. The refresh checks
   the mark against both labels.
 - `basis` is `documented` or `inferred` for an offering. Fireworks’ dedicated
@@ -1485,6 +1485,38 @@ The summary of each run ends with the same list as a table.
 [DESIGN.md](DESIGN.md#tracking-by-source) shows it and compares it with
 [how Benchmark Heaven and Every Eval Ever track their
 sources](DESIGN.md#how-sources-are-tracked).
+
+For Fireworks, `runs["documentation"]` tracks page changes and the time
+from a rejected reading to the next confirmation. A second run that
+rejects the same page continues the same stop. Snapshots from before
+tracking began lack this field.
+
+To investigate a different interval, use the `report.json` files from
+the workflow’s `refresh` artifacts. Include the failed runs. For example,
+save one report per dated directory under `reports/`, in date order.
+The [December example](DESIGN.md#reviewing-changes-to-fireworks-documentation)
+uses the merge times of the two fixes.
+
+```python
+import json
+from pathlib import Path
+
+from who_serves_what import refresh
+
+reports = [
+    json.loads(path.read_text(encoding="utf-8"))
+    for path in sorted(Path("reports").glob("*/report.json"))
+]
+history = refresh.fireworks_history(reports)
+if history:
+    print(history["changed"], history["compared"], history["stops"])
+```
+
+When you have identified a fix, pass `fixes={first_failed_at: merged_at}`
+to `refresh.fireworks_history`. Use the stop’s `first_failed_at` and the
+pull request’s merge time, both with UTC offsets. The result keeps
+`fix_hours` separate from `recovery_hours`, which includes the wait
+until the next confirming run.
 
 ### Replay a saved run
 

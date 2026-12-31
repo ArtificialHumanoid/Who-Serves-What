@@ -48,6 +48,7 @@ __all__ = [
     "captured",
     "daily",
     "evaluations",
+    "fireworks_history",
     "inventory",
     "load",
     "outcomes",
@@ -903,8 +904,11 @@ def _check_offers(name, records, captures):
         ):
             rows[deploy] = _offer_rows(pages[bases + ".md"], heading, captures.rows)
             page = pages[rules_url + ".md"]
-            ranks[deploy] = fireworks._rank_limits(page["text"], deploy)
-            rules[deploy] = {**_receipt(page), "location": {"line": ranks[deploy].line}}
+            limits = ranks[deploy] = fireworks._rank_limits(page["text"], deploy)
+            location = {"line": limits.line}
+            if limits.end_line != limits.line:
+                location["end_line"] = limits.end_line
+            rules[deploy] = {**_receipt(page), "location": location}
     for record in records:
         if record["kind"] != "offering":
             continue
@@ -1766,6 +1770,37 @@ def _health(state, status, now, captures, error, *, waiting=(), approved=()):
     }
 
 
+def _fireworks_pages(captures):
+    return [
+        (page["url"], page["sha256"])
+        for page in captures
+        if "sha256" in page and page["url"].startswith("https://docs.fireworks.ai/")
+    ]
+
+
+def _observe_fireworks(tracker, run, captures):
+    """Compare each document with its last read, even after a partial collection."""
+    seen = tracker.setdefault("pages", {})
+    pages = _fireworks_pages(captures)
+    compared = {url for url, _ in pages if url in seen}
+    changed = {url for url, sha in pages if url in seen and sha != seen[url]}
+    # Check both passes against the previous run, then keep the last read.
+    seen.update(pages)
+    # A failed fetch or an optional List Models check can stop collection
+    # without the reader rejecting the documentation.
+    rejected = run["status"] == "failed" and bool(pages) and len(pages) == len(captures)
+    if rejected:
+        tracker.setdefault("first_failed_at", run["at"])
+    run["documentation"] = {
+        "compared": len(compared),
+        "changed": sorted(changed),
+        "rejected": rejected,
+        "first_failed_at": tracker.get("first_failed_at"),
+    }
+    if run["status"] in _CONFIRMED:
+        tracker.pop("first_failed_at", None)
+
+
 def _check_wait(recheck_after):
     if isinstance(recheck_after, bool) or not isinstance(recheck_after, (int, float)):
         raise TypeError("Give recheck_after as a number of seconds")
@@ -1996,6 +2031,13 @@ def run(
             waiting=waiting,
             approved=outcome["approved"],
         )
+        if name == "fireworks":
+            tracker = deepcopy(state.get("observed", {}))
+            # Before tracking began only a confirmed run kept its own reads.
+            if not tracker and state.get("status") == "current":
+                tracker["pages"] = dict(_fireworks_pages(state["captures"]))
+            _observe_fireworks(tracker, health[name]["runs"][-1], log)
+            health[name]["observed"] = tracker
         confirmed_layout = (
             outcome.get("smi") if status in _CONFIRMED else state.get("smi")
         )
@@ -2340,19 +2382,111 @@ def bundled():
     return deepcopy(published_tables._SHIPPED)
 
 
+def _documentation(runs):
+    """Count page changes and group repeated rejections until confirmation."""
+    if not runs:
+        return None
+    stops = []
+    for run in runs:
+        reading = run["documentation"]
+        first = reading["first_failed_at"]
+        if first is None:
+            continue
+        if (
+            not stops
+            or stops[-1]["first_failed_at"] != first
+            or stops[-1]["confirmed_at"] is not None
+        ):
+            stops.append(
+                {
+                    "first_failed_at": first,
+                    "changed_at_start": (
+                        reading["changed"]
+                        if first == run["at"] and reading["compared"]
+                        else None
+                    ),
+                    "confirmed_at": None,
+                    "recovery_hours": None,
+                    "fixed_at": None,
+                    "fix_hours": None,
+                }
+            )
+        if run["status"] in _CONFIRMED:
+            delay = _instant(run["at"]) - _instant(first)
+            stops[-1].update(
+                confirmed_at=run["at"],
+                recovery_hours=round(delay / timedelta(hours=1), 1),
+            )
+    pages = [run["documentation"] for run in runs]
+    return {
+        "since": runs[0]["at"],
+        "recorded": len(pages),
+        "compared": sum(bool(p["compared"]) for p in pages),
+        "changed": sum(bool(p["changed"]) for p in pages),
+        "page_changes": sum(len(p["changed"]) for p in pages),
+        "rejected": sum(p["rejected"] for p in pages),
+        "stops": stops,
+    }
+
+
+def fireworks_history(reports, *, fixes=None):
+    """
+    Measure Fireworks page changes and stops across saved refresh reports.
+
+    Pass one report per run in increasing time order, including failures.
+    Reports that did not collect Fireworks are skipped. Return `None` when
+    no report collected Fireworks.
+    Each entry of `fixes` pairs a stop's `first_failed_at` with a verified
+    fix time, both ISO 8601 timestamps with offsets. A later confirmation
+    establishes recovery, but cannot establish when a fix was made.
+    """
+    tracker, runs = {}, []
+    for report in reports:
+        if "fireworks" not in report["sources"]:
+            continue
+        outcome = report["sources"]["fireworks"]
+        at = _instant(report["checked_at"])
+        if runs and at <= _instant(runs[-1]["at"]):
+            raise ValueError("Supply one report per run in increasing time order")
+        run = {"at": at.isoformat(), "status": outcome["status"]}
+        _observe_fireworks(tracker, run, outcome["captures"])
+        runs.append(run)
+    history = _documentation(runs)
+    if fixes:
+        recorded = history["stops"] if history else []
+        stops = {_instant(item["first_failed_at"]): item for item in recorded}
+        for first, merged in fixes.items():
+            start, fixed = _instant(first), _instant(merged)
+            stop = stops.pop(start, None)
+            if stop is None:
+                raise ValueError("Match each fix to the first failed run of a stop")
+            end = stop["confirmed_at"]
+            if fixed < start or (end and fixed > _instant(end)):
+                raise ValueError("The fix falls outside the stop")
+            stop.update(
+                fixed_at=fixed.isoformat(),
+                fix_hours=round((fixed - start) / timedelta(hours=1), 1),
+            )
+    return history
+
+
 def _frequency(runs):
     """Measure how often the recorded runs confirmed a source and changed it."""
     if not runs:
         return None
     # A wait can have begun before the first of these runs. It counts in full.
     waits = [_instant(run["at"]) - _instant(run["unconfirmed_since"]) for run in runs]
-    return {
+    counts = {
         "since": runs[0]["at"],
         "recorded": len(runs),
         "confirmed": sum(run["status"] in _CONFIRMED for run in runs),
         "changed": sum(run["status"] == "updated" for run in runs),
         "longest_gap_hours": round(max(waits) / timedelta(hours=1), 1) or None,
     }
+    observed = [run for run in runs if "documentation" in run]
+    if observed:
+        counts["documentation"] = _documentation(observed)
+    return counts
 
 
 def _compared(found):
@@ -2588,7 +2722,8 @@ def inventory(snapshot=None, *, catalog=None):
       `runs` counts the recorded runs since the first of them, those that
       confirmed the source, and how many of those changed it. It also gives the
       longest time without a confirmation in hours, which is `None` after the
-      first run of a source.
+      first run of a source. For tracked Fireworks runs, `documentation`
+      measures page changes and stops as `fireworks_history` does.
       `covers` counts the offers by deployment type, the unsettled bases, and
       the results of each comparison. A withdrawn offer or a retired edition no
       longer counts. `leaves_out` says what is missing. An unknown source has
@@ -2710,6 +2845,14 @@ def _source_row(entry):
         confirmed = f"{runs['confirmed']} of {runs['recorded']}"
         if runs["longest_gap_hours"] is not None:
             confirmed += f", longest gap {runs['longest_gap_hours']} h"
+        pages = runs.get("documentation")
+        if pages:
+            if pages["compared"]:
+                confirmed += f". Pages changed on {pages['changed']} of {pages['compared']} comparable runs"
+            confirmed += (
+                f", {_counted(pages['rejected'], 'rejection')}"
+                f", {_counted(len(pages['stops']), 'stop')}"
+            )
     if counts := entry["covers"]:
         covers = [
             _counted(count, f"{deployment} offer")

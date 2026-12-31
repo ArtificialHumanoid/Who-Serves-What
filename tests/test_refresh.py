@@ -252,6 +252,39 @@ class HostRefreshTests(unittest.TestCase):
         self.assertEqual(statuses(failed)["fireworks"], "failed")
         self.assertEqual(failed["snapshot"]["data"], accepted["data"])
 
+    def test_wrapped_rank_citations_cover_the_entire_rule(self):
+        wrapped = fw.IMPORT_WITH_LIMITS.replace("inclusive. ", "inclusive.\n  ")
+        guide = fw.GUIDE_TEXT.replace("The rank", "\n> The rank")
+        changed = {fw.IMPORT: wrapped, fw.GUIDE: guide}
+        for ending in ("\n", "\r\n", "\r"):
+            with self.subTest(ending=ending):
+                saved = pages({u: t.replace("\n", ending) for u, t in changed.items()})
+                result = self.run_hosts(saved=saved, sources="fireworks")
+                self.assertEqual(statuses(result), {"fireworks": "updated"})
+                for record in result["snapshot"]["data"]["fireworks"]["records"]:
+                    rule = record["evidence"][0]["rule"]
+                    text = result["bodies"][rule["sha256"]]
+                    if record["value"]["deployment"] == "dedicated":
+                        prefix = "* `r`"
+                        self.assertEqual(record["value"]["default_max_rank"], 32)
+                    else:
+                        prefix = "> If you trained"
+                    start = next(
+                        i
+                        for i, s in enumerate(text.split(ending), 1)
+                        if s.startswith(prefix)
+                    )
+                    self.assertEqual(
+                        rule["location"], {"line": start, "end_line": start + 1}
+                    )
+                    self.assertIn("rank", text.split(ending)[start])
+        bad = wrapped.replace("Multi-LoRA", "Only on Beta. Multi-LoRA")
+        failed = self.run_hosts(
+            result["snapshot"], 1, pages({fw.IMPORT: bad}), sources="fireworks"
+        )
+        self.assertEqual(statuses(failed)["fireworks"], "failed")
+        self.assertEqual(failed["snapshot"]["data"], result["snapshot"]["data"])
+
     def test_offer_checks_use_the_captured_rules_and_the_correct_columns(self):
         def altered(source, deployment, base, values, report, captures):
             records, *rest = source.records(report, captures)
@@ -2848,6 +2881,173 @@ class HostRefreshTests(unittest.TestCase):
             self.run_hosts()
 
 
+class FireworksHistoryTests(unittest.TestCase):
+    def series(self, *readings):
+        snapshot = None
+        reports = []
+        for day, reading in enumerate(readings):
+            result = refresh.run(
+                snapshot, sources="fireworks", now=DAY[day], replay=reading
+            )
+            snapshot = result["snapshot"]
+            reports.append(result["report"])
+        return snapshot, reports
+
+    def history(self, snapshot):
+        sources = {entry["source"]: entry for entry in refresh.inventory(snapshot)}
+        return sources["fireworks"]["runs"]["documentation"]
+
+    def test_a_changed_page_can_stop_several_runs_before_a_fix(self):
+        # Two reads stop at the matrix. The remaining pages are still compared
+        # with the last time each was actually read, even after a partial run.
+        broken = fw.MATRIX_TEXT.replace("Base model", "Deployment")
+        stopped = pages({fw.MATRIX: broken})
+        recovered = pages({fw.IMPORT: fw.IMPORT_WITH_LIMITS})
+        snapshot, reports = self.series(pages(), stopped, stopped, recovered, recovered)
+        history = self.history(snapshot)
+        self.assertEqual(refresh.fireworks_history(iter(reports)), history)
+        self.assertEqual(
+            history,
+            {
+                "since": DAY[0],
+                "recorded": 5,
+                "compared": 4,
+                "changed": 2,
+                "page_changes": 3,
+                "rejected": 2,
+                "stops": [
+                    {
+                        "first_failed_at": DAY[1],
+                        "changed_at_start": [fw.MATRIX + ".md"],
+                        "confirmed_at": DAY[3],
+                        "recovery_hours": 48.0,
+                        "fixed_at": None,
+                        "fix_hours": None,
+                    }
+                ],
+            },
+        )
+        runs = snapshot["health"]["fireworks"]["runs"]
+        self.assertEqual(
+            [run["documentation"]["changed"] for run in runs],
+            [[], [fw.MATRIX + ".md"], [], [fw.MATRIX + ".md", fw.IMPORT + ".md"], []],
+        )
+        self.assertIn("2 of 4 comparable runs", refresh.summary(reports[-1]))
+        fix = "2026-12-21T09:30:00-04:00"
+        fixes = {DAY[1].replace("+00:00", "Z"): fix}
+        measured = refresh.fireworks_history(reports, fixes=fixes)
+        (stop,) = measured["stops"]
+        self.assertEqual(list(fixes.values()), [fix])
+        self.assertEqual(stop["fixed_at"], "2026-12-21T13:30:00+00:00")
+        self.assertEqual(stop["fix_hours"], 7.5)
+        self.assertEqual(stop["recovery_hours"], 48.0)
+        self.assertEqual(self.history(snapshot), history)
+        for invalid in ({DAY[1]: DAY[0]}, {DAY[1]: DAY[4]}, {DAY[2]: fix}):
+            with self.subTest(fixes=invalid), self.assertRaises(ValueError):
+                refresh.fireworks_history(reports, fixes=invalid)
+        with self.assertRaises(ValueError):
+            refresh.fireworks_history(reversed(reports))
+        with self.assertRaises(ValueError):
+            refresh.fireworks_history(reports * 2)
+
+    def test_rechecks_count_once_even_if_the_second_read_reverts(self):
+        changed = pages({fw.IMPORT: fw.IMPORT_WITH_LIMITS}, {fw.IMPORT: fw.IMPORT_TEXT})
+        snapshot, reports = self.series(pages(), changed, pages())
+        history = self.history(snapshot)
+        self.assertEqual((history["changed"], history["page_changes"]), (1, 1))
+        self.assertEqual(history["rejected"], 1)
+        self.assertEqual(history["stops"][0]["first_failed_at"], DAY[1])
+        self.assertEqual(history, refresh.fireworks_history(reports))
+
+    def test_outages_api_failures_and_holds_do_not_start_reading_stops(self):
+        missed = [{"url": fw.GUIDE + ".md", "error": "unavailable"}]
+        lost = pages({fw.MATRIX: fw.SMI + fw.grid(targets=fw.TARGETS[:-1])})
+        snapshot, reports = self.series(pages(), missed, lost)
+        self.assertEqual(
+            [r["sources"]["fireworks"]["status"] for r in reports],
+            ["updated", "failed", "held"],
+        )
+        api = refresh.run(
+            snapshot,
+            sources={"fireworks": {"api_key": "test-key"}},
+            now=DAY[3],
+            replay=pages() + [{"url": fw.API, "text": "{}"}],
+        )
+        self.assertEqual(statuses(api)["fireworks"], "failed")
+        reports.append(api["report"])
+        reports.append(refresh.run(sources="coreweave", replay=pages())["report"])
+        history = self.history(api["snapshot"])
+        self.assertEqual(history, refresh.fireworks_history(reports))
+        self.assertEqual((history["recorded"], history["compared"]), (4, 2))
+        self.assertEqual((history["changed"], history["page_changes"]), (2, 2))
+        self.assertEqual((history["rejected"], history["stops"]), (0, []))
+        self.assertIsNone(refresh.fireworks_history(reports[-1:]))
+
+    def test_a_stop_spans_an_outage_and_the_start_of_the_record(self):
+        broken = pages({fw.MATRIX: fw.MATRIX_TEXT + "\n" + fw.SMI})
+        with patch.object(refresh, "_RUNS_RECORDED", 2):
+            before, _ = self.series(pages(), broken, broken, [])
+            after = refresh.run(before, sources="fireworks", replay=pages(), now=DAY[4])
+        pending = self.history(before)
+        self.assertEqual((pending["recorded"], pending["since"]), (2, DAY[2]))
+        (stop,) = pending["stops"]
+        self.assertEqual(stop["first_failed_at"], DAY[1])
+        self.assertIsNone(stop["recovery_hours"])
+        recovered = self.history(after["snapshot"])
+        self.assertEqual(recovered["rejected"], 0)
+        self.assertEqual(recovered["stops"][0]["recovery_hours"], 72.0)
+        self.assertIsNone(recovered["stops"][0]["changed_at_start"])
+        self.assertEqual(recovered["page_changes"], 1)
+
+    def test_old_confirmed_captures_can_start_the_comparison(self):
+        previous, _ = self.series(pages())
+        old = deepcopy(previous["health"]["fireworks"])
+        old.pop("observed")
+        old["runs"][0].pop("documentation")
+        previous = resealed(previous, health={"fireworks": old})
+        original = deepcopy(previous)
+        self.assertNotIn("documentation", refresh.inventory(previous)[1]["runs"])
+        first = refresh.run(
+            previous, sources="fireworks", replay=pages({fw.MATRIX: "?"}), now=DAY[1]
+        )
+        self.assertEqual(previous, original)
+        failed = first["snapshot"]
+        current = self.history(failed)
+        self.assertEqual(current["since"], DAY[1])
+        self.assertEqual((current["compared"], current["changed"]), (1, 1))
+        self.assertEqual(failed["health"]["fireworks"]["captures"], old["captures"])
+        self.assertEqual(failed["revision"], previous["revision"])
+        # A partial read before tracking began left no hashes of its own.
+        legacy = deepcopy(failed["health"]["fireworks"])
+        legacy.pop("observed")
+        legacy["runs"][-1].pop("documentation")
+        retry = refresh.run(
+            resealed(failed, health={"fireworks": legacy}),
+            sources="fireworks",
+            replay=pages({fw.MATRIX: "?"}),
+            now=DAY[2],
+        )
+        unmeasured = self.history(retry["snapshot"])
+        self.assertEqual((unmeasured["compared"], unmeasured["changed"]), (0, 0))
+        self.assertNotIn("0 of 0", refresh.summary(retry["report"]))
+
+    def test_more_than_one_stop_and_a_failure_without_a_page_change(self):
+        broken = pages({fw.IMPORT: "?"})
+        _, reports = self.series(pages(), broken, pages(), broken, pages())
+        # A collector can reject the same page after a change to the reader.
+        reports[3]["sources"]["fireworks"]["captures"] = reports[2]["sources"][
+            "fireworks"
+        ]["captures"]
+        history = refresh.fireworks_history(reports, fixes={DAY[1]: DAY[2]})
+        first, second = history["stops"]
+        self.assertEqual(first["changed_at_start"], [fw.IMPORT + ".md"])
+        self.assertEqual(first["fix_hours"], 24.0)
+        self.assertEqual(second["changed_at_start"], [])
+        self.assertEqual(second["first_failed_at"], DAY[3])
+        self.assertIsNone(second["fix_hours"])
+        self.assertEqual(second["recovery_hours"], 24.0)
+
+
 class LiveRefreshTests(unittest.TestCase):
     def setUp(self):
         self.requests = []
@@ -4909,7 +5109,11 @@ class InventoryTests(unittest.TestCase):
             "| 1 of 3, longest gap 98.3 h | 2 serverless offers |",
             text,
         )
-        self.assertIn("| daily | 2026-12-24 | 3 of 3, longest gap 74.3 h |", text)
+        self.assertIn(
+            "| daily | 2026-12-24 | 3 of 3, longest gap 74.3 h. Pages changed "
+            "on 0 of 2 comparable runs, 0 rejections, 0 stops |",
+            text,
+        )
         self.assertIn("| 4 comparisons, 16 results |", text)
         # A report that an earlier version saved lists no sources.
         del report["inventory"]
