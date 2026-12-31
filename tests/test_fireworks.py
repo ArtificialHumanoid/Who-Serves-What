@@ -548,16 +548,34 @@ class FireworksTests(unittest.TestCase):
                 self.docs[GUIDE] = GUIDE_TEXT.replace("The rank", "\n> The   rank")
                 self.assertEqual(fireworks.collect()["offerings"], expected)
 
-        self.docs[IMPORT] = IMPORT_WITH_LIMITS.replace(
-            "inclusive. ", "inclusive.\n\n  "
-        )
         self.docs[GUIDE] = GUIDE_TEXT.replace("elsewhere and", "elsewhere\n and")
-        self.assertEqual(fireworks.collect()["offerings"], expected)
+        for indent in ("", " ", "  ", "   "):
+            with self.subTest(indent=indent):
+                self.docs[IMPORT] = IMPORT_WITH_LIMITS.replace(
+                    "\n* ", f"\n{indent}* "
+                ).replace("inclusive. ", f"inclusive.\n\n{indent}  ")
+                self.assertEqual(fireworks.collect()["offerings"], expected)
 
         self.docs.update({GUIDE: GUIDE_TEXT, IMPORT: IMPORT_TEXT})
         for url, rule in (
             (IMPORT, IMPORT_WITH_LIMITS.replace("* `r`", "    * `r`")),
             (IMPORT, IMPORT_TEXT.replace("inclusive", "inclusive.\n\n  In beta.")),
+            (
+                IMPORT,
+                IMPORT_TEXT.replace("* `r`", "  * `r`").replace(
+                    "inclusive", "inclusive.\n\n    Only on Alpha."
+                ),
+            ),
+            (
+                IMPORT,
+                IMPORT_TEXT.replace("inclusive", "inclusive.\n  * Only on Alpha."),
+            ),
+            (
+                IMPORT,
+                IMPORT_TEXT.replace("* `r`", "*  `r`").replace(
+                    "inclusive", "inclusive.\n  * Only on Alpha."
+                ),
+            ),
             (IMPORT, IMPORT_TEXT.replace("inclusive", "inclusive.\n  Only on Alpha.")),
             (IMPORT, IMPORT_WITH_LIMITS.replace("rank 64.", "rank 64.\n  In beta.")),
             (
@@ -570,6 +588,7 @@ class FireworksTests(unittest.TestCase):
             ),
             (GUIDE, GUIDE_TEXT.replace("and 64.", "and 64. Only on Alpha.")),
             (GUIDE, GUIDE_TEXT.replace("and 64.", "and 64.\n> Except on Beta.")),
+            (GUIDE, GUIDE_TEXT.replace("and 64.", "and 64.\n> * Except on Beta.")),
             (GUIDE, GUIDE_TEXT.replace("The rank", "For Alpha only, the rank")),
             (GUIDE, GUIDE_TEXT.replace("elsewhere and", "elsewhere only on Alpha and")),
             (

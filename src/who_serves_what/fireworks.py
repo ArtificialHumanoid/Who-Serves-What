@@ -56,23 +56,25 @@ class _Ranks(NamedTuple):
 
 def _paragraphs(lines, *, quoted=False):
     """Keep each rule with its continuations and original line range."""
-    start, end, item, words = 0, 0, False, []
+    start, end, item_indent, words = 0, 0, None, []
     for number, line in enumerate(lines, 1):
         if quoted:
             line = line.removeprefix(">")
         if not line.strip():
             continue
-        bullet = re.match(r"^[-+*][ \t]", line)
+        bullet = re.match(r"^ {0,3}([-+*])[ \t]", line)
+        indent = bullet.start(1) if bullet else None
         heading = re.match(r"^#{1,6}[ \t]", line)
-        # An indented paragraph can still qualify the previous list item.
-        continued = item and line.startswith((" ", "\t"))
-        if words and (bullet or heading or (number > end + 1 and not continued)):
+        # Deeper bullets and indented paragraphs can qualify the current rule.
+        sibling = indent is not None and indent <= (item_indent or 0)
+        continued = item_indent is not None and line.startswith((" ", "\t"))
+        if words and (sibling or heading or (number > end + 1 and not continued)):
             yield start, end, " ".join(words)
             words = []
         if not words:
             if heading or line.startswith(("    ", "\t")):
                 continue
-            start, item = number, bool(bullet)
+            start, item_indent = number, indent
         end = number
         words.extend(line.split())
     if words:
