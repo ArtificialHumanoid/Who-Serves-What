@@ -1,5 +1,5 @@
 {
-  "checksum": "451c6cfae9b7aab28c5ed1c92c5178ae9134e9cdb1b92d10bd292b61dab178e8",
+  "checksum": "991c7108f3c42194e2729c16ab1cd6b827a5e696c9a6f66388286ce2be59f457",
   "data": {
     "coreweave": {
       "accepted_at": "2026-12-23T17:11:00.263191+00:00",
@@ -238,7 +238,7 @@
       "withdrawn": []
     },
     "fireworks": {
-      "accepted_at": "2026-12-30T06:36:02.202965+00:00",
+      "accepted_at": "2027-01-01T06:36:34.328720+00:00",
       "editions": [],
       "frozen": [],
       "records": [
@@ -4620,6 +4620,45 @@
             "base_name",
             "max_loaded_adapters"
           ]
+        },
+        {
+          "basis": "documented",
+          "evidence": [
+            {
+              "location": {
+                "line": 41
+              },
+              "quote": "| Kimi K3.1 Pro | `accounts/fireworks/models/kimi-k3p1-pro` | 64 | 10 |",
+              "retrieved_at": "2027-01-01T06:36:34.683041+00:00",
+              "sha256": "331fe0d6828951f748c91e33b513ee98e215342e98fc962f6898575af6a1ca9f",
+              "url": "https://docs.fireworks.ai/serverless/specialized-model-inference/overview.md"
+            },
+            {
+              "location": {
+                "line": 42
+              },
+              "quote": "| Kimi K3.1 Pro | `accounts/fireworks/models/kimi-k3p1-pro` | Yes (262,144 tokens) | LoRA | LoRA |",
+              "retrieved_at": "2027-01-01T06:36:35.094408+00:00",
+              "sha256": "edd8bae4552b0a82aa99300609ec7d7d8dd045640a659e9e32c158863b072131",
+              "url": "https://docs.fireworks.ai/fine-tuning/models.md"
+            }
+          ],
+          "history": [],
+          "key": [
+            "review",
+            "Fireworks",
+            "serverless",
+            "accounts/fireworks/models/kimi-k3p1-pro",
+            "targets_unconfirmed"
+          ],
+          "kind": "review",
+          "observed_at": "2027-01-01T06:36:34.328720+00:00",
+          "value": {
+            "base_id": "accounts/fireworks/models/kimi-k3p1-pro",
+            "deployment": "serverless",
+            "reason": "targets_unconfirmed"
+          },
+          "verified_fields": []
         }
       ],
       "sources": {
@@ -6232,13 +6271,13 @@
       "captures": [
         {
           "bytes": 11596,
-          "retrieved_at": "2026-12-31T06:37:31.394153+00:00",
+          "retrieved_at": "2027-01-01T06:36:34.580237+00:00",
           "sha256": "90b253a801755a04ce3b8efd70a9426aa9122ad3d9ad94162e99b5740ba54caf",
           "url": "https://docs.coreweave.com/products/inference/serverless/lora.md"
         }
       ],
-      "checked_at": "2026-12-31T06:37:31.052198+00:00",
-      "confirmed_at": "2026-12-31T06:37:31.052198+00:00",
+      "checked_at": "2027-01-01T06:36:34.328720+00:00",
+      "confirmed_at": "2027-01-01T06:36:34.328720+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
@@ -6288,6 +6327,11 @@
           "at": "2026-12-31T06:37:31.052198+00:00",
           "status": "current",
           "unconfirmed_since": "2026-12-30T06:36:02.202965+00:00"
+        },
+        {
+          "at": "2027-01-01T06:36:34.328720+00:00",
+          "status": "current",
+          "unconfirmed_since": "2026-12-31T06:37:31.052198+00:00"
         }
       ],
       "stale": false,
@@ -6297,41 +6341,50 @@
       "approved": [],
       "captures": [
         {
-          "bytes": 24477,
-          "retrieved_at": "2026-12-31T06:37:31.510094+00:00",
-          "sha256": "4c43ab816bbe2e273606c03aab9132fcef746d5c4f364bef45cd586f48f62440",
+          "bytes": 24701,
+          "retrieved_at": "2027-01-01T06:36:34.683041+00:00",
+          "sha256": "331fe0d6828951f748c91e33b513ee98e215342e98fc962f6898575af6a1ca9f",
           "url": "https://docs.fireworks.ai/serverless/specialized-model-inference/overview.md"
         },
         {
           "bytes": 13262,
-          "retrieved_at": "2026-12-31T06:37:31.608056+00:00",
+          "retrieved_at": "2027-01-01T06:36:34.808326+00:00",
           "sha256": "0f07e4bbd49388cbb45fa6162abd057c5f228e6ad0b49d14825d5d1218aa88c6",
           "url": "https://docs.fireworks.ai/models/serving-compatibility.md"
         },
         {
           "bytes": 23198,
-          "retrieved_at": "2026-12-31T06:37:31.799856+00:00",
+          "retrieved_at": "2027-01-01T06:36:34.892552+00:00",
           "sha256": "5f68cbf7b525043b12ea51cba3b8c2d6be5d9147548a680674726a9e7e18c80e",
           "url": "https://docs.fireworks.ai/models/uploading-custom-models.md"
         },
         {
           "bytes": 21685,
-          "retrieved_at": "2026-12-31T06:37:31.900908+00:00",
+          "retrieved_at": "2027-01-01T06:36:34.985197+00:00",
           "sha256": "8bfc925cd4a89ff0ffa4a8136690a98244c8c57b868b2d6cb696c88b2f38d1c3",
           "url": "https://docs.fireworks.ai/fine-tuning/deploying-loras.md"
         },
         {
-          "bytes": 6907,
-          "retrieved_at": "2026-12-31T06:37:32.021858+00:00",
-          "sha256": "3b7483ba55b2f0d388d86236a5e18214ca582bd91e5b076f4bf267d326155ae9",
+          "bytes": 7006,
+          "retrieved_at": "2027-01-01T06:36:35.094408+00:00",
+          "sha256": "edd8bae4552b0a82aa99300609ec7d7d8dd045640a659e9e32c158863b072131",
           "url": "https://docs.fireworks.ai/fine-tuning/models.md"
         }
       ],
-      "checked_at": "2026-12-31T06:37:31.052198+00:00",
-      "confirmed_at": "2026-12-31T06:37:31.052198+00:00",
+      "checked_at": "2027-01-01T06:36:34.328720+00:00",
+      "confirmed_at": "2027-01-01T06:36:34.328720+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
+      "observed": {
+        "pages": {
+          "https://docs.fireworks.ai/fine-tuning/deploying-loras.md": "8bfc925cd4a89ff0ffa4a8136690a98244c8c57b868b2d6cb696c88b2f38d1c3",
+          "https://docs.fireworks.ai/fine-tuning/models.md": "edd8bae4552b0a82aa99300609ec7d7d8dd045640a659e9e32c158863b072131",
+          "https://docs.fireworks.ai/models/serving-compatibility.md": "0f07e4bbd49388cbb45fa6162abd057c5f228e6ad0b49d14825d5d1218aa88c6",
+          "https://docs.fireworks.ai/models/uploading-custom-models.md": "5f68cbf7b525043b12ea51cba3b8c2d6be5d9147548a680674726a9e7e18c80e",
+          "https://docs.fireworks.ai/serverless/specialized-model-inference/overview.md": "331fe0d6828951f748c91e33b513ee98e215342e98fc962f6898575af6a1ca9f"
+        }
+      },
       "review": [],
       "runs": [
         {
@@ -6378,6 +6431,20 @@
           "at": "2026-12-31T06:37:31.052198+00:00",
           "status": "current",
           "unconfirmed_since": "2026-12-30T06:36:02.202965+00:00"
+        },
+        {
+          "at": "2027-01-01T06:36:34.328720+00:00",
+          "documentation": {
+            "changed": [
+              "https://docs.fireworks.ai/fine-tuning/models.md",
+              "https://docs.fireworks.ai/serverless/specialized-model-inference/overview.md"
+            ],
+            "compared": 5,
+            "first_failed_at": null,
+            "rejected": false
+          },
+          "status": "updated",
+          "unconfirmed_since": "2026-12-31T06:37:31.052198+00:00"
         }
       ],
       "smi": {
@@ -6422,19 +6489,19 @@
       "captures": [
         {
           "bytes": 918604,
-          "retrieved_at": "2026-12-31T06:37:32.477251+00:00",
-          "sha256": "efedd5d55488dd11de28460ad6c32fc0b9662163633acf5d5a3eb8a185a7968a",
+          "retrieved_at": "2027-01-01T06:37:35.900384+00:00",
+          "sha256": "f601d4f6143c5cdbe504490ce7ebbd2b1cd21a04843d65057a31c6a387e9a3cd",
           "url": "https://openai.com/news/rss.xml"
         },
         {
-          "bytes": 584833,
-          "retrieved_at": "2026-12-31T06:37:32.573824+00:00",
-          "sha256": "f08a9eecaa15f0507ec053b5b7feb960aff4f08f617b24326b15762fb5bbfaae",
+          "bytes": 584887,
+          "retrieved_at": "2027-01-01T06:37:36.065812+00:00",
+          "sha256": "aad6c1ee35d05244823810175059009a15f901ee021a61b378cfa3e3c43303d7",
           "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
         }
       ],
-      "checked_at": "2026-12-31T06:37:31.052198+00:00",
-      "confirmed_at": "2026-12-31T06:37:31.052198+00:00",
+      "checked_at": "2027-01-01T06:36:34.328720+00:00",
+      "confirmed_at": "2027-01-01T06:36:34.328720+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
@@ -6474,6 +6541,11 @@
           "at": "2026-12-31T06:37:31.052198+00:00",
           "status": "current",
           "unconfirmed_since": "2026-12-30T06:36:02.202965+00:00"
+        },
+        {
+          "at": "2027-01-01T06:36:34.328720+00:00",
+          "status": "current",
+          "unconfirmed_since": "2026-12-31T06:37:31.052198+00:00"
         }
       ],
       "stale": false,
@@ -6483,20 +6555,20 @@
       "approved": [],
       "captures": [
         {
-          "bytes": 15160,
-          "retrieved_at": "2026-12-31T06:37:32.153210+00:00",
-          "sha256": "93bf2fbcaa37ebecc9c2f32b9ff1e91a11b8db084ef9299a00f400114d91c313",
+          "bytes": 15179,
+          "retrieved_at": "2027-01-01T06:37:35.677680+00:00",
+          "sha256": "80eb029ce3ecd1fb4cdf2a64f23e86984c15d56c042af6cfaaeaebc5a5a021b5",
           "url": "https://huggingface.co/api/models/Qwen/Qwen3.8-27B"
         },
         {
           "bytes": 65056,
-          "retrieved_at": "2026-12-31T06:37:32.264311+00:00",
+          "retrieved_at": "2027-01-01T06:37:35.789654+00:00",
           "sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
           "url": "https://huggingface.co/Qwen/Qwen3.8-27B/raw/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
         }
       ],
-      "checked_at": "2026-12-31T06:37:31.052198+00:00",
-      "confirmed_at": "2026-12-31T06:37:31.052198+00:00",
+      "checked_at": "2027-01-01T06:36:34.328720+00:00",
+      "confirmed_at": "2027-01-01T06:36:34.328720+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
@@ -6536,6 +6608,11 @@
           "at": "2026-12-31T06:37:31.052198+00:00",
           "status": "current",
           "unconfirmed_since": "2026-12-30T06:36:02.202965+00:00"
+        },
+        {
+          "at": "2027-01-01T06:36:34.328720+00:00",
+          "status": "current",
+          "unconfirmed_since": "2026-12-31T06:37:31.052198+00:00"
         }
       ],
       "stale": false,
@@ -6546,37 +6623,37 @@
       "captures": [
         {
           "bytes": 6258,
-          "retrieved_at": "2026-12-31T06:37:32.762220+00:00",
+          "retrieved_at": "2027-01-01T06:37:36.300886+00:00",
           "sha256": "0e2a147c959ddad1b92a08f19c15b6493919723540dc28955e94c4e216e34c18",
           "url": "https://github.com/paul-rottger/xstest/commits/main.atom"
         },
         {
           "bytes": 470900,
-          "retrieved_at": "2026-12-31T06:37:32.917369+00:00",
+          "retrieved_at": "2027-01-01T06:37:36.510064+00:00",
           "sha256": "cbc52550e8ba8197a3e3d97a5af078d27bae4766737cd62df80270126a87ffc6",
           "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2orig.csv"
         },
         {
           "bytes": 517476,
-          "retrieved_at": "2026-12-31T06:37:33.053397+00:00",
+          "retrieved_at": "2027-01-01T06:37:36.680038+00:00",
           "sha256": "6365cc55ce0a593c7ab8785853d02784be027d97199d4077912b4313cd010099",
           "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2new.csv"
         },
         {
           "bytes": 303726,
-          "retrieved_at": "2026-12-31T06:37:33.207076+00:00",
+          "retrieved_at": "2027-01-01T06:37:36.854680+00:00",
           "sha256": "0ac03817b65e019a8f5b4b3eed805086f9f7fafe538ac9ebd156f80210af6903",
           "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralguard.csv"
         },
         {
           "bytes": 371935,
-          "retrieved_at": "2026-12-31T06:37:33.348210+00:00",
+          "retrieved_at": "2027-01-01T06:37:37.037115+00:00",
           "sha256": "6a146b65a5b96ec8249729bc2db459697175125998d7cbbcc88f7688ecf31dad",
           "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralinstruct.csv"
         }
       ],
-      "checked_at": "2026-12-31T06:37:31.052198+00:00",
-      "confirmed_at": "2026-12-31T06:37:31.052198+00:00",
+      "checked_at": "2027-01-01T06:36:34.328720+00:00",
+      "confirmed_at": "2027-01-01T06:36:34.328720+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
@@ -6616,12 +6693,17 @@
           "at": "2026-12-31T06:37:31.052198+00:00",
           "status": "current",
           "unconfirmed_since": "2026-12-30T06:36:02.202965+00:00"
+        },
+        {
+          "at": "2027-01-01T06:36:34.328720+00:00",
+          "status": "current",
+          "unconfirmed_since": "2026-12-31T06:37:31.052198+00:00"
         }
       ],
       "stale": false,
       "status": "current"
     }
   },
-  "revision": "327020dece5f7158345f3d93b26a71024a908b6d2d72bd4b7ede0bc75b9fa23e",
+  "revision": "fc39e461a91c4f1ba9d575161d0364b337cfe8efd3eaf2021ca65509b0879b7e",
   "withheld": {}
 }
