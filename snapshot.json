@@ -1,5 +1,5 @@
 {
-  "checksum": "991c7108f3c42194e2729c16ab1cd6b827a5e696c9a6f66388286ce2be59f457",
+  "checksum": "cdd0e35702cf3c82a608b1bf57bdf40c1c2736c6d56d537194b4833c882962c5",
   "data": {
     "coreweave": {
       "accepted_at": "2026-12-23T17:11:00.263191+00:00",
@@ -6271,13 +6271,13 @@
       "captures": [
         {
           "bytes": 11596,
-          "retrieved_at": "2027-01-01T06:36:34.580237+00:00",
+          "retrieved_at": "2027-01-02T06:34:10.834602+00:00",
           "sha256": "90b253a801755a04ce3b8efd70a9426aa9122ad3d9ad94162e99b5740ba54caf",
           "url": "https://docs.coreweave.com/products/inference/serverless/lora.md"
         }
       ],
-      "checked_at": "2027-01-01T06:36:34.328720+00:00",
-      "confirmed_at": "2027-01-01T06:36:34.328720+00:00",
+      "checked_at": "2027-01-02T06:34:10.746822+00:00",
+      "confirmed_at": "2027-01-02T06:34:10.746822+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
@@ -6332,6 +6332,11 @@
           "at": "2027-01-01T06:36:34.328720+00:00",
           "status": "current",
           "unconfirmed_since": "2026-12-31T06:37:31.052198+00:00"
+        },
+        {
+          "at": "2027-01-02T06:34:10.746822+00:00",
+          "status": "current",
+          "unconfirmed_since": "2027-01-01T06:36:34.328720+00:00"
         }
       ],
       "stale": false,
@@ -6342,37 +6347,37 @@
       "captures": [
         {
           "bytes": 24701,
-          "retrieved_at": "2027-01-01T06:36:34.683041+00:00",
+          "retrieved_at": "2027-01-02T06:34:10.894214+00:00",
           "sha256": "331fe0d6828951f748c91e33b513ee98e215342e98fc962f6898575af6a1ca9f",
           "url": "https://docs.fireworks.ai/serverless/specialized-model-inference/overview.md"
         },
         {
           "bytes": 13262,
-          "retrieved_at": "2027-01-01T06:36:34.808326+00:00",
+          "retrieved_at": "2027-01-02T06:34:10.945141+00:00",
           "sha256": "0f07e4bbd49388cbb45fa6162abd057c5f228e6ad0b49d14825d5d1218aa88c6",
           "url": "https://docs.fireworks.ai/models/serving-compatibility.md"
         },
         {
           "bytes": 23198,
-          "retrieved_at": "2027-01-01T06:36:34.892552+00:00",
+          "retrieved_at": "2027-01-02T06:34:11.001267+00:00",
           "sha256": "5f68cbf7b525043b12ea51cba3b8c2d6be5d9147548a680674726a9e7e18c80e",
           "url": "https://docs.fireworks.ai/models/uploading-custom-models.md"
         },
         {
           "bytes": 21685,
-          "retrieved_at": "2027-01-01T06:36:34.985197+00:00",
+          "retrieved_at": "2027-01-02T06:34:11.057480+00:00",
           "sha256": "8bfc925cd4a89ff0ffa4a8136690a98244c8c57b868b2d6cb696c88b2f38d1c3",
           "url": "https://docs.fireworks.ai/fine-tuning/deploying-loras.md"
         },
         {
           "bytes": 7006,
-          "retrieved_at": "2027-01-01T06:36:35.094408+00:00",
+          "retrieved_at": "2027-01-02T06:34:11.109461+00:00",
           "sha256": "edd8bae4552b0a82aa99300609ec7d7d8dd045640a659e9e32c158863b072131",
           "url": "https://docs.fireworks.ai/fine-tuning/models.md"
         }
       ],
-      "checked_at": "2027-01-01T06:36:34.328720+00:00",
-      "confirmed_at": "2027-01-01T06:36:34.328720+00:00",
+      "checked_at": "2027-01-02T06:34:10.746822+00:00",
+      "confirmed_at": "2027-01-02T06:34:10.746822+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
@@ -6445,6 +6450,17 @@
           },
           "status": "updated",
           "unconfirmed_since": "2026-12-31T06:37:31.052198+00:00"
+        },
+        {
+          "at": "2027-01-02T06:34:10.746822+00:00",
+          "documentation": {
+            "changed": [],
+            "compared": 5,
+            "first_failed_at": null,
+            "rejected": false
+          },
+          "status": "current",
+          "unconfirmed_since": "2027-01-01T06:36:34.328720+00:00"
         }
       ],
       "smi": {
@@ -6489,19 +6505,19 @@
       "captures": [
         {
           "bytes": 918604,
-          "retrieved_at": "2027-01-01T06:37:35.900384+00:00",
-          "sha256": "f601d4f6143c5cdbe504490ce7ebbd2b1cd21a04843d65057a31c6a387e9a3cd",
+          "retrieved_at": "2027-01-02T06:34:11.230672+00:00",
+          "sha256": "c5921d7488342b112fc633f04d0043133b7a35f121e4950f2f7018b9c8ea985e",
           "url": "https://openai.com/news/rss.xml"
         },
         {
-          "bytes": 584887,
-          "retrieved_at": "2027-01-01T06:37:36.065812+00:00",
-          "sha256": "aad6c1ee35d05244823810175059009a15f901ee021a61b378cfa3e3c43303d7",
+          "bytes": 584819,
+          "retrieved_at": "2027-01-02T06:34:11.289524+00:00",
+          "sha256": "8ee63d847aa387044462e0a6c403bc749a975e4416986816fdd3b3e7e072feda",
           "url": "https://openai.com/index/introducing-gpt-6-3-astra/"
         }
       ],
-      "checked_at": "2027-01-01T06:36:34.328720+00:00",
-      "confirmed_at": "2027-01-01T06:36:34.328720+00:00",
+      "checked_at": "2027-01-02T06:34:10.746822+00:00",
+      "confirmed_at": "2027-01-02T06:34:10.746822+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
@@ -6546,6 +6562,11 @@
           "at": "2027-01-01T06:36:34.328720+00:00",
           "status": "current",
           "unconfirmed_since": "2026-12-31T06:37:31.052198+00:00"
+        },
+        {
+          "at": "2027-01-02T06:34:10.746822+00:00",
+          "status": "current",
+          "unconfirmed_since": "2027-01-01T06:36:34.328720+00:00"
         }
       ],
       "stale": false,
@@ -6555,20 +6576,20 @@
       "approved": [],
       "captures": [
         {
-          "bytes": 15179,
-          "retrieved_at": "2027-01-01T06:37:35.677680+00:00",
-          "sha256": "80eb029ce3ecd1fb4cdf2a64f23e86984c15d56c042af6cfaaeaebc5a5a021b5",
+          "bytes": 15159,
+          "retrieved_at": "2027-01-02T06:34:11.141389+00:00",
+          "sha256": "00f7c07be65affaccd969a0f0308e36856aedf84087b3f351f012537cdf4b334",
           "url": "https://huggingface.co/api/models/Qwen/Qwen3.8-27B"
         },
         {
           "bytes": 65056,
-          "retrieved_at": "2027-01-01T06:37:35.789654+00:00",
+          "retrieved_at": "2027-01-02T06:34:11.160566+00:00",
           "sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
           "url": "https://huggingface.co/Qwen/Qwen3.8-27B/raw/37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md"
         }
       ],
-      "checked_at": "2027-01-01T06:36:34.328720+00:00",
-      "confirmed_at": "2027-01-01T06:36:34.328720+00:00",
+      "checked_at": "2027-01-02T06:34:10.746822+00:00",
+      "confirmed_at": "2027-01-02T06:34:10.746822+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
@@ -6613,6 +6634,11 @@
           "at": "2027-01-01T06:36:34.328720+00:00",
           "status": "current",
           "unconfirmed_since": "2026-12-31T06:37:31.052198+00:00"
+        },
+        {
+          "at": "2027-01-02T06:34:10.746822+00:00",
+          "status": "current",
+          "unconfirmed_since": "2027-01-01T06:36:34.328720+00:00"
         }
       ],
       "stale": false,
@@ -6623,37 +6649,37 @@
       "captures": [
         {
           "bytes": 6258,
-          "retrieved_at": "2027-01-01T06:37:36.300886+00:00",
+          "retrieved_at": "2027-01-02T06:34:11.461787+00:00",
           "sha256": "0e2a147c959ddad1b92a08f19c15b6493919723540dc28955e94c4e216e34c18",
           "url": "https://github.com/paul-rottger/xstest/commits/main.atom"
         },
         {
           "bytes": 470900,
-          "retrieved_at": "2027-01-01T06:37:36.510064+00:00",
+          "retrieved_at": "2027-01-02T06:34:11.516627+00:00",
           "sha256": "cbc52550e8ba8197a3e3d97a5af078d27bae4766737cd62df80270126a87ffc6",
           "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2orig.csv"
         },
         {
           "bytes": 517476,
-          "retrieved_at": "2027-01-01T06:37:36.680038+00:00",
+          "retrieved_at": "2027-01-02T06:34:11.595561+00:00",
           "sha256": "6365cc55ce0a593c7ab8785853d02784be027d97199d4077912b4313cd010099",
           "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_llama2new.csv"
         },
         {
           "bytes": 303726,
-          "retrieved_at": "2027-01-01T06:37:36.854680+00:00",
+          "retrieved_at": "2027-01-02T06:34:11.649521+00:00",
           "sha256": "0ac03817b65e019a8f5b4b3eed805086f9f7fafe538ac9ebd156f80210af6903",
           "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralguard.csv"
         },
         {
           "bytes": 371935,
-          "retrieved_at": "2027-01-01T06:37:37.037115+00:00",
+          "retrieved_at": "2027-01-02T06:34:11.705265+00:00",
           "sha256": "6a146b65a5b96ec8249729bc2db459697175125998d7cbbcc88f7688ecf31dad",
           "url": "https://raw.githubusercontent.com/paul-rottger/xstest/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d/model_completions/xstest_v2_completions_mistralinstruct.csv"
         }
       ],
-      "checked_at": "2027-01-01T06:36:34.328720+00:00",
-      "confirmed_at": "2027-01-01T06:36:34.328720+00:00",
+      "checked_at": "2027-01-02T06:34:10.746822+00:00",
+      "confirmed_at": "2027-01-02T06:34:10.746822+00:00",
       "error": null,
       "failing_since": null,
       "failures": 0,
@@ -6698,6 +6724,11 @@
           "at": "2027-01-01T06:36:34.328720+00:00",
           "status": "current",
           "unconfirmed_since": "2026-12-31T06:37:31.052198+00:00"
+        },
+        {
+          "at": "2027-01-02T06:34:10.746822+00:00",
+          "status": "current",
+          "unconfirmed_since": "2027-01-01T06:36:34.328720+00:00"
         }
       ],
       "stale": false,
